@@ -107,10 +107,12 @@ if [ "$CHECK_ONLY" -eq 0 ] && ! printf '%s\n' ${PASS[@]+"${PASS[@]}"} | grep -Eq
         echo "    4) Kiri     root engine, beta"
         echo
         echo "  Kata Containers is installed with every choice that can use it; this only picks the one that runs."
-        printf '  Choose 1-4 [1] (the default is taken after 60 seconds): '
+        printf '  Press 1-4 [1] (Enter, or 60 seconds, takes the default): '
     } > /dev/tty
     engine_pick=""
-    read -r -t 60 engine_pick < /dev/tty || engine_pick=""
+    # One key is enough (no Enter needed); a timeout keeps whatever was typed, else the default.
+    read -r -s -n 1 -t 60 engine_pick < /dev/tty || true
+    [ -z "$engine_pick" ] || printf '%s' "$engine_pick" > /dev/tty
     echo > /dev/tty
     case "${engine_pick:-1}" in
         1 | podman) PASS+=(--engine podman) ;;
