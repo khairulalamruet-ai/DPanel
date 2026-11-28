@@ -158,6 +158,20 @@ reference = "python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b
 tag       = "3.12-slim"
 note      = "Python 3.12.16, Debian slim"
 
+[[image]]
+role      = "rust"
+version   = "1.100"
+reference = "rust@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67"
+tag       = "1.100-slim"
+note      = "Rust 1.100 with Cargo, Debian slim"
+
+[[image]]
+role      = "rust"
+version   = "1.99"
+reference = "rust@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+tag       = "1.99-slim"
+note      = "Rust 1.99 with Cargo, Debian slim"
+
 # Git, run in a one-off container to fetch a repository for a tenant's deploy (T12.09). It runs
 # as the tenant's own user; the repository is fetched over http(s) only.
 [[image]]

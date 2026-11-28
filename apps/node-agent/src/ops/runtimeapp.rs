@@ -45,7 +45,8 @@ fn role_of(kind: &str) -> Result<Role, AgentError> {
     match kind {
         "node" => Ok(Role::Node),
         "python" => Ok(Role::Python),
-        _ => Err(invalid("the application is node or python")),
+        "rust" => Ok(Role::Rust),
+        _ => Err(invalid("the application is node, python or rust")),
     }
 }
 
@@ -135,12 +136,20 @@ fn container_name(
 }
 
 fn install_script(kind: &str) -> &'static str {
-    if kind == "node" {
-        "if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; \
-         elif [ -f package.json ]; then npm install --omit=dev --no-audit --no-fund; fi"
-    } else {
-        "if [ -f requirements.txt ]; then pip install --no-cache-dir \
-         --disable-pip-version-check --target .deps -r requirements.txt; fi"
+    match kind {
+        "node" => {
+            "if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; \
+             elif [ -f package.json ]; then npm install --omit=dev --no-audit --no-fund; fi"
+        }
+        // The build: the program ends up in target/release/ (Cargo's own downloads in .cargo).
+        "rust" => {
+            "if [ -f Cargo.toml ]; then cargo build --release --locked 2>&1 || \
+                   cargo build --release; fi"
+        }
+        _ => {
+            "if [ -f requirements.txt ]; then pip install --no-cache-dir \
+             --disable-pip-version-check --target .deps -r requirements.txt; fi"
+        }
     }
 }
 
@@ -344,6 +353,14 @@ pub async fn set_runtime_app(
         spec.env.insert("HOME".into(), "/tmp".into());
         spec.env
             .insert("npm_config_cache".into(), "/tmp/.npm".into());
+        if kind == "rust" {
+            // Cargo keeps what it downloads and builds next to the application, which the
+            // account owns (the image's own Cargo folder belongs to root).
+            spec.env
+                .insert("CARGO_HOME".into(), format!("{workdir}/.cargo"));
+            spec.env
+                .insert("CARGO_TARGET_DIR".into(), format!("{workdir}/target"));
+        }
         if kind == "python" {
             spec.env.insert("PYTHONUNBUFFERED".into(), "1".into());
             spec.env

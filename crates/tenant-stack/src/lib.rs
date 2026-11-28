@@ -73,6 +73,8 @@ pub enum Role {
     Node,
     /// A tenant's own Python application (T12.08; not part of the default stack).
     Python,
+    /// A tenant's own Rust application, built with Cargo (not part of the default stack).
+    Rust,
     /// Git, run once per deploy of a tenant's site from a repository (T12.09; not part of the
     /// default stack).
     Git,
@@ -98,6 +100,7 @@ impl Role {
             Self::Memcached => "memcached",
             Self::Node => "node",
             Self::Python => "python",
+            Self::Rust => "rust",
             Self::Git => "git",
         }
     }
@@ -164,7 +167,7 @@ pub struct Allowlist {
     by_role: BTreeMap<Role, Vec<ImageRef>>,
     /// The PHP versions that may run, with their images, default first.
     php: Vec<(String, ImageRef)>,
-    /// The versions of the runtimes tenants run their own applications on (Node.js, Python),
+    /// The versions of the runtimes tenants run their own applications on (Node.js, Python, Rust),
     /// with their images, newest first.
     runtimes: Vec<(Role, String, ImageRef)>,
     /// For a PHP version with an image of our own: the official one to fall back to.
@@ -283,7 +286,7 @@ impl Allowlist {
                         "a php image needs its version, like \"8.4\"".to_owned(),
                     ));
                 }
-                (role @ (Role::Node | Role::Python), Some(version))
+                (role @ (Role::Node | Role::Python | Role::Rust), Some(version))
                     if is_runtime_version(&version) =>
                 {
                     if runtimes.iter().any(|(r, v, _)| *r == role && *v == version) {
@@ -300,9 +303,9 @@ impl Allowlist {
                         None => runtimes.push((role, version, reference.clone())),
                     }
                 }
-                (Role::Node | Role::Python, _) => {
+                (Role::Node | Role::Python | Role::Rust, _) => {
                     return Err(StackError::Allowlist(
-                        "a node or python image needs its version, like \"24\" or \"3.13\""
+                        "a node, python or rust image needs its version, like \"24\", \"3.13\" or \"1.100\""
                             .to_owned(),
                     ));
                 }
@@ -783,6 +786,7 @@ pub fn render(tenant: &Tenant<'_>, allowlist: &Allowlist) -> Result<Stack, Stack
             | Role::Memcached
             | Role::Node
             | Role::Python
+            | Role::Rust
             | Role::Git => {
                 continue;
             }

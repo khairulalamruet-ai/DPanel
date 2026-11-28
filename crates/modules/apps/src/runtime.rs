@@ -61,7 +61,7 @@ pub struct RuntimeAppView {
     pub id: Uuid,
     /// Short name.
     pub name: String,
-    /// `node` or `python`.
+    /// `node`, `python`, `rust` or `container`.
     pub kind: String,
     /// The runtime's version.
     pub version: String,
@@ -223,7 +223,7 @@ pub fn split_command(text: &str, port: i32) -> Result<Vec<String>, &'static str>
 pub struct SetRuntimeApp {
     /// Short name (2-32 of a-z, 0-9, `-`); needed when making one, not changeable.
     pub name: Option<String>,
-    /// `node` or `python`; needed when making one, not changeable.
+    /// `node`, `python` or `rust`; needed when making one, not changeable.
     pub kind: Option<String>,
     /// The runtime's version (see `/runtimes`); the newest when not given.
     pub version: Option<String>,
@@ -305,9 +305,11 @@ pub struct Runtimes {
     pub node: Vec<String>,
     /// Python versions, the newest first.
     pub python: Vec<String>,
+    /// Rust versions (with Cargo), the newest first.
+    pub rust: Vec<String>,
 }
 
-/// The versions of Node.js and Python that can be chosen.
+/// The versions of Node.js, Python and Rust that can be chosen.
 #[utoipa::path(get, path = "/api/v1/client/runtime-apps/runtimes", tag = "apps",
     operation_id = "clientRuntimeVersions", security(("session" = [])),
     responses((status = 200, description = "The versions", body = Runtimes),
@@ -327,6 +329,7 @@ pub async fn runtimes(
     Ok(Json(Runtimes {
         node: own(Role::Node),
         python: own(Role::Python),
+        rust: own(Role::Rust),
     }))
 }
 
@@ -446,16 +449,16 @@ fn check(req: &SetRuntimeApp, existing: Option<&store::RuntimeApp>) -> Result<Ch
                 ));
             }
             let kind = req.kind.clone().unwrap_or_default();
-            if !["node", "python"].contains(&kind.as_str()) {
-                return Err(bad("kind", "node or python."));
+            if !["node", "python", "rust"].contains(&kind.as_str()) {
+                return Err(bad("kind", "node, python or rust."));
             }
             (name, kind)
         }
     };
-    let role = if kind == "node" {
-        Role::Node
-    } else {
-        Role::Python
+    let role = match kind.as_str() {
+        "node" => Role::Node,
+        "rust" => Role::Rust,
+        _ => Role::Python,
     };
     let list = Allowlist::embedded().map_err(internal)?;
     let versions = list.runtime_versions(role);

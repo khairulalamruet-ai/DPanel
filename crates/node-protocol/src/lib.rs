@@ -2864,7 +2864,7 @@ pub enum Operation {
         username: String,
         /// The tenant's numeric user id.
         uid: u32,
-        /// `node`, `python` or `container`.
+        /// `node`, `python`, `rust` or `container`.
         kind: String,
         /// The runtime's version (`24`, `3.13`); `0` for a container.
         version: String,

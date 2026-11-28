@@ -17,4 +17,4 @@ Where they came from (2026-11-28):
   from `java-21`; `nodejs-24` from `nodejs-22`; `elasticsearch-8` from `elasticsearch`;
   `tomcat-10` from `tomcat-11`; `python-3-12`, `python-3-13` from `python-3-14`).
 - `valkey`, `rspamd`, `openresty`, `pgadmin`: the avatar of the project's GitHub organisation.
-- `dotnet`: Simple Icons 16.38.1 (CC0-1.0).
+- `dotnet`, `rust`: Simple Icons 16.38.1 (CC0-1.0).
