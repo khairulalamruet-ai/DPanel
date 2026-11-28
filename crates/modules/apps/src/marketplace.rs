@@ -23,6 +23,8 @@
 //! its own file system is new after an update, as with any container); uninstalling removes the
 //! container.
 
+use std::collections::BTreeSet;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -30,10 +32,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
+use builtpanel_audit::{AuditEntry, Outcome};
 use builtpanel_catalog::marketplace::{self, Kind, Software};
 use builtpanel_database::{
     container_images::{self as images, Image},
-    runtime_apps as store,
+    marketplace_features as app_features, plans, runtime_apps as store,
 };
 use builtpanel_http_kit::{AppError, ProblemDetails};
 use builtpanel_rbac::{Principal, Require};
@@ -99,6 +102,10 @@ pub fn admin_router() -> Router<AppsState> {
         .route(
             "/api/v1/admin/marketplace/{slug}",
             post(admin_install).delete(admin_remove),
+        )
+        .route(
+            "/api/v1/admin/marketplace/{slug}/feature",
+            post(admin_add_feature).delete(admin_remove_feature),
         )
 }
 
@@ -251,18 +258,22 @@ pub async fn list(
     State(state): State<AppsState>,
     who: Principal,
 ) -> Result<Json<Vec<SoftwareView>>, AppError> {
-    let (tenant, _) = runtime::feature(&state, &who).await?;
+    let (tenant, plan) = runtime::feature(&state, &who).await?;
     let have = installed_of(&state, tenant.id).await?;
     let offered = offered_references(&state).await?;
+    // Software made into a feature that this plan does not include is not shown (unless it is
+    // installed already: it can still be removed).
+    let barred = barred(&state, plan.id, &app_features(&state).await?).await?;
     Ok(Json(
         catalog()?
             .into_iter()
             .filter(|s| {
-                s.kind != Kind::Container
-                    || offered.contains(&s.reference())
-                    || have
-                        .iter()
-                        .any(|h| h.slug == s.slug && h.status != "removing")
+                let installed = have
+                    .iter()
+                    .any(|h| h.slug == s.slug && h.status != "removing");
+                installed
+                    || (!barred.contains(&s.slug)
+                        && (s.kind != Kind::Container || offered.contains(&s.reference())))
             })
             .map(|s| {
                 let installed = have
@@ -393,6 +404,7 @@ pub struct InstallRequest {
     request_body = InstallRequest,
     responses((status = 202, description = "Queued", body = containers::ContainerView),
               (status = 404, description = "No such software", body = ProblemDetails, content_type = "application/problem+json"),
+              (status = 403, description = "`feature_disabled`: the plan does not include this software", body = ProblemDetails, content_type = "application/problem+json"),
               (status = 409, description = "`already_installed`, `builtin`, `unavailable`, `limit_reached` or `tenant_not_running`", body = ProblemDetails, content_type = "application/problem+json")))]
 pub async fn install(
     State(state): State<AppsState>,
@@ -402,7 +414,16 @@ pub async fn install(
 ) -> Result<(StatusCode, Json<containers::ContainerView>), AppError> {
     let s = find(&slug)?;
     installable(&s)?;
-    let (tenant, _) = runtime::feature(&state, &who).await?;
+    let (tenant, plan) = runtime::feature(&state, &who).await?;
+    let made_feature = BTreeSet::from([s.slug.clone()]);
+    if app_features(&state).await?.contains(&s.slug)
+        && !barred(&state, plan.id, &made_feature).await?.is_empty()
+    {
+        return Err(AppError::forbidden(
+            "feature_disabled",
+            format!("{} is not included in this plan.", s.name),
+        ));
+    }
     if !offered_references(&state).await?.contains(&s.reference()) {
         return Err(AppError::conflict(
             "not_offered",
@@ -518,6 +539,9 @@ pub struct AdminSoftwareView {
     pub memory_mb: i32,
     /// Where its logo is (none: show the initials of the name).
     pub logo_url: Option<String>,
+    /// When the administrator made it a feature: its key (`app_<slug>`). Customers then see it
+    /// only when the feature set of their plan includes that key.
+    pub feature_key: Option<String>,
     /// Customers may install it.
     pub offered: bool,
 }
@@ -532,10 +556,14 @@ pub async fn admin_list(
     _who: Require<AppsRead>,
 ) -> Result<Json<Vec<AdminSoftwareView>>, AppError> {
     let offered = offered_references(&state).await?;
+    let features = app_features(&state).await?;
     Ok(Json(
         catalog()?
             .into_iter()
             .map(|s| AdminSoftwareView {
+                feature_key: features
+                    .contains(&s.slug)
+                    .then(|| app_features::key(&s.slug)),
                 logo_url: logo_url(&s.slug),
                 offered: s.kind == Kind::Container && offered.contains(&s.reference()),
                 category_name: category_name(&s.category),
@@ -592,6 +620,92 @@ pub async fn admin_install(
     builtpanel_audit::insert(
         &state.db,
         &containers::audit("marketplace.offered", &who, image.id),
+    )
+    .await
+    .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The slugs of the software the administrator made into features.
+async fn app_features(state: &AppsState) -> Result<BTreeSet<String>, AppError> {
+    Ok(app_features::list(&state.db)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|a| a.slug)
+        .collect())
+}
+
+/// The slugs among `features` this plan does not include.
+async fn barred(
+    state: &AppsState,
+    plan_id: Uuid,
+    features: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, AppError> {
+    let mut out = BTreeSet::new();
+    for slug in features {
+        if !plans::includes_feature(&state.db, plan_id, &app_features::key(slug))
+            .await
+            .map_err(internal)?
+        {
+            out.insert(slug.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Make a piece of software a feature of plans (`app_<slug>`): customers then see and install
+/// it only when the feature set of their plan includes it.
+#[utoipa::path(post, path = "/api/v1/admin/marketplace/{slug}/feature", tag = "apps",
+    operation_id = "adminAddSoftwareFeature", security(("session" = [])),
+    params(("slug" = String, Path, description = "Software"), ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    responses((status = 204, description = "It is a feature (`app_<slug>`)"),
+              (status = 404, description = "No such software", body = ProblemDetails, content_type = "application/problem+json"),
+              (status = 409, description = "`builtin` or `unavailable`: nothing to install", body = ProblemDetails, content_type = "application/problem+json")))]
+pub async fn admin_add_feature(
+    State(state): State<AppsState>,
+    Require(who, _): Require<AppsManage>,
+    Path(slug): Path<String>,
+) -> Result<StatusCode, AppError> {
+    let s = find(&slug)?;
+    installable(&s)?;
+    app_features::add(&state.db, &s.slug, &s.name)
+        .await
+        .map_err(internal)?;
+    builtpanel_audit::insert(
+        &state.db,
+        &AuditEntry::new("marketplace.feature_added", Outcome::Success)
+            .actor(who.account_id())
+            .target("marketplace", &s.slug),
+    )
+    .await
+    .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take the feature away: the software is governed by the offer alone again.
+#[utoipa::path(delete, path = "/api/v1/admin/marketplace/{slug}/feature", tag = "apps",
+    operation_id = "adminRemoveSoftwareFeature", security(("session" = [])),
+    params(("slug" = String, Path, description = "Software"), ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    responses((status = 204, description = "Not a feature any more"),
+              (status = 404, description = "No such software, or it is no feature", body = ProblemDetails, content_type = "application/problem+json")))]
+pub async fn admin_remove_feature(
+    State(state): State<AppsState>,
+    Require(who, _): Require<AppsManage>,
+    Path(slug): Path<String>,
+) -> Result<StatusCode, AppError> {
+    let s = find(&slug)?;
+    if !app_features::remove(&state.db, &s.slug)
+        .await
+        .map_err(internal)?
+    {
+        return Err(AppError::not_found("feature"));
+    }
+    builtpanel_audit::insert(
+        &state.db,
+        &AuditEntry::new("marketplace.feature_removed", Outcome::Success)
+            .actor(who.account_id())
+            .target("marketplace", &s.slug),
     )
     .await
     .map_err(internal)?;

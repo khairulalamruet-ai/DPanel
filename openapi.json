@@ -5127,7 +5127,7 @@
         "tags": [
           "plans"
         ],
-        "summary": "List the features the installed modules offer (for the feature set editor).",
+        "summary": "List the features the installed modules offer, and the marketplace software made into\nfeatures (`app_<slug>`), for the feature set editor.",
         "operationId": "listFeatures",
         "responses": {
           "200": {
@@ -5564,6 +5564,112 @@
           },
           "404": {
             "description": "No such software",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/marketplace/{slug}/feature": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Make a piece of software a feature of plans (`app_<slug>`): customers then see and install\nit only when the feature set of their plan includes it.",
+        "operationId": "adminAddSoftwareFeature",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Software",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is a feature (`app_<slug>`)"
+          },
+          "404": {
+            "description": "No such software",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`builtin` or `unavailable`: nothing to install",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Take the feature away: the software is governed by the offer alone again.",
+        "operationId": "adminRemoveSoftwareFeature",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Software",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Not a feature any more"
+          },
+          "404": {
+            "description": "No such software, or it is no feature",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23486,6 +23592,16 @@
               }
             }
           },
+          "403": {
+            "description": "`feature_disabled`: the plan does not include this software",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such software",
             "content": {
@@ -24439,7 +24555,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "The versions of Node.js and Python that can be chosen.",
+        "summary": "The versions of Node.js, Python and Rust that can be chosen.",
         "operationId": "clientRuntimeVersions",
         "responses": {
           "200": {
@@ -27746,6 +27862,13 @@
           "description": {
             "type": "string",
             "description": "What it is."
+          },
+          "feature_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the administrator made it a feature: its key (`app_<slug>`). Customers then see it\nonly when the feature set of their plan includes that key."
           },
           "homepage": {
             "type": "string",
@@ -31547,6 +31670,13 @@
           "module_title": {
             "type": "object",
             "description": "That module's display name by language code."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For marketplace software made into a feature (`app_<slug>`): its name. None for a\nmodule's own feature."
           }
         }
       },
@@ -36492,7 +36622,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`node` or `python`."
+            "description": "`node`, `python`, `rust` or `container`."
           },
           "memory_mb": {
             "type": "integer",
@@ -36527,7 +36657,8 @@
         "description": "What the account's applications may be, per kind.",
         "required": [
           "node",
-          "python"
+          "python",
+          "rust"
         ],
         "properties": {
           "node": {
@@ -36543,6 +36674,13 @@
               "type": "string"
             },
             "description": "Python versions, the newest first."
+          },
+          "rust": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rust versions (with Cargo), the newest first."
           }
         }
       },
@@ -37608,7 +37746,7 @@
               "string",
               "null"
             ],
-            "description": "`node` or `python`; needed when making one, not changeable."
+            "description": "`node`, `python` or `rust`; needed when making one, not changeable."
           },
           "memory_mb": {
             "type": [

@@ -698,3 +698,94 @@ async fn marketplace_software_runs_as_its_own_user_on_its_own_data_folder(pool: 
             .starts_with("docker.io/valkey/valkey@sha256:")
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn software_made_into_a_feature_is_only_for_plans_that_include_it(pool: PgPool) {
+    let e = env(&pool).await;
+    let root = e.sign_in(admin(&pool).await).await;
+    let (account, tenant) = client(&pool, "alice", 10_000).await;
+    let alice = e.sign_in(account).await;
+    let listed = |list: &Value| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["slug"] == "valkey")
+    };
+
+    // Offered, and made into a feature; a builtin entry cannot be one.
+    let (status, _) = e
+        .call(&root, "POST", "/api/v1/admin/marketplace/valkey", None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let feature = "/api/v1/admin/marketplace/valkey/feature";
+    let (status, _) = e.call(&alice, "POST", feature, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "only an administrator");
+    let (status, got) = e.call(&root, "POST", feature, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{got}");
+    let (status, _) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/marketplace/rust/feature",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, all) = e
+        .call(&root, "GET", "/api/v1/admin/marketplace", None)
+        .await;
+    let row = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "valkey")
+        .unwrap()
+        .clone();
+    assert_eq!(row["feature_key"], "app_valkey");
+
+    // The plan's feature set has applications but not this one: not shown, not installable.
+    let set: Uuid = sqlx::query_scalar(
+        "INSERT INTO feature_sets (name, features) VALUES ('apps_only', ARRAY['runtime_apps']::feature_key[]) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE plans SET feature_set_id = $1 WHERE id = (SELECT plan_id FROM tenants WHERE id = $2)",
+    )
+    .bind(set)
+    .bind(tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, mine) = e
+        .call(&alice, "GET", "/api/v1/client/marketplace", None)
+        .await;
+    assert!(!listed(&mine), "{mine}");
+    let install = "/api/v1/client/marketplace/valkey/install";
+    let (status, got) = e.call(&alice, "POST", install, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    assert!(got.to_string().contains("feature_disabled"), "{got}");
+
+    // Marked in the plan's feature set: shown and installable.
+    sqlx::query(
+        "UPDATE feature_sets SET features = ARRAY['runtime_apps', 'app_valkey']::feature_key[] WHERE id = $1",
+    )
+    .bind(set)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, mine) = e
+        .call(&alice, "GET", "/api/v1/client/marketplace", None)
+        .await;
+    assert!(listed(&mine), "{mine}");
+    let (status, got) = e.call(&alice, "POST", install, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+
+    // Taken away again: governed by the offer alone.
+    let (status, _) = e.call(&root, "DELETE", feature, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = e.call(&root, "DELETE", feature, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

@@ -1852,6 +1852,7 @@ pub async fn cache_remove(
         containers::admin_change, containers::admin_remove, containers::client_images,
         containers::client_list, containers::client_create, containers::client_update,
         marketplace::admin_list, marketplace::admin_install, marketplace::admin_remove,
+        marketplace::admin_add_feature, marketplace::admin_remove_feature,
         marketplace::list, marketplace::logo, marketplace::install, marketplace::update, marketplace::uninstall,
         gitdeploy::list, gitdeploy::create,
         gitdeploy::deploy_now, gitdeploy::rotate_secret, gitdeploy::remove, gitdeploy::webhook

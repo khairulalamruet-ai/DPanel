@@ -270,6 +270,44 @@ async fn the_feature_catalogue_and_the_presets_are_listed(pool: PgPool) {
         ]
     );
     assert_eq!(body["items"][0]["module_title"]["en"], "db-mysql title");
+    assert_eq!(body["items"][0]["title"], serde_json::Value::Null);
+
+    // Marketplace software the administrator made into a feature comes after, with its name,
+    // and a feature set may list it without it counting as unknown.
+    builtpanel_database::marketplace_features::add(&pool, "mongodb", "MongoDB")
+        .await
+        .unwrap();
+    let (_, body) = e
+        .call(Some(&root), "GET", "/api/v1/admin/features", None, false)
+        .await;
+    let last = body["items"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(
+        (
+            last["key"].as_str(),
+            last["module"].as_str(),
+            last["title"].as_str()
+        ),
+        (Some("app_mongodb"), Some("marketplace"), Some("MongoDB")),
+        "{body}"
+    );
+    let (status, made) = e
+        .call(
+            Some(&root),
+            "POST",
+            SETS,
+            Some(serde_json::json!({"name": "with_mongo", "features": ["app_mongodb", "domains"]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["unknown_features"], serde_json::json!([]), "{made}");
+    sqlx::query("DELETE FROM feature_sets WHERE name = 'with_mongo'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    builtpanel_database::marketplace_features::remove(&pool, "mongodb")
+        .await
+        .unwrap();
 
     // The four presets, with how many plans use each.
     let (status, body) = e.call(Some(&root), "GET", SETS, None, false).await;

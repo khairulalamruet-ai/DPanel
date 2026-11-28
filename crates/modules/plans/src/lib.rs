@@ -121,6 +121,9 @@ pub struct FeatureView {
     pub module_title: std::collections::BTreeMap<String, String>,
     /// The module's category (`web`, `db`, ...), for grouping.
     pub category: String,
+    /// For marketplace software made into a feature (`app_<slug>`): its name. None for a
+    /// module's own feature.
+    pub title: Option<String>,
 }
 
 /// Every feature of the installed modules.
@@ -128,6 +131,28 @@ pub struct FeatureView {
 pub struct FeatureList {
     /// By category, module, then key.
     pub items: Vec<FeatureView>,
+}
+
+/// The modules' features and the marketplace software the administrator made into features.
+async fn all_features(state: &PlansState) -> Result<Vec<FeatureView>, AppError> {
+    let mut items = declared_features(&state.mount);
+    let apps = builtpanel_database::marketplace_features::list(&state.db)
+        .await
+        .map_err(internal)?;
+    items.extend(apps.into_iter().map(|a| {
+        FeatureView {
+            key: a.key(),
+            module: "marketplace".to_owned(),
+            module_title: [
+                ("en".to_owned(), "Marketplace".to_owned()),
+                ("bn".to_owned(), "মার্কেটপ্লেস".to_owned()),
+            ]
+            .into(),
+            category: "apps".to_owned(),
+            title: Some(a.name),
+        }
+    }));
+    Ok(items)
 }
 
 fn declared_features(mount: &ModuleMount) -> Vec<FeatureView> {
@@ -142,6 +167,7 @@ fn declared_features(mount: &ModuleMount) -> Vec<FeatureView> {
                 module: manifest.module.name.clone(),
                 module_title: manifest.module.title.clone(),
                 category: manifest.module.category.as_str().to_owned(),
+                title: None,
             })
         })
         .collect();
@@ -149,7 +175,8 @@ fn declared_features(mount: &ModuleMount) -> Vec<FeatureView> {
     items
 }
 
-/// List the features the installed modules offer (for the feature set editor).
+/// List the features the installed modules offer, and the marketplace software made into
+/// features (`app_<slug>`), for the feature set editor.
 #[utoipa::path(
     get,
     path = "/api/v1/admin/features",
@@ -164,10 +191,10 @@ fn declared_features(mount: &ModuleMount) -> Vec<FeatureView> {
 pub async fn list_features(
     State(state): State<PlansState>,
     _who: Require<PlansRead>,
-) -> Json<FeatureList> {
-    Json(FeatureList {
-        items: declared_features(&state.mount),
-    })
+) -> Result<Json<FeatureList>, AppError> {
+    Ok(Json(FeatureList {
+        items: all_features(&state).await?,
+    }))
 }
 
 // -------------------------------------------------------------- feature sets
@@ -222,11 +249,12 @@ fn view(set: FeatureSet, known: &BTreeSet<String>) -> FeatureSetView {
     }
 }
 
-fn known_keys(mount: &ModuleMount) -> BTreeSet<String> {
-    declared_features(mount)
+async fn known_keys(state: &PlansState) -> Result<BTreeSet<String>, AppError> {
+    Ok(all_features(state)
+        .await?
         .into_iter()
         .map(|f| f.key)
-        .collect()
+        .collect())
 }
 
 /// All feature sets.
@@ -337,7 +365,7 @@ pub async fn list_feature_sets(
     State(state): State<PlansState>,
     _who: Require<PlansRead>,
 ) -> Result<Json<FeatureSetList>, AppError> {
-    let known = known_keys(&state.mount);
+    let known = known_keys(&state).await?;
     let items = feature_sets::list(&state.db)
         .await
         .map_err(internal)?
@@ -371,7 +399,7 @@ pub async fn get_feature_set(
         .await
         .map_err(internal)?
         .ok_or_else(|| AppError::not_found("feature_set"))?;
-    Ok(Json(view(set, &known_keys(&state.mount))))
+    Ok(Json(view(set, &known_keys(&state).await?)))
 }
 
 fn write_error(err: WriteError) -> AppError {
@@ -436,7 +464,7 @@ pub async fn create_feature_set(
         .ok_or_else(|| internal(std::io::Error::other("created feature set vanished")))?;
     Ok((
         StatusCode::CREATED,
-        Json(view(set, &known_keys(&state.mount))),
+        Json(view(set, &known_keys(&state).await?)),
     ))
 }
 
@@ -511,7 +539,7 @@ pub async fn update_feature_set(
         .await
         .map_err(internal)?
         .ok_or_else(|| AppError::not_found("feature_set"))?;
-    Ok(Json(view(set, &known_keys(&state.mount))))
+    Ok(Json(view(set, &known_keys(&state).await?)))
 }
 
 /// Delete a feature set that no plan uses.

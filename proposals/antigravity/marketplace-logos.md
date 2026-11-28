@@ -34,3 +34,19 @@ and software that ran as root now runs as its own user", API-CHANGE).
 - Test in `AppInstallerPage.test.tsx`: an entry with `logo_url` renders an `<img>` with that `src`;
   one without renders the initials.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` output in the PR.
+
+## Also: apps as features of plans, and Rust (later backend changes)
+
+- **Install app (admin)**: each `AdminSoftwareView` has `feature_key` (`app_<slug>` or `null`).
+  Add an action "Add to features" on installable (`kind = "container"`) cards:
+  `POST /api/v1/admin/marketplace/{slug}/feature`; "Remove from features":
+  `DELETE` on the same path. Show a "Feature: app_<slug>" badge when set.
+- **Feature manager**: `GET /api/v1/admin/features` now also lists those apps, with
+  `module = "marketplace"`, `category = "apps"` and `title` = the software's name (use `title` as
+  the row name when present; group them under "Apps"). Ticking one puts `app_<slug>` in the
+  feature set like any other feature; plans using that set then offer the app.
+- Customers no longer see, and cannot install (403 `feature_disabled`), an app that is a feature
+  their plan does not include.
+- **Applications**: `GET /api/v1/client/runtime-apps/runtimes` has `rust` (versions); the create
+  form offers kind `rust`. Hint for the start command: `./target/release/<name>`; the install
+  step runs `cargo build --release`.

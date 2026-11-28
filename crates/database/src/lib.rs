@@ -33,6 +33,7 @@ pub mod ip_blocks;
 pub mod license;
 pub mod mail;
 pub mod malware;
+pub mod marketplace_features;
 pub mod mfa;
 pub mod migration_transfers;
 pub mod modules;
