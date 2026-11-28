@@ -16,10 +16,12 @@ keys = ["admin.domains.read", "admin.domains.manage"]
 keys = ["domains", "redirects", "dns", "custom_ssl", "web_policy", "edit_vhost", "php_version", "php_ini"]
 
 # A plan without these keys gets the defaults: the limit counts main, addon and
-# alias names (`max_domains`) and subdomains (`max_subdomains`) separately.
+# alias names (`max_domains`) and subdomains (`max_subdomains`) separately;
+# `max_websites` counts the names that serve a site of their own (main, addon and sub, not alias).
 [limits]
 max_domains    = { type = "int", default = 10, unlimited = -1 }
 max_subdomains = { type = "int", default = 20, unlimited = -1 }
+max_websites   = { type = "int", default = 10, unlimited = -1 }
 # The most an account may set in php.ini (the options themselves are the account's).
 php_memory_limit_mb    = { type = "int", default = 256, unlimited = -1 }
 php_upload_max_mb      = { type = "int", default = 64, unlimited = -1 }

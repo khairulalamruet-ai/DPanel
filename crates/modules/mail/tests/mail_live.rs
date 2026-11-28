@@ -857,6 +857,23 @@ async fn a_plan_without_email_or_with_a_small_limit_stops_mailboxes(pool: PgPool
         (StatusCode::CONFLICT, "limit_reached"),
         "{got}"
     );
+    // A mailbox may not be given more than the plan's cap.
+    sqlx::query(
+        "UPDATE plans SET limits = limits || '{\"max_mailbox_quota_mb\": 100}'::jsonb WHERE is_default",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, got) = e
+        .call(
+            &alice,
+            "POST",
+            "/api/v1/email/mailboxes",
+            Some(json!({"username": "big", "domain": "limited.org", "password": STRONG, "quota_mb": 200})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    assert!(got.to_string().contains("quota_mb"), "{got}");
     sqlx::query("UPDATE feature_sets SET all_features = false, features = ARRAY['files']::feature_key[] WHERE id = (SELECT feature_set_id FROM plans WHERE is_default)")
         .execute(&pool)
         .await

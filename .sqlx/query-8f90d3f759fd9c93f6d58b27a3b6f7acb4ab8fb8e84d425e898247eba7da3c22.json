@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.name, p.description, p.feature_set_id, f.name AS feature_set_name,\n                  p.is_default, p.cpu_millis, p.memory_bytes, p.pids, p.disk_bytes, p.inodes,\n                  p.bandwidth_bytes, p.limits, p.isolation, p.built_in,\n                  (SELECT count(*) FROM tenants t WHERE t.plan_id = p.id AND t.status <> 'deleting') AS \"users!\",\n                  extract(epoch FROM p.created_at)::bigint AS \"created_at!\",\n                  extract(epoch FROM p.updated_at)::bigint AS \"updated_at!\"\n           FROM plans p JOIN feature_sets f ON f.id = p.feature_set_id\n           WHERE p.id = $1",
+  "query": "SELECT p.id, p.name, p.description, p.feature_set_id, f.name AS feature_set_name,\n                  p.is_default, p.cpu_millis, p.memory_bytes, p.pids, p.disk_bytes, p.inodes,\n                  p.bandwidth_bytes, p.port_speed_mbit, p.limits, p.isolation, p.built_in,\n                  (SELECT count(*) FROM tenants t WHERE t.plan_id = p.id AND t.status <> 'deleting') AS \"users!\",\n                  extract(epoch FROM p.created_at)::bigint AS \"created_at!\",\n                  extract(epoch FROM p.updated_at)::bigint AS \"updated_at!\"\n           FROM plans p JOIN feature_sets f ON f.id = p.feature_set_id\n           WHERE p.id = $1",
   "describe": {
     "columns": [
       {
@@ -137,6 +137,17 @@
       },
       {
         "ordinal": 12,
+        "name": "port_speed_mbit",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "plans",
+            "name": "port_speed_mbit"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "limits",
         "type_info": "Jsonb",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "isolation",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "built_in",
         "type_info": "Bool",
         "origin": {
@@ -169,19 +180,19 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "users!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "created_at!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -205,6 +216,7 @@
       true,
       true,
       true,
+      true,
       false,
       false,
       false,
@@ -213,5 +225,5 @@
       null
     ]
   },
-  "hash": "fc6a49098e9693eec35ba2f84049a492b46707a685a3fbcb7ce7f6600a3d636d"
+  "hash": "8f90d3f759fd9c93f6d58b27a3b6f7acb4ab8fb8e84d425e898247eba7da3c22"
 }

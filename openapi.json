@@ -36161,6 +36161,11 @@
             "format": "int64",
             "description": "Most processes; 1 to 32768.",
             "example": 128
+          },
+          "port_speed_mbit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Port speed in megabits a second; 1 to 1000000."
           }
         },
         "additionalProperties": false

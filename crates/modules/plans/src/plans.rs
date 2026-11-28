@@ -140,6 +140,9 @@ pub struct Resources {
     /// Transfer per month in megabytes; 0 or more.
     #[serde(default = "unlimited")]
     pub bandwidth_mb: i64,
+    /// Port speed in megabits a second; 1 to 1000000.
+    #[serde(default = "unlimited")]
+    pub port_speed_mbit: i64,
     /// Most processes; 1 to 32768.
     #[schema(example = 128)]
     pub pids: i64,
@@ -220,6 +223,7 @@ fn view(plan: Plan, declared: &[LimitView]) -> PlanView {
             disk_mb: from_bytes(plan.disk_bytes),
             inodes: plan.inodes.unwrap_or(-1),
             bandwidth_mb: from_bytes(plan.bandwidth_bytes),
+            port_speed_mbit: plan.port_speed_mbit.map_or(-1, i64::from),
             pids: plan.pids.map_or(-1, i64::from),
         },
         limits,
@@ -321,6 +325,7 @@ struct Checked {
     disk_bytes: Option<i64>,
     inodes: Option<i64>,
     bandwidth_bytes: Option<i64>,
+    port_speed_mbit: Option<i32>,
     limits: serde_json::Value,
 }
 
@@ -358,6 +363,14 @@ fn check(input: &PlanInput, declared: &[LimitView]) -> Result<Checked, AppError>
         r.bandwidth_mb,
         0,
         i64::MAX / MB,
+        true,
+    );
+    in_range(
+        &mut errors,
+        "port_speed_mbit",
+        r.port_speed_mbit,
+        1,
+        1_000_000,
         true,
     );
     in_range(&mut errors, "pids", r.pids, 1, 32_768, true);
@@ -409,6 +422,7 @@ fn check(input: &PlanInput, declared: &[LimitView]) -> Result<Checked, AppError>
         disk_bytes: mb(r.disk_mb),
         inodes: unlimited_or(r.inodes),
         bandwidth_bytes: mb(r.bandwidth_mb),
+        port_speed_mbit: unlimited_or(r.port_speed_mbit).and_then(|n| i32::try_from(n).ok()),
         limits: serde_json::to_value(limits).unwrap_or_default(),
     })
 }
@@ -598,6 +612,7 @@ fn write<'a>(input: &'a PlanInput, checked: &'a Checked) -> PlanWrite<'a> {
         disk_bytes: checked.disk_bytes,
         inodes: checked.inodes,
         bandwidth_bytes: checked.bandwidth_bytes,
+        port_speed_mbit: checked.port_speed_mbit,
         limits: &checked.limits,
         isolation: &input.isolation,
     }
@@ -760,6 +775,7 @@ mod tests {
                 disk_mb: 5120,
                 inodes: -1,
                 bandwidth_mb: -1,
+                port_speed_mbit: -1,
                 pids: 128,
             },
             limits: BTreeMap::new(),
@@ -834,6 +850,7 @@ mod tests {
             disk_mb: 0,
             inodes: 10,
             bandwidth_mb: -5,
+            port_speed_mbit: -1,
             pids: 99_999,
         };
         bad.limits.insert("max_seats".into(), -1); // this limit cannot be unlimited

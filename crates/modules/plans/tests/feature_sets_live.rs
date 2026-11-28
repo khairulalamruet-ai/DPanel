@@ -676,7 +676,7 @@ async fn the_plan_limits_and_the_presets_are_listed_in_wire_units(pool: PgPool) 
     assert_eq!(default["users_count"], 0);
     assert_eq!(
         default["resources"],
-        json!({"cpu_millis": 2000, "memory_mb": 2048, "disk_mb": 20480, "inodes": 500000, "bandwidth_mb": -1, "pids": 512})
+        json!({"cpu_millis": 2000, "memory_mb": 2048, "disk_mb": 20480, "inodes": 500000, "bandwidth_mb": -1, "port_speed_mbit": -1, "pids": 512})
     );
     assert_eq!(default["limits"]["max_domains"], -1);
     assert_eq!(
@@ -704,6 +704,7 @@ async fn a_plan_can_be_created_edited_made_default_and_deleted_with_an_audit_tra
     // Declared limits left out get their default; given ones are kept (-1 = unlimited).
     let mut body = plan("starter", &basic);
     body["limits"] = json!({"max_domains": 25, "mystery": 7});
+    body["resources"]["port_speed_mbit"] = json!(100);
     let (status, made) = e.call(Some(&root), "POST", PLANS, Some(body), true).await;
     assert_eq!(status, StatusCode::CREATED, "{made}");
     assert_eq!(
@@ -713,7 +714,7 @@ async fn a_plan_can_be_created_edited_made_default_and_deleted_with_an_audit_tra
     assert_eq!(made["unknown_limits"], json!(["mystery"]));
     assert_eq!(
         made["resources"],
-        json!({"cpu_millis": 1000, "memory_mb": 512, "disk_mb": 5120, "inodes": -1, "bandwidth_mb": -1, "pids": 128})
+        json!({"cpu_millis": 1000, "memory_mb": 512, "disk_mb": 5120, "inodes": -1, "bandwidth_mb": -1, "port_speed_mbit": 100, "pids": 128})
     );
     assert_eq!(
         (

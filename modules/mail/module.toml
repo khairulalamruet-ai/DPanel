@@ -19,6 +19,8 @@ keys = ["email", "webmail"]
 [limits]
 max_email_accounts = { type = "int", default = 10, unlimited = -1 }
 mail_per_hour      = { type = "int", default = 200, unlimited = -1 }
+# The most one mailbox may be given, in MiB.
+max_mailbox_quota_mb = { type = "int", default = 1024, unlimited = -1 }
 
 [ui]
 admin_nav  = { group = "System", order = 40, icon = "mail" }

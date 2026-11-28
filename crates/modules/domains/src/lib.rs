@@ -86,6 +86,7 @@ pub const DEFAULT_LIMIT: i64 = 50;
 pub const MAX_LIMIT: i64 = 200;
 /// What a plan without the limit allows (the manifest's defaults).
 const DEFAULT_MAX_DOMAINS: i64 = 10;
+const DEFAULT_MAX_WEBSITES: i64 = 10;
 const DEFAULT_MAX_SUBDOMAINS: i64 = 20;
 
 /// Dependencies of the domains handlers.
@@ -438,6 +439,15 @@ async fn add_domain(
         return Err(AppError::conflict(
             "limit_reached",
             format!("The plan allows at most {max} of these ({key})."),
+        ));
+    }
+    if kind != DomainKind::Alias
+        && let Some(max) = plan_limit(&hosting.plan, "max_websites", DEFAULT_MAX_WEBSITES)
+        && primary + addon + sub + 1 > max
+    {
+        return Err(AppError::conflict(
+            "limit_reached",
+            format!("The plan allows at most {max} websites (max_websites)."),
         ));
     }
     let added = domains::add(
@@ -1214,6 +1224,7 @@ mod tests {
             disk_bytes: None,
             inodes: None,
             bandwidth_bytes: None,
+            port_speed_mbit: None,
             limits,
             isolation: "standard".into(),
             built_in: false,

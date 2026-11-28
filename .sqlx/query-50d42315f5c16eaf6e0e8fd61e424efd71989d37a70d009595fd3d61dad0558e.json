@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO plans (name, description, feature_set_id, cpu_millis, memory_bytes, pids,\n                              disk_bytes, inodes, bandwidth_bytes, limits, isolation)\n           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+  "query": "INSERT INTO plans (name, description, feature_set_id, cpu_millis, memory_bytes, pids,\n                              disk_bytes, inodes, bandwidth_bytes, port_speed_mbit, limits, isolation)\n           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -26,6 +26,7 @@
         "Int8",
         "Int8",
         "Int8",
+        "Int4",
         "Jsonb",
         "Text"
       ]
@@ -34,5 +35,5 @@
       false
     ]
   },
-  "hash": "4e21b12beb16e5f95adde95490efc6b2e19706db5e5357307db1987b4a76199c"
+  "hash": "50d42315f5c16eaf6e0e8fd61e424efd71989d37a70d009595fd3d61dad0558e"
 }

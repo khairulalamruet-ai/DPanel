@@ -700,11 +700,13 @@ async fn the_plan_limits_the_number_of_domains_and_subdomains_and_must_include_t
     assert_eq!(status, StatusCode::CONFLICT);
 
     // Unlimited, and a plan that does not list the limit gets the module default (10).
-    sqlx::query("UPDATE plans SET limits = '{\"max_domains\": -1}' WHERE id = $1")
-        .bind(plan)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE plans SET limits = '{\"max_domains\": -1, \"max_websites\": -1}' WHERE id = $1",
+    )
+    .bind(plan)
+    .execute(&pool)
+    .await
+    .unwrap();
     for i in 0..15 {
         let (status, body) = e
             .call(
@@ -753,6 +755,67 @@ async fn the_plan_limits_the_number_of_domains_and_subdomains_and_must_include_t
         (status, code(&body)),
         (StatusCode::FORBIDDEN, "feature_disabled")
     );
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn the_plan_limits_the_number_of_websites_but_not_aliases(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, tenant) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM tenants WHERE id = $1")
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE plans SET limits = '{\"max_domains\": -1, \"max_subdomains\": -1, \"max_websites\": 2}' WHERE id = $1",
+    )
+    .bind(plan)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+    let (status, _) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("two.com")), true)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // A third site, of any kind, is over the limit.
+    let (status, body) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("three.com")), true)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "limit_reached"),
+        "{body}"
+    );
+    let (status, body) = e
+        .call(
+            Some(&a),
+            "POST",
+            CLIENT,
+            Some(json!({"fqdn": "a.example.com", "kind": "sub", "parent_domain_id": main["id"]})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "limit_reached"),
+        "{body}"
+    );
+    // An alias serves the site it points at, so it is not a website of its own.
+    let (status, body) = e
+        .call(
+            Some(&a),
+            "POST",
+            CLIENT,
+            Some(json!({"fqdn": "alias.org", "kind": "alias", "parent_domain_id": main["id"]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 #[sqlx::test(migrations = "../../../migrations")]

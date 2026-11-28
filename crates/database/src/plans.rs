@@ -30,6 +30,8 @@ pub struct Plan {
     pub inodes: Option<i64>,
     /// Transfer per month.
     pub bandwidth_bytes: Option<i64>,
+    /// Port speed in megabits a second.
+    pub port_speed_mbit: Option<i32>,
     /// Module limits, key to number (-1 = unlimited).
     pub limits: Value,
     /// `standard` or `strict`.
@@ -65,6 +67,8 @@ pub struct PlanWrite<'a> {
     pub inodes: Option<i64>,
     /// Transfer per month.
     pub bandwidth_bytes: Option<i64>,
+    /// Port speed in megabits a second.
+    pub port_speed_mbit: Option<i32>,
     /// Module limits.
     pub limits: &'a Value,
     /// `standard` or `strict`.
@@ -106,6 +110,7 @@ struct Row {
     disk_bytes: Option<i64>,
     inodes: Option<i64>,
     bandwidth_bytes: Option<i64>,
+    port_speed_mbit: Option<i32>,
     limits: Value,
     isolation: String,
     built_in: bool,
@@ -129,6 +134,7 @@ impl From<Row> for Plan {
             disk_bytes: r.disk_bytes,
             inodes: r.inodes,
             bandwidth_bytes: r.bandwidth_bytes,
+            port_speed_mbit: r.port_speed_mbit,
             limits: r.limits,
             isolation: r.isolation,
             built_in: r.built_in,
@@ -148,7 +154,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Plan>, sqlx::Error> {
         Row,
         r#"SELECT p.id, p.name, p.description, p.feature_set_id, f.name AS feature_set_name,
                   p.is_default, p.cpu_millis, p.memory_bytes, p.pids, p.disk_bytes, p.inodes,
-                  p.bandwidth_bytes, p.limits, p.isolation, p.built_in,
+                  p.bandwidth_bytes, p.port_speed_mbit, p.limits, p.isolation, p.built_in,
                   (SELECT count(*) FROM tenants t WHERE t.plan_id = p.id AND t.status <> 'deleting') AS "users!",
                   extract(epoch FROM p.created_at)::bigint AS "created_at!",
                   extract(epoch FROM p.updated_at)::bigint AS "updated_at!"
@@ -170,7 +176,7 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<Plan>, sqlx::Error> {
         Row,
         r#"SELECT p.id, p.name, p.description, p.feature_set_id, f.name AS feature_set_name,
                   p.is_default, p.cpu_millis, p.memory_bytes, p.pids, p.disk_bytes, p.inodes,
-                  p.bandwidth_bytes, p.limits, p.isolation, p.built_in,
+                  p.bandwidth_bytes, p.port_speed_mbit, p.limits, p.isolation, p.built_in,
                   (SELECT count(*) FROM tenants t WHERE t.plan_id = p.id AND t.status <> 'deleting') AS "users!",
                   extract(epoch FROM p.created_at)::bigint AS "created_at!",
                   extract(epoch FROM p.updated_at)::bigint AS "updated_at!"
@@ -225,8 +231,8 @@ pub async fn includes_feature(
 pub async fn insert(conn: &mut PgConnection, plan: &PlanWrite<'_>) -> Result<Uuid, WriteError> {
     sqlx::query_scalar!(
         r#"INSERT INTO plans (name, description, feature_set_id, cpu_millis, memory_bytes, pids,
-                              disk_bytes, inodes, bandwidth_bytes, limits, isolation)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id"#,
+                              disk_bytes, inodes, bandwidth_bytes, port_speed_mbit, limits, isolation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id"#,
         plan.name,
         plan.description,
         plan.feature_set_id,
@@ -236,6 +242,7 @@ pub async fn insert(conn: &mut PgConnection, plan: &PlanWrite<'_>) -> Result<Uui
         plan.disk_bytes,
         plan.inodes,
         plan.bandwidth_bytes,
+        plan.port_speed_mbit,
         plan.limits,
         plan.isolation,
     )
@@ -259,7 +266,7 @@ pub async fn update(
            SET name = CASE WHEN built_in THEN name ELSE $2 END,
                description = $3, feature_set_id = $4, cpu_millis = $5, memory_bytes = $6,
                pids = $7, disk_bytes = $8, inodes = $9, bandwidth_bytes = $10,
-               limits = $11, isolation = $12
+               port_speed_mbit = $11, limits = $12, isolation = $13
            WHERE id = $1"#,
         id,
         plan.name,
@@ -271,6 +278,7 @@ pub async fn update(
         plan.disk_bytes,
         plan.inodes,
         plan.bandwidth_bytes,
+        plan.port_speed_mbit,
         plan.limits,
         plan.isolation,
     )

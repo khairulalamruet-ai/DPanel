@@ -503,12 +503,27 @@ pub async fn create_mailbox(
         ));
     }
     check_password(&req.password).map_err(|e| field("password", "weak", &e.to_string()))?;
-    let quota_mb = req.quota_mb.unwrap_or(rules.default_quota_mb);
+    let quota_cap = plan_limit(&h.plan, "max_mailbox_quota_mb", 1024);
+    // Left out, the panel's default is used, but never more than the plan allows.
+    let quota_mb = req.quota_mb.unwrap_or_else(|| {
+        quota_cap
+            .and_then(|c| i32::try_from(c).ok())
+            .map_or(rules.default_quota_mb, |c| rules.default_quota_mb.min(c))
+    });
     if !(1..=1_048_576).contains(&quota_mb) {
         return Err(field(
             "quota_mb",
             "out_of_range",
             "The size must be 1 MB to 1 TB.",
+        ));
+    }
+    if let Some(cap) = quota_cap
+        && i64::from(quota_mb) > cap
+    {
+        return Err(field(
+            "quota_mb",
+            "over_plan_limit",
+            &format!("The plan allows at most {cap} MB for a mailbox."),
         ));
     }
     if let Some(limit) = plan_limit(&h.plan, "max_email_accounts", 10)

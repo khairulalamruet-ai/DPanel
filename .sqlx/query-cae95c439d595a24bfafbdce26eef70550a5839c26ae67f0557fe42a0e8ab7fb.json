@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE plans\n           SET name = CASE WHEN built_in THEN name ELSE $2 END,\n               description = $3, feature_set_id = $4, cpu_millis = $5, memory_bytes = $6,\n               pids = $7, disk_bytes = $8, inodes = $9, bandwidth_bytes = $10,\n               port_speed_mbit = $11, limits = $12, isolation = $13\n           WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int4",
+        "Int8",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int4",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cae95c439d595a24bfafbdce26eef70550a5839c26ae67f0557fe42a0e8ab7fb"
+}
