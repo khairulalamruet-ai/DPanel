@@ -76,7 +76,8 @@ pub struct Software {
     pub category: String,
     /// What it is, one or two sentences.
     pub description: String,
-    /// SPDX identifier of the license; the marketplace lists open-source software only.
+    /// SPDX identifier of the license: open source, or source-available where customers expect the
+    /// software (MongoDB, SSPL); never proprietary.
     pub license: String,
     /// Project page.
     #[serde(default)]
