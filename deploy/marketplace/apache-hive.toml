@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "Apache Hive."
 license     = "Apache-2.0"
 covers      = ["Apache Hive"]
-reason      = "not packaged for the panel yet"
+reason      = "it needs Hadoop and a metastore database; in one container it loses its table list at every restart"

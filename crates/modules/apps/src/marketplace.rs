@@ -26,7 +26,8 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
 use builtpanel_catalog::marketplace::{self, Kind, Software};
@@ -51,6 +52,44 @@ pub fn client_router() -> Router<AppsState> {
         .route("/api/v1/client/marketplace/{slug}/install", post(install))
         .route("/api/v1/client/marketplace/{slug}/update", post(update))
         .route("/api/v1/client/marketplace/{slug}", delete(uninstall))
+}
+
+/// The routes without a session: the logos (an `<img>` loads them; they are the same for everyone).
+pub fn public_router() -> Router<AppsState> {
+    Router::new().route("/api/v1/public/marketplace/logos/{slug}", get(logo))
+}
+
+/// Where an entry's logo is served, when it has one.
+fn logo_url(slug: &str) -> Option<String> {
+    marketplace::logo(slug).map(|_| format!("/api/v1/public/marketplace/logos/{slug}"))
+}
+
+/// The logo of a piece of software.
+#[utoipa::path(get, path = "/api/v1/public/marketplace/logos/{slug}", tag = "apps",
+    operation_id = "marketplaceLogo",
+    params(("slug" = String, Path, description = "Software")),
+    responses((status = 200, description = "The image (GIF, PNG, JPEG or SVG)", content_type = "image/*"),
+              (status = 404, description = "No logo", body = ProblemDetails, content_type = "application/problem+json")))]
+pub async fn logo(Path(slug): Path<String>) -> Result<Response, AppError> {
+    let (kind, bytes) = marketplace::logo(&slug).ok_or_else(|| AppError::not_found("logo"))?;
+    let mut response = (StatusCode::OK, bytes).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    // A build carries one set of logos; a day is long enough and short enough.
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    // An SVG opened on its own is a document: nothing in it may run or load.
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
+    Ok(response)
 }
 
 /// The administrator's routes.
@@ -111,6 +150,8 @@ pub struct SoftwareView {
     pub port: i32,
     /// `container`: the memory it gets, MiB.
     pub memory_mb: i32,
+    /// Where its logo is (none: show the initials of the name).
+    pub logo_url: Option<String>,
     /// What the account has.
     pub installed: Option<Installed>,
 }
@@ -235,6 +276,7 @@ pub async fn list(
                         update_available: h.version != s.version,
                     });
                 SoftwareView {
+                    logo_url: logo_url(&s.slug),
                     category_name: category_name(&s.category),
                     kind: kind_name(s.kind).to_owned(),
                     slug: s.slug,
@@ -259,6 +301,22 @@ pub async fn list(
 
 /// The image of this entry in the image catalog (added when it is not there).
 async fn image_of(state: &AppsState, s: &Software) -> Result<Image, AppError> {
+    let image = add_image(state, s).await?;
+    // How it is run follows the entry (a build may change it for the same image).
+    let run = images::RunAs {
+        user: &s.user,
+        data_path: if s.data.is_empty() { "/data" } else { &s.data },
+    };
+    if image.run_as != run.user || image.data_path != run.data_path {
+        images::set_run_as(&state.db, image.id, run)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(image)
+}
+
+/// The image of this entry in the image catalog, added when it is not there.
+async fn add_image(state: &AppsState, s: &Software) -> Result<Image, AppError> {
     let reference = s.reference();
     if let Some(i) = images::list(&state.db, false)
         .await
@@ -458,6 +516,8 @@ pub struct AdminSoftwareView {
     pub reason: String,
     /// `container`: the memory it gets, MiB.
     pub memory_mb: i32,
+    /// Where its logo is (none: show the initials of the name).
+    pub logo_url: Option<String>,
     /// Customers may install it.
     pub offered: bool,
 }
@@ -476,6 +536,7 @@ pub async fn admin_list(
         catalog()?
             .into_iter()
             .map(|s| AdminSoftwareView {
+                logo_url: logo_url(&s.slug),
                 offered: s.kind == Kind::Container && offered.contains(&s.reference()),
                 category_name: category_name(&s.category),
                 kind: kind_name(s.kind).to_owned(),
@@ -586,6 +647,28 @@ pub async fn admin_remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_logo_is_served_with_its_type_and_a_missing_one_is_404() {
+        let response = logo(Path("redis".into())).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], "image/gif");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(
+            headers[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("sandbox")
+        );
+        assert!(logo(Path("no-such-thing".into())).await.is_err());
+        assert_eq!(
+            logo_url("redis").as_deref(),
+            Some("/api/v1/public/marketplace/logos/redis")
+        );
+        assert_eq!(logo_url("no-such-thing"), None);
+    }
 
     #[test]
     fn the_note_of_an_image_names_software_and_version() {

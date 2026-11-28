@@ -306,6 +306,7 @@ pub fn operation_secrets(
                     memory_mb,
                     env: None,
                     image,
+                    run,
                 } => {
                     let sealed = builtpanel_database::runtime_apps::sealed_env(&db, app_id)
                         .await
@@ -344,6 +345,7 @@ pub fn operation_secrets(
                         memory_mb,
                         env: Some(builtpanel_node_protocol::RuntimeEnv(env)),
                         image,
+                        run,
                     });
                 }
                 // A WordPress user's new password: sealed by the API, opened here for this
@@ -689,6 +691,7 @@ mod tests {
             memory_mb: 256,
             env: None,
             image: None,
+            run: None,
         };
         let fill = operation_secrets(pool.clone(), key.clone());
         let Operation::SetRuntimeApp { env, .. } = fill(op.clone()).await.unwrap() else {

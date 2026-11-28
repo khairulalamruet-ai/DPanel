@@ -1,9 +1,21 @@
 slug        = "percona"
 name        = "Percona Server"
 category    = "databases"
-kind        = "unavailable"
+kind        = "container"
 description = "A MySQL-compatible server by Percona."
 license     = "GPL-2.0-only"
 homepage    = "https://www.percona.com"
 covers      = ["Percona", "Percona 5.7 (service)", "Percona 8.0 (service)"]
-reason      = "the image starts as root starts as root and then switches to its own user; use the panel's MariaDB"
+version     = "8.4.11"
+image       = "docker.io/percona/percona-server"
+track       = "8.4"
+tag         = "8.4.11"
+digest      = "sha256:e95917e6dc1242a773e35a1d93f2ede275c9b48eab4354c446d64cefe6bb79be"
+port        = 3306
+memory_mb   = 1024
+user        = "1001:0"
+data        = "/var/lib/mysql"
+usage       = "Connect to host \"percona\", port 3306, as root with no password, from inside your account; set a password first (ALTER USER root IDENTIFIED BY ...)."
+
+[env]
+MYSQL_ALLOW_EMPTY_PASSWORD = "yes"

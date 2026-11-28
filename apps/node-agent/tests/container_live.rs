@@ -47,6 +47,7 @@ fn set(name: &str, image: Option<&str>, port: u16, memory_mb: u32) -> Operation 
         memory_mb,
         env: Some(RuntimeEnv(vec![("GREETING".into(), "hello".into())])),
         image: image.map(str::to_owned),
+        run: None,
     }
 }
 

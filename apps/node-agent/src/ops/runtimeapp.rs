@@ -16,7 +16,9 @@ use std::{os::unix::fs::PermissionsExt as _, sync::Arc, time::Duration};
 
 use builtpanel_docker_manager::{ContainerSpec, DockerError, Network, Restart, Tmpfs, VolumeMount};
 use builtpanel_domain::TenantUsername;
-use builtpanel_node_protocol::{AgentError, ErrorCode, Operation, Output, RuntimeEnv};
+use builtpanel_node_protocol::{
+    AgentError, ContainerRun, ErrorCode, Operation, Output, RunSettings, RuntimeEnv,
+};
 use builtpanel_tenant_stack::{Allowlist, Role, files_volume_name, network_name};
 
 use super::{
@@ -54,6 +56,15 @@ fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// The user (never root) and the data folder of a container: `/data` and the image's own user
+/// unless the marketplace says otherwise.
+fn run_settings(run: Option<&ContainerRun>) -> Result<RunSettings, AgentError> {
+    run.map_or_else(
+        || Ok((None, "/data".into())),
+        |r| r.checked().map_err(invalid),
+    )
 }
 
 /// A folder below the web directory: plain, relative, no `..`.
@@ -149,12 +160,14 @@ async fn set_container(
     port: u16,
     memory_mb: u32,
     env: RuntimeEnv,
+    run: Option<ContainerRun>,
 ) -> Result<Output, AgentError> {
     let username = TenantUsername::parse(username).map_err(|e| invalid(&e.to_string()))?;
     if uid < 10_000 || !valid_name(name) || port < 1024 || !(32..=4096).contains(&memory_mb) {
         return Err(invalid("the container's settings are not valid"));
     }
     valid_env(&env)?;
+    let (user, data_path) = run_settings(run.as_ref())?;
     let image = builtpanel_docker_manager::ImageRef::parse(
         image.ok_or_else(|| invalid("a container needs an image"))?,
     )
@@ -178,6 +191,9 @@ async fn set_container(
     spec.cpu_millis = 1000;
     spec.pids_limit = 256;
     spec.tenant = None;
+    // An image that starts as root only to hand over to its own user is that user from the
+    // start; it gets no capability either way.
+    spec.user = user;
     // An image may write anywhere in its own file system (it is thrown away with the
     // container); what it keeps goes to /data.
     spec.writable_root = true;
@@ -194,9 +210,10 @@ async fn set_container(
         .create_volume(&data)
         .await
         .map_err(|e| docker_error(&e))?;
+    // A new volume takes over what the image has at this path, with its owner.
     spec.volumes = vec![VolumeMount {
         volume: data,
-        target: "/data".into(),
+        target: data_path,
         read_only: false,
     }];
     for (key, value) in env.0 {
@@ -247,6 +264,7 @@ pub async fn set_runtime_app(
         memory_mb,
         env,
         image,
+        run,
     } = op
     else {
         return Err(super::wrong_operation());
@@ -262,6 +280,7 @@ pub async fn set_runtime_app(
             port,
             memory_mb,
             env.unwrap_or(RuntimeEnv(Vec::new())),
+            run,
         )
         .await;
     }
@@ -544,6 +563,33 @@ pub async fn remove_runtime_app(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_runs_as_its_own_user_or_as_given_but_never_as_root() {
+        assert_eq!(run_settings(None).unwrap(), (None, "/data".to_owned()));
+        let run = |user: Option<&str>, data: Option<&str>| ContainerRun {
+            user: user.map(str::to_owned),
+            data_path: data.map(str::to_owned),
+        };
+        assert_eq!(
+            run_settings(Some(&run(Some("999:999"), Some("/data/db")))).unwrap(),
+            (Some((999, 999)), "/data/db".to_owned())
+        );
+        assert_eq!(
+            run_settings(Some(&run(None, None))).unwrap(),
+            (None, "/data".to_owned())
+        );
+        for bad in [
+            run(Some("0:0"), None),
+            run(Some("0:999"), None),
+            run(Some("root"), None),
+            run(None, Some("/proc/1")),
+            run(None, Some("/a/../etc")),
+            run(None, Some("relative")),
+        ] {
+            assert!(run_settings(Some(&bad)).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn values_are_quoted_so_that_nothing_in_them_runs() {

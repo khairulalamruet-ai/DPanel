@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "Infinispan."
 license     = "Apache-2.0"
 covers      = ["Infinispan"]
-reason      = "not packaged for the panel yet"
+reason      = "it makes its login at the first start and shows it only in its log, which an account cannot read yet"

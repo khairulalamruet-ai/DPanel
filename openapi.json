@@ -26632,6 +26632,44 @@
         }
       }
     },
+    "/api/v1/public/marketplace/logos/{slug}": {
+      "get": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "The logo of a piece of software.",
+        "operationId": "marketplaceLogo",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "description": "Software",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image (GIF, PNG, JPEG or SVG)",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "404": {
+            "description": "No logo",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/public/nodes/enroll": {
       "post": {
         "tags": [
@@ -27720,6 +27758,13 @@
           "license": {
             "type": "string",
             "description": "SPDX license."
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its logo is (none: show the initials of the name)."
           },
           "memory_mb": {
             "type": "integer",
@@ -38014,6 +38059,13 @@
           "license": {
             "type": "string",
             "description": "SPDX license."
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its logo is (none: show the initials of the name)."
           },
           "memory_mb": {
             "type": "integer",

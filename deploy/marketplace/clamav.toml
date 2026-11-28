@@ -6,4 +6,4 @@ description = "An antivirus engine."
 license     = "GPL-2.0-only"
 homepage    = "https://www.clamav.net"
 covers      = ["ClamAV (security)"]
-reason      = "its image starts as root and then switches to its own user"
+reason      = "its image has to start as root (it makes its run folder there) and the panel never runs a container as root; the panel's own malware scanner (Security) checks sites"

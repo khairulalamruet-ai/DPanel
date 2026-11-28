@@ -1,9 +1,21 @@
 slug        = "mysql"
 name        = "MySQL"
 category    = "databases"
-kind        = "unavailable"
+kind        = "container"
 description = "The MySQL database server."
 license     = "GPL-2.0-only"
 homepage    = "https://www.mysql.com"
 covers      = ["MySQL", "MySQL 5.6", "MySQL 5.7", "MySQL 8.0", "MySQL 8.4 (service)", "MySQL 9.4 (service)", "MySQL 9.7 (service)", "MySQL Common (library)"]
-reason      = "the MySQL image  starts as root and then switches to its own user; use the panel's MariaDB, which speaks the same protocol"
+version     = "9.7.4.1"
+image       = "docker.io/library/mysql"
+track       = "9"
+tag         = "9.7.4.1"
+digest      = "sha256:1f2ca53a9e94ff9f1f313099fa7dc7fb2f72e180ca5b2ef83574031e451bbbf1"
+port        = 3306
+memory_mb   = 1024
+user        = "999:999"
+data        = "/var/lib/mysql"
+usage       = "Connect to host \"mysql\", port 3306, as root with no password, from inside your account; set a password first (ALTER USER root IDENTIFIED BY ...)."
+
+[env]
+MYSQL_ALLOW_EMPTY_PASSWORD = "yes"

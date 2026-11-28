@@ -1,9 +1,23 @@
 slug        = "cassandra"
 name        = "Apache Cassandra"
 category    = "databases"
-kind        = "unavailable"
+kind        = "container"
 description = "A distributed wide-column database."
 license     = "Apache-2.0"
 homepage    = "https://cassandra.apache.org"
 covers      = ["Cassandra"]
-reason      = "its image starts as root and then switches to its own user"
+version     = "5.0.9"
+image       = "docker.io/library/cassandra"
+track       = "5"
+tag         = "5.0.9"
+digest      = "sha256:5e996210152ab03e7e4af435ea853a6657954f1d6360ef1283f56cdbd8ad5020"
+port        = 9042
+memory_mb   = 2048
+user        = "999:999"
+data        = "/var/lib/cassandra"
+usage       = "CQL on host \"cassandra\", port 9042, from inside your account (no login; it is reachable only from inside your account). It needs a minute to start."
+
+[env]
+MAX_HEAP_SIZE = "1G"
+HEAP_NEWSIZE = "256M"
+JVM_EXTRA_OPTS = "-Djava.io.tmpdir=/var/lib/cassandra -Djna.tmpdir=/var/lib/cassandra"

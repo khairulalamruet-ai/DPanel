@@ -18,6 +18,23 @@ use serde::{Deserialize, Serialize};
 
 include!(concat!(env!("OUT_DIR"), "/marketplace_files.rs"));
 
+/// The logos, by slug.
+mod logos {
+    include!(concat!(env!("OUT_DIR"), "/marketplace_logos.rs"));
+}
+
+/// The largest logo a build may carry.
+pub const MAX_LOGO_BYTES: usize = 256 * 1024;
+
+/// The logo of an entry: its content type and bytes.
+#[must_use]
+pub fn logo(slug: &str) -> Option<(&'static str, &'static [u8])> {
+    logos::LOGOS
+        .iter()
+        .find(|(s, _, _)| *s == slug)
+        .map(|(_, kind, bytes)| (*kind, *bytes))
+}
+
 /// The groups, in the order a customer sees them.
 pub const CATEGORIES: &[(&str, &str)] = &[
     ("databases", "Databases"),
@@ -103,7 +120,17 @@ pub struct Software {
     /// `container`: how to use it once it runs (host name is the container's name).
     #[serde(default)]
     pub usage: String,
+    /// `container`: `uid:gid` to run it as, for an image that starts as root only to hand over
+    /// to its own user (it is then that user from the start); empty: the image's own user.
+    #[serde(default)]
+    pub user: String,
+    /// `container`: where its data volume goes (`/data` when empty). A new volume takes over the
+    /// image's folder there, with its owner, so the user above can write to it.
+    #[serde(default)]
+    pub data: String,
 }
+
+pub use builtpanel_node_protocol::{valid_data_path, valid_user};
 
 impl Software {
     /// `repo@sha256:...`, what the node runs.
@@ -192,6 +219,12 @@ impl Software {
         }
         if !(32..=4096).contains(&self.memory_mb) {
             return Err("the memory is 32 to 4096 MiB".into());
+        }
+        if !self.user.is_empty() && !valid_user(&self.user) {
+            return Err("the user is uid:gid with a uid other than 0".into());
+        }
+        if !self.data.is_empty() && !valid_data_path(&self.data) {
+            return Err("the data folder is an absolute path of plain names".into());
         }
         for (k, v) in &self.env {
             let name_ok = !k.is_empty()
@@ -292,6 +325,67 @@ mod tests {
         format!(
             "slug='x1'\nname='X'\ncategory='databases'\ndescription='d'\nlicense='MIT'\nkind='container'\nversion='1'\nimage='docker.io/library/x'\ntag='1'\ndigest='{DIGEST}'\nport=6379\nmemory_mb=128\n{extra}"
         )
+    }
+
+    #[test]
+    fn every_logo_belongs_to_an_entry_and_is_small() {
+        let all = embedded().unwrap();
+        assert!(logos::LOGOS.len() > 100, "{}", logos::LOGOS.len());
+        for (slug, kind, bytes) in logos::LOGOS {
+            assert!(all.iter().any(|s| s.slug == *slug), "{slug} has no entry");
+            assert!(bytes.len() <= MAX_LOGO_BYTES, "{slug} is too large");
+            let magic_ok = match *kind {
+                "image/gif" => bytes.starts_with(b"GIF8"),
+                "image/png" => bytes.starts_with(b"\x89PNG"),
+                "image/jpeg" => bytes.starts_with(&[0xff, 0xd8]),
+                "image/svg+xml" => {
+                    bytes.starts_with(b"<svg")
+                        && !bytes.windows(7).any(|w| w.eq_ignore_ascii_case(b"<script"))
+                }
+                _ => false,
+            };
+            assert!(magic_ok, "{slug} is not the {kind} its name says");
+        }
+        assert_eq!(logo("redis").map(|(k, _)| k), Some("image/gif"));
+        assert_eq!(logo("no-such-thing"), None);
+    }
+
+    #[test]
+    fn users_and_data_folders_are_checked() {
+        for good in ["999:999", "1000:0", "7474:7474"] {
+            assert!(valid_user(good), "{good}");
+        }
+        for bad in [
+            "",
+            "0:0",
+            "0:999",
+            "999",
+            "999:",
+            ":999",
+            "a:b",
+            "01:1",
+            "99999999999:1",
+        ] {
+            assert!(!valid_user(bad), "{bad}");
+        }
+        for good in [
+            "/data",
+            "/data/db",
+            "/var/lib/mysql",
+            "/usr/share/elasticsearch/data",
+        ] {
+            assert!(valid_data_path(good), "{good}");
+        }
+        for bad in [
+            "", "data", "/", "/data/", "/a/../b", "/./x", "/proc/x", "/sys", "/dev/shm", "/tmp",
+            "/a b", "/.hidden",
+        ] {
+            assert!(!valid_data_path(bad), "{bad}");
+        }
+        let entry = |extra: &str| parse("x1.toml", &container(extra));
+        assert!(entry("user = \"999:999\"\ndata = \"/data/db\"\n").is_ok());
+        assert!(entry("user = \"0:0\"\n").is_err());
+        assert!(entry("data = \"/proc/self\"\n").is_err());
     }
 
     #[test]

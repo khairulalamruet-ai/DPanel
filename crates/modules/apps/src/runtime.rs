@@ -356,16 +356,21 @@ pub(crate) async fn queue_set(
     install: bool,
 ) -> Result<Uuid, AppError> {
     // A container runs an approved image as it is: no command, no install, no files.
-    let image = if app.kind == "container" {
-        Some(
-            builtpanel_database::container_images::of_app(conn, app.id)
-                .await
-                .map_err(internal)?
-                .ok_or_else(|| bad("image_id", "The image of this container is gone."))?
-                .reference,
-        )
+    let (image, run) = if app.kind == "container" {
+        let image = builtpanel_database::container_images::of_app(conn, app.id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| bad("image_id", "The image of this container is gone."))?;
+        // Only what differs from the default goes on the wire.
+        let run = (!image.run_as.is_empty() || image.data_path != "/data").then(|| {
+            builtpanel_node_protocol::ContainerRun {
+                user: (!image.run_as.is_empty()).then(|| image.run_as.clone()),
+                data_path: (image.data_path != "/data").then(|| image.data_path.clone()),
+            }
+        });
+        (Some(image.reference), run)
     } else {
-        None
+        (None, None)
     };
     let command = if image.is_some() {
         Vec::new()
@@ -387,6 +392,7 @@ pub(crate) async fn queue_set(
         memory_mb: u32::try_from(app.memory_mb).unwrap_or(256),
         env: None,
         image,
+        run,
     };
     let payload = serde_json::to_value(&op).map_err(internal)?;
     let queued = operations::enqueue_in(

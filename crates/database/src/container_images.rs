@@ -21,9 +21,14 @@ pub struct Image {
     pub note: String,
     /// Whether clients may choose it.
     pub enabled: bool,
+    /// `uid:gid` to run it as; empty: the image's own user.
+    pub run_as: String,
+    /// Where its data volume is mounted.
+    pub data_path: String,
 }
 
-const COLUMNS: &str = "id, name, reference, default_port, default_memory_mb, note, enabled";
+const COLUMNS: &str =
+    "id, name, reference, default_port, default_memory_mb, note, enabled, run_as, data_path";
 
 fn row(r: &PgRow) -> Result<Image, sqlx::Error> {
     Ok(Image {
@@ -34,6 +39,8 @@ fn row(r: &PgRow) -> Result<Image, sqlx::Error> {
         default_memory_mb: r.try_get("default_memory_mb")?,
         note: r.try_get("note")?,
         enabled: r.try_get("enabled")?,
+        run_as: r.try_get("run_as")?,
+        data_path: r.try_get("data_path")?,
     })
 }
 
@@ -52,6 +59,41 @@ pub struct Write<'a> {
     pub note: &'a str,
     /// Enabled.
     pub enabled: bool,
+}
+
+/// How an image is run: `uid:gid` (empty: the image's own user) and where its data volume is.
+#[derive(Debug, Clone, Copy)]
+pub struct RunAs<'a> {
+    /// `uid:gid`, or empty.
+    pub user: &'a str,
+    /// Absolute path of the data volume.
+    pub data_path: &'a str,
+}
+
+impl Default for RunAs<'_> {
+    fn default() -> Self {
+        Self {
+            user: "",
+            data_path: "/data",
+        }
+    }
+}
+
+/// Sets how an image is run (the marketplace keeps it in step with its entry).
+///
+/// # Errors
+/// Database errors (a value the table does not accept among them).
+pub async fn set_run_as(pool: &PgPool, id: Uuid, run: RunAs<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE container_images SET run_as = $2, data_path = $3, updated_at = now() \
+         WHERE id = $1 AND (run_as <> $2 OR data_path <> $3)",
+    )
+    .bind(id)
+    .bind(run.user)
+    .bind(run.data_path)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Why a write failed.

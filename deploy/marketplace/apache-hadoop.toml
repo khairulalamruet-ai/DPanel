@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "Apache Hadoop."
 license     = "Apache-2.0"
 covers      = ["Apache Hadoop"]
-reason      = "not packaged for the panel yet"
+reason      = "it is a cluster of several services (HDFS, YARN) and is of no use as one container of an account"

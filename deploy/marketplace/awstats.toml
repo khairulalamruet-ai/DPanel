@@ -6,4 +6,4 @@ description = "Web statistics from the access logs."
 license     = "GPL-3.0-or-later"
 homepage    = "https://awstats.org"
 covers      = ["AWStats"]
-reason      = "not packaged for the panel yet"
+reason      = "it reads the web server logs of the whole account, which a container does not get"

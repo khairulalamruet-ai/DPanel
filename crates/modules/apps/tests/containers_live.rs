@@ -633,3 +633,68 @@ async fn customers_install_only_what_the_administrator_offers(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn marketplace_software_runs_as_its_own_user_on_its_own_data_folder(pool: PgPool) {
+    let e = env(&pool).await;
+    let root = e.sign_in(admin(&pool).await).await;
+    let (account, tenant) = client(&pool, "alice", 10_000).await;
+    let alice = e.sign_in(account).await;
+
+    // Every entry with a logo says where it is; the logo is served without a session.
+    let (_, all) = e
+        .call(&root, "GET", "/api/v1/admin/marketplace", None)
+        .await;
+    let valkey = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "valkey")
+        .unwrap()
+        .clone();
+    assert_eq!(valkey["kind"], "container", "{valkey}");
+    assert_eq!(
+        valkey["logo_url"],
+        "/api/v1/public/marketplace/logos/valkey"
+    );
+
+    // Offered: its image is in the catalog with the entry's user and data folder.
+    let (status, got) = e
+        .call(&root, "POST", "/api/v1/admin/marketplace/valkey", None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{got}");
+    let (run_as, data_path): (String, String) = sqlx::query_as(
+        "SELECT run_as, data_path FROM container_images WHERE note LIKE 'marketplace:valkey:%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((run_as.as_str(), data_path.as_str()), ("999:999", "/data"));
+
+    // Installed: the node is told to run it as that user, never as root.
+    let (status, got) = e
+        .call(
+            &alice,
+            "POST",
+            "/api/v1/client/marketplace/valkey/install",
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    let payload: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload FROM operations WHERE tenant_id = $1 AND kind = 'set_runtime_app' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["run"], json!({"user": "999:999"}), "{payload}");
+    assert!(
+        payload["image"]
+            .as_str()
+            .unwrap()
+            .starts_with("docker.io/valkey/valkey@sha256:")
+    );
+}

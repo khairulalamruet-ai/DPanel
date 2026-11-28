@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "Apache Derby."
 license     = "Apache-2.0"
 covers      = ["Apache Derby"]
-reason      = "not packaged for the panel yet"
+reason      = "there is no official container image; it is mostly used inside Java applications, which bring it themselves"

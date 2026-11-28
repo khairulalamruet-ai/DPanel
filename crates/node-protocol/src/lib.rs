@@ -969,6 +969,82 @@ impl std::fmt::Debug for DbPassword {
     }
 }
 
+/// Whether `uid:gid` names a user that is not root.
+#[must_use]
+pub fn valid_user(text: &str) -> bool {
+    let Some((uid, gid)) = text.split_once(':') else {
+        return false;
+    };
+    let number = |n: &str| (1..=10).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+    number(uid)
+        && number(gid)
+        && !uid.starts_with('0')
+        && uid.parse::<u32>().is_ok()
+        && gid.parse::<u32>().is_ok()
+}
+
+/// Whether a data path is an absolute path of plain names (1 to 8 of them, no `.` or `..`).
+#[must_use]
+pub fn valid_data_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    path.len() <= 200
+        && (1..=8).contains(&parts.len())
+        && parts.iter().all(|p| {
+            (1..=64).contains(&p.len())
+                && !p.starts_with(['.', '-'])
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+        && !matches!(parts[0], "proc" | "sys" | "dev" | "run" | "tmp")
+}
+
+/// How an approved image is run: as which user and with its data volume where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerRun {
+    /// `uid:gid`, never root (uid 0); absent: the image's own user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Absolute path of the data volume inside the container (`/data` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_path: Option<String>,
+}
+
+/// A container's user (`uid`, `gid`; none: the image's own) and its data folder.
+pub type RunSettings = (Option<(u32, u32)>, String);
+
+impl ContainerRun {
+    /// The user as numbers and the data folder (`/data` when absent).
+    ///
+    /// # Errors
+    /// The user is root or not `uid:gid`, or the folder is not a plain absolute path.
+    pub fn checked(&self) -> Result<RunSettings, &'static str> {
+        let user = match self.user.as_deref() {
+            None => None,
+            Some(text) => {
+                if !valid_user(text) {
+                    return Err("the container's user is not a uid:gid other than root");
+                }
+                let (uid, gid) = text.split_once(':').unwrap_or_default();
+                Some((
+                    uid.parse()
+                        .map_err(|_| "the container's user is not valid")?,
+                    gid.parse()
+                        .map_err(|_| "the container's user is not valid")?,
+                ))
+            }
+        };
+        let data = self.data_path.clone().unwrap_or_else(|| "/data".into());
+        if !valid_data_path(&data) {
+            return Err("the container's data folder is not valid");
+        }
+        Ok((user, data))
+    }
+}
+
 /// The environment of a tenant's own application: names and values. Like [`DbPassword`] it is
 /// absent in the ledger and put in when the message is sent; `Debug` shows the names only.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2811,6 +2887,10 @@ pub enum Operation {
         /// image's own start-up is used (no command), without the account's files.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// For `kind` `container`: how the image is run (absent: as its own user, with the data
+        /// volume on `/data`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<ContainerRun>,
     },
     /// Deploys a site or an application from a git repository: fetches `branch` of the
     /// repository over http(s) into a new release folder (`.bp-releases/<name>/<time>` below the
@@ -5020,6 +5100,7 @@ mod tests {
                 memory_mb: 256,
                 env: None,
                 image: None,
+                run: None,
             },
             Operation::RemoveRuntimeApp {
                 tenant_id: id(),

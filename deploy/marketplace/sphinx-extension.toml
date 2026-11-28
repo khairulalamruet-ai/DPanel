@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "A PHP module."
 license     = "PHP-3.01"
 covers      = ["Sphinx Extension"]
-reason      = "not packaged for the panel yet"
+reason      = "a PHP extension; the panel's PHP images carry the extensions sites need"

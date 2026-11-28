@@ -1,9 +1,23 @@
 slug        = "elasticsearch"
 name        = "Elasticsearch 9"
 category    = "java_tools"
-kind        = "unavailable"
+kind        = "container"
 description = "A search and analytics engine."
 license     = "AGPL-3.0-only"
 homepage    = "https://www.elastic.co/elasticsearch"
 covers      = ["Elasticsearch"]
-reason      = "it runs as its own user and needs a data folder that user owns, but an account's /data folder belongs to root and its temporary folder does not allow programs to run; it can be offered once administrator-approved images may run as their own user (the same decision as MongoDB)"
+version     = "9.5.7"
+image       = "docker.io/library/elasticsearch"
+track       = "9"
+tag         = "9.5.7"
+digest      = "sha256:e6d7ea460831636c630a48611b661af5a4fc8e6e1afedd683a81d4ad10486008"
+port        = 9200
+memory_mb   = 1536
+user        = "1000:0"
+data        = "/usr/share/elasticsearch/data"
+usage       = "HTTP on host \"elasticsearch\", port 9200, from inside your account (no login; it is reachable only from inside your account)."
+
+[env]
+ES_SETTING_DISCOVERY_TYPE = "single-node"
+ES_SETTING_XPACK_SECURITY_ENABLED = "false"
+ES_JAVA_OPTS = "-Xms512m -Xmx512m"

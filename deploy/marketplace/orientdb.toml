@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "OrientDB."
 license     = "Apache-2.0"
 covers      = ["OrientDB"]
-reason      = "not packaged for the panel yet"
+reason      = "its image keeps its files in folders only root may write, and the panel never runs a container as root"

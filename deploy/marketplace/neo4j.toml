@@ -1,9 +1,21 @@
 slug        = "neo4j"
 name        = "Neo4j"
 category    = "databases"
-kind        = "unavailable"
+kind        = "container"
 description = "A graph database."
 license     = "GPL-3.0-only"
 homepage    = "https://neo4j.com"
 covers      = ["Neo4j"]
-reason      = "its image starts as root and then switches to its own user"
+version     = "2026.10.2"
+image       = "docker.io/library/neo4j"
+track       = ""
+tag         = "2026.10.2"
+digest      = "sha256:eedb3acecd599df040cc3eef195f7b2bc723876b12dbef87de470989a3104bf0"
+port        = 7687
+memory_mb   = 1024
+user        = "7474:7474"
+data        = "/data"
+usage       = "Bolt on host \"neo4j\", port 7687, from inside your account (no login; it is reachable only from inside your account). Its browser is on port 7474."
+
+[env]
+NEO4J_AUTH = "none"

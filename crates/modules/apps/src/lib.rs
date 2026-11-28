@@ -89,7 +89,7 @@ impl FromRef<AppsState> for SessionStore {
 
 /// The routes of the apps module that need no session (the webhook of a git deploy).
 pub fn public_router() -> Router<AppsState> {
-    gitdeploy::public_router()
+    gitdeploy::public_router().merge(marketplace::public_router())
 }
 
 /// Routes for hosting accounts.
@@ -1852,7 +1852,7 @@ pub async fn cache_remove(
         containers::admin_change, containers::admin_remove, containers::client_images,
         containers::client_list, containers::client_create, containers::client_update,
         marketplace::admin_list, marketplace::admin_install, marketplace::admin_remove,
-        marketplace::list, marketplace::install, marketplace::update, marketplace::uninstall,
+        marketplace::list, marketplace::logo, marketplace::install, marketplace::update, marketplace::uninstall,
         gitdeploy::list, gitdeploy::create,
         gitdeploy::deploy_now, gitdeploy::rotate_secret, gitdeploy::remove, gitdeploy::webhook
     ),

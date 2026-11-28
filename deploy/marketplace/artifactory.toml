@@ -5,4 +5,4 @@ kind        = "unavailable"
 description = "Artifactory."
 license     = "Apache-2.0"
 covers      = ["Artifactory"]
-reason      = "not packaged for the panel yet"
+reason      = "not packaged yet: its image is on JFrog's own registry, which the marketplace's update check (refresh.py) does not read yet"
