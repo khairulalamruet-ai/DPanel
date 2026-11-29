@@ -1,8 +1,8 @@
 slug        = "brute-force-detection"
 name        = "Brute Force Detection"
 category    = "security"
-kind        = "unavailable"
-description = "Brute Force Detection."
+kind        = "builtin"
+description = "Blocks addresses that keep failing to log in; the panel does this itself."
 license     = "GPL-2.0-only"
 covers      = ["Brute Force Detection"]
-reason      = "it works on the whole server and needs root, which an account never has; the panel's own firewall and login protection do this for the server"
+provided_by = "the panel itself: login protection locks an account and the address after repeated failed logins; addresses can be banned for the whole server in admin Firewall"

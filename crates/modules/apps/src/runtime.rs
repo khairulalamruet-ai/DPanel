@@ -1,4 +1,5 @@
-//! Applications a client runs themselves: Node.js and Python (T12.07, T12.08).
+//! Applications a client runs themselves: Node.js, Python, Rust, Go, Java, Ruby, Perl, .NET and
+//! Erlang (T12.07, T12.08).
 //!
 //! | Method | Path | Needs |
 //! |---|---|---|
@@ -61,7 +62,7 @@ pub struct RuntimeAppView {
     pub id: Uuid,
     /// Short name.
     pub name: String,
-    /// `node`, `python`, `rust` or `container`.
+    /// `node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet`, `erlang` or `container`.
     pub kind: String,
     /// The runtime's version.
     pub version: String,
@@ -223,7 +224,8 @@ pub fn split_command(text: &str, port: i32) -> Result<Vec<String>, &'static str>
 pub struct SetRuntimeApp {
     /// Short name (2-32 of a-z, 0-9, `-`); needed when making one, not changeable.
     pub name: Option<String>,
-    /// `node`, `python` or `rust`; needed when making one, not changeable.
+    /// `node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet` or `erlang`; needed when
+    /// making one, not changeable.
     pub kind: Option<String>,
     /// The runtime's version (see `/runtimes`); the newest when not given.
     pub version: Option<String>,
@@ -307,9 +309,39 @@ pub struct Runtimes {
     pub python: Vec<String>,
     /// Rust versions (with Cargo), the newest first.
     pub rust: Vec<String>,
+    /// Go versions, the newest first.
+    pub go: Vec<String>,
+    /// Java versions (a JDK with Maven), the newest first.
+    pub java: Vec<String>,
+    /// Ruby versions (with Bundler), the newest first.
+    pub ruby: Vec<String>,
+    /// Perl versions (with cpanm), the newest first.
+    pub perl: Vec<String>,
+    /// .NET SDK versions, the newest first.
+    pub dotnet: Vec<String>,
+    /// Erlang/OTP versions (with rebar3), the newest first.
+    pub erlang: Vec<String>,
 }
 
-/// The versions of Node.js, Python and Rust that can be chosen.
+/// The kinds of application a client may make, with the runtime each one runs on.
+const KINDS: [(&str, Role); 9] = [
+    ("node", Role::Node),
+    ("python", Role::Python),
+    ("rust", Role::Rust),
+    ("go", Role::Go),
+    ("java", Role::Java),
+    ("ruby", Role::Ruby),
+    ("perl", Role::Perl),
+    ("dotnet", Role::Dotnet),
+    ("erlang", Role::Erlang),
+];
+
+/// The runtime of a kind of application.
+fn role_of(kind: &str) -> Option<Role> {
+    KINDS.iter().find(|(k, _)| *k == kind).map(|(_, r)| *r)
+}
+
+/// The versions of each runtime that can be chosen.
 #[utoipa::path(get, path = "/api/v1/client/runtime-apps/runtimes", tag = "apps",
     operation_id = "clientRuntimeVersions", security(("session" = [])),
     responses((status = 200, description = "The versions", body = Runtimes),
@@ -330,6 +362,12 @@ pub async fn runtimes(
         node: own(Role::Node),
         python: own(Role::Python),
         rust: own(Role::Rust),
+        go: own(Role::Go),
+        java: own(Role::Java),
+        ruby: own(Role::Ruby),
+        perl: own(Role::Perl),
+        dotnet: own(Role::Dotnet),
+        erlang: own(Role::Erlang),
     }))
 }
 
@@ -449,17 +487,16 @@ fn check(req: &SetRuntimeApp, existing: Option<&store::RuntimeApp>) -> Result<Ch
                 ));
             }
             let kind = req.kind.clone().unwrap_or_default();
-            if !["node", "python", "rust"].contains(&kind.as_str()) {
-                return Err(bad("kind", "node, python or rust."));
+            if role_of(&kind).is_none() {
+                return Err(bad(
+                    "kind",
+                    "node, python, rust, go, java, ruby, perl, dotnet or erlang.",
+                ));
             }
             (name, kind)
         }
     };
-    let role = match kind.as_str() {
-        "node" => Role::Node,
-        "rust" => Role::Rust,
-        _ => Role::Python,
-    };
+    let role = role_of(&kind).unwrap_or(Role::Python);
     let list = Allowlist::embedded().map_err(internal)?;
     let versions = list.runtime_versions(role);
     let version = match &req.version {

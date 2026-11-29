@@ -1,8 +1,8 @@
 slug        = "apache-maven"
 name        = "Apache Maven"
-category    = "java_tools"
-kind        = "unavailable"
-description = "Apache Maven."
+category    = "server_side_scripting"
+kind        = "builtin"
+description = "The build tool of most Java projects; it builds your Java applications in Applications."
 license     = "Apache-2.0"
 covers      = ["Apache Maven"]
-reason      = "a language runtime or build tool, not a service; put it in your own container image (Containers)"
+provided_by = "Applications > Java (versions 25, 21, 17 and 8, each a JDK with Maven): a project with a pom.xml is built with mvn package"

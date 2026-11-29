@@ -861,7 +861,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the features the installed modules offer (for the feature set editor). */
+        /**
+         * List the features the installed modules offer, and the marketplace software made into
+         *     features (`app_<slug>`), for the feature set editor.
+         */
         get: operations["listFeatures"];
         put?: never;
         post?: never;
@@ -982,10 +985,37 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Offer a piece of software to customers (its image is approved). */
+        /**
+         * Install a piece of software on the server: its image is approved and it becomes a feature of
+         *     plans (`app_<slug>`); customers whose plan includes that feature can then install it.
+         */
         post: operations["adminInstallSoftware"];
-        /** Stop offering a piece of software (what customers run keeps running). */
+        /**
+         * Uninstall a piece of software: it is not offered and not a feature of plans any more (what
+         *     customers run keeps running).
+         */
         delete: operations["adminRemoveSoftware"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/marketplace/{slug}/feature": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a piece of software a feature of plans (`app_<slug>`): customers then see and install
+         *     it only when the feature set of their plan includes it.
+         */
+        post: operations["adminAddSoftwareFeature"];
+        /** Take the feature away: the software is governed by the offer alone again. */
+        delete: operations["adminRemoveSoftwareFeature"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1333,6 +1363,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/nodes/{id}/server/drop-swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move what is swapped out back into memory and turn swap on again. Refused when there is not
+         *     enough free memory for it.
+         */
+        post: operations["adminDropSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/server/processes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every process of the node with its processor and memory use, the busiest first. */
+        get: operations["adminHostProcesses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/server/processes/{pid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What can be read about one process of the node. */
+        get: operations["adminHostProcess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/server/processes/{pid}/signal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a process of the node. The first process, kernel threads and the panel's own programs are refused. */
+        post: operations["adminSignalHostProcess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/nodes/{id}/server/reboot": {
         parameters: {
             query?: never;
@@ -1344,6 +1445,23 @@ export interface paths {
         put?: never;
         /** Reboot the node. The body must carry the node's name as it is. */
         post: operations["adminRebootNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/server/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A live reading of the node: load, processors, memory, swap, disk, disk and network counters. */
+        get: operations["adminServerStats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1429,6 +1547,134 @@ export interface paths {
         put?: never;
         /** Restart a core service of a node (`database`, `phpmyadmin` or `sftp`). */
         post: operations["adminRestartNodeService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ssh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The SSH access of a node: how it listens, who may log in, and its configuration. */
+        get: operations["adminSshAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ssh/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace `sshd_config`. The node checks it with `sshd -t` first, refuses a text that would lock
+         *     everyone out, and puts the old file back when SSH does not come up with it.
+         */
+        put: operations["adminWriteSshdConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ssh/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorise a public key for root over SSH. */
+        post: operations["adminAddSshKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ssh/keys/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take an authorised key away. Refused when it is the last one and password login is off. */
+        post: operations["adminRemoveSshKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ssh/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the node's SSH settings. The node refuses a change that would lock everyone out, checks
+         *     the result, and puts the old settings back when SSH does not come up.
+         */
+        put: operations["adminSetSshSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/terminal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Opens a terminal on the node: a WebSocket (see the module's description for its frames). The answer to the
+         *     request is `101 Switching Protocols`.
+         */
+        get: operations["adminTerminal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/terminal/host-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shows the host key of the node's SSH server (nothing is sent to it, no password). */
+        post: operations["adminTerminalHostKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1939,6 +2185,183 @@ export interface paths {
          *     full log is in the service's journal).
          */
         get: operations["adminSystemLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The panel's background jobs. */
+        get: operations["listSystemJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/jobs/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change how often a job runs, or switch it on or off. */
+        put: operations["updateSystemJob"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/jobs/{key}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a job at once (it starts within a couple of seconds, whether or not it is switched on). */
+        post: operations["runSystemJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/jobs/{key}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last runs of a job, the newest first. */
+        get: operations["listSystemJobRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest jobs. */
+        get: operations["listServerMigrations"];
+        put?: never;
+        /**
+         * Starts installing a node on the new server and joining it to this panel. Answers at once; follow the job
+         *     with `GET /api/v1/admin/system/migrate/{id}`.
+         */
+        post: operations["startServerMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/migrate/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logs in to the new server and says whether a node can be installed on it. */
+        post: operations["checkMigrationServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/migrate/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shows the host key of the new server (nothing is sent to it, no password). */
+        post: operations["probeMigrationServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/migrate/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job, with its log. */
+        get: operations["getServerMigration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/migrate/{id}/move-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts moving every running account of one node to the new server (one node transfer each). */
+        post: operations["moveAccountsToMigratedServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is going on now and what is about to: running jobs, jobs that are due, and the operations waiting
+         *     for a node or being done by one.
+         */
+        get: operations["listSystemTasks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4615,7 +5038,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The versions of Node.js and Python that can be chosen. */
+        /** The versions of each runtime that can be chosen. */
         get: operations["clientRuntimeVersions"];
         put?: never;
         post?: never;
@@ -5123,6 +5546,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/marketplace/logos/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The logo of a piece of software. */
+        get: operations["marketplaceLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/nodes/enroll": {
         parameters: {
             query?: never;
@@ -5581,12 +6021,24 @@ export interface components {
             category_name: string;
             /** @description What it is. */
             description: string;
+            /**
+             * @description When the administrator made it a feature: its key (`app_<slug>`). Customers then see it
+             *     only when the feature set of their plan includes that key.
+             */
+            feature_key?: string | null;
             /** @description Project page. */
             homepage: string;
+            /**
+             * Format: int64
+             * @description How many customer installations of it there are (any version, not being removed).
+             */
+            installs: number;
             /** @description `container` (can be offered), `builtin` (the panel has it) or `unavailable`. */
             kind: string;
             /** @description SPDX license. */
             license: string;
+            /** @description Where its logo is (none: show the initials of the name). */
+            logo_url?: string | null;
             /**
              * Format: int32
              * @description `container`: the memory it gets, MiB.
@@ -6744,6 +7196,12 @@ export interface components {
              * @description Token id (use it to cancel the token).
              */
             id: string;
+            /**
+             * @description One command for a blank server (run as a user that may use `sudo`): installs the node
+             *     (container engine, agent) from the release and joins this panel with the token above. Absent
+             *     without `agent.public_url` or the node channel's CA.
+             */
+            install_command?: string | null;
             /** @description The node name this token is for. */
             name: string;
             /**
@@ -6955,6 +7413,41 @@ export interface components {
              * @description How many entries the folder has.
              */
             total: number;
+        };
+        /** @description Counters of one disk. */
+        DiskIoView: {
+            /** @description The name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Bytes read.
+             */
+            read_bytes: number;
+            /**
+             * Format: int64
+             * @description Reads completed.
+             */
+            read_count: number;
+            /**
+             * Format: int64
+             * @description Milliseconds spent reading.
+             */
+            read_ms: number;
+            /**
+             * Format: int64
+             * @description Bytes written.
+             */
+            write_bytes: number;
+            /**
+             * Format: int64
+             * @description Writes completed.
+             */
+            write_count: number;
+            /**
+             * Format: int64
+             * @description Milliseconds spent writing.
+             */
+            write_ms: number;
         };
         /** @description What the account's files use. */
         DiskUsageView: {
@@ -7403,6 +7896,11 @@ export interface components {
             module: string;
             /** @description That module's display name by language code. */
             module_title: Record<string, never>;
+            /**
+             * @description For marketplace software made into a feature (`app_<slug>`): its name. None for a
+             *     module's own feature.
+             */
+            title?: string | null;
         };
         /** @description One invalid input field (used with 422). */
         FieldError: {
@@ -7692,6 +8190,108 @@ export interface components {
         HoldRequest: {
             /** @description The reason, shown to the account (up to 300 characters). */
             reason: string;
+        };
+        /** @description What can be read about one process. */
+        HostProcessDetailView: {
+            /**
+             * Format: int64
+             * @description Seconds since it started.
+             */
+            age_seconds: number;
+            /** @description Its control groups, one per line. */
+            cgroup: string;
+            /** @description The whole command line. */
+            command_line: string;
+            /**
+             * Format: int64
+             * @description Resident memory, in bytes.
+             */
+            memory_bytes: number;
+            /** @description Its name. */
+            name: string;
+            /** @description The user it runs as. */
+            owner: string;
+            /**
+             * Format: int32
+             * @description Process id.
+             */
+            pid: number;
+            /**
+             * Format: int32
+             * @description Its parent.
+             */
+            ppid: number;
+            /**
+             * Format: int32
+             * @description Its nice value.
+             */
+            priority: number;
+            /** @description `R`, `S`, `D`, `Z`, `T`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Threads.
+             */
+            threads: number;
+        };
+        /** @description One process of the node. */
+        HostProcessView: {
+            /** @description The command line, clipped. */
+            command: string;
+            /**
+             * Format: double
+             * @description Share of one processor, in percent.
+             */
+            cpu_percent: number;
+            /**
+             * Format: int64
+             * @description Resident memory, in bytes.
+             */
+            memory_bytes: number;
+            /**
+             * Format: double
+             * @description Share of the node's memory, in percent.
+             */
+            memory_percent: number;
+            /** @description The user it runs as. */
+            owner: string;
+            /**
+             * Format: int32
+             * @description Process id.
+             */
+            pid: number;
+            /**
+             * Format: int32
+             * @description Its parent.
+             */
+            ppid: number;
+            /**
+             * Format: int32
+             * @description Its nice value (priority; lower is more important).
+             */
+            priority: number;
+            /** @description `R`, `S`, `D`, `Z`, `T`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description The user id.
+             */
+            uid: number;
+        };
+        /** @description Which signal. */
+        HostSignalRequest: {
+            /** @description `term` (ask it to end, and kill it after ten seconds if it does not) or `kill` (at once). */
+            signal: string;
+        };
+        /** @description What came of the signal. */
+        HostSignalled: {
+            /** @description `exited`, `killed`, `not_found` or `still_running`. */
+            outcome: string;
+            /**
+             * Format: int32
+             * @description The process.
+             */
+            pid: number;
         };
         /** @description The images of the allow-list. */
         ImageList: {
@@ -7987,37 +8587,69 @@ export interface components {
              */
             timeout_seconds?: number;
         };
-        /** @description A job. */
+        /** @description A change to a job. What is absent stays. */
+        JobUpdate: {
+            /** @description Switch it on or off. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Seconds between two runs.
+             */
+            interval_seconds?: number | null;
+            /** @description Put the repeat time back to what the job came with (instead of `interval_seconds`). */
+            reset_interval?: boolean;
+        };
+        /** @description One job. */
         JobView: {
-            /** @description The command line. */
-            command: string;
-            /** @description Whether it runs. */
+            /**
+             * Format: int32
+             * @description The repeat time it came with.
+             */
+            default_interval_seconds: number;
+            /** @description What it does. */
+            description: string;
+            /** @description Whether it runs by itself. */
             enabled: boolean;
             /**
-             * Format: uuid
-             * @description Id.
-             */
-            id: string;
-            /**
              * Format: int32
-             * @description The exit code of the last run.
+             * @description The repeat time now, in seconds.
              */
-            last_exit_code?: number | null;
-            /** @description The end of the last run's output. */
-            last_output?: string | null;
-            /** @description When it last ran. */
-            last_run_at?: string | null;
-            /** @description `ok`, `failed`, `timeout` or `skipped`. */
-            last_status?: string | null;
+            interval_seconds: number;
             /** @description Its name. */
-            name: string;
-            /** @description Five-field schedule (UTC). */
-            schedule: string;
+            key: string;
+            /** @description What the last failure said. */
+            last_error?: string | null;
+            /**
+             * Format: date-time
+             * @description When it last ended (RFC 3339).
+             */
+            last_finished_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When it last started (RFC 3339).
+             */
+            last_started_at?: string | null;
+            /** @description `ok` or `error` (absent before the first run). */
+            last_status?: string | null;
             /**
              * Format: int32
-             * @description Stopped after this many seconds.
+             * @description The shortest repeat time that may be set.
              */
-            timeout_seconds: number;
+            min_interval_seconds: number;
+            /**
+             * Format: date-time
+             * @description When it runs next (RFC 3339); absent while it is switched off or running.
+             */
+            next_run_at?: string | null;
+            /**
+             * Format: int64
+             * @description Runs so far.
+             */
+            run_count: number;
+            /** @description Whether a run is going on. */
+            running: boolean;
+            /** @description What the list calls it. */
+            title: string;
         };
         /** @description One part of a primary key. */
         KeyPart: {
@@ -8390,6 +9022,23 @@ export interface components {
             /** @description Version of the build. */
             version: string;
         };
+        /** @description What to move. */
+        MoveRequest: {
+            /** @description Switch each account over as soon as its first copy is there (otherwise each waits for its cutover). */
+            auto_cutover?: boolean;
+            /**
+             * Format: uuid
+             * @description The node whose accounts are moved (the old server).
+             */
+            from_node_id: string;
+        };
+        /** @description What `move-accounts` did. */
+        MoveView: {
+            /** @description Accounts that were left where they are. */
+            skipped: components["schemas"]["SkippedAccount"][];
+            /** @description Transfers that were started (follow them under `/api/v1/admin/node-transfers`). */
+            started: string[];
+        };
         /** @description The panel's name servers. */
         Nameservers: {
             /**
@@ -8400,6 +9049,41 @@ export interface components {
              *     ]
              */
             nameservers: string[];
+        };
+        /** @description Counters of one network interface. */
+        NetIoView: {
+            /**
+             * Format: int64
+             * @description Bytes received.
+             */
+            bytes_received: number;
+            /**
+             * Format: int64
+             * @description Bytes sent.
+             */
+            bytes_sent: number;
+            /**
+             * Format: int64
+             * @description Receive errors.
+             */
+            errors_in: number;
+            /**
+             * Format: int64
+             * @description Send errors.
+             */
+            errors_out: number;
+            /** @description The name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Packets received.
+             */
+            packets_received: number;
+            /**
+             * Format: int64
+             * @description Packets sent.
+             */
+            packets_sent: number;
         };
         /** @description A channel to make. */
         NewChannel: {
@@ -9140,6 +9824,24 @@ export interface components {
              */
             id: string;
         };
+        /** @description Which server to look at. */
+        ProbeRequest: {
+            /**
+             * @description The new server's address (a name or an IP address).
+             * @example 203.0.113.10
+             */
+            host: string;
+            /**
+             * Format: int32
+             * @description Its SSH port.
+             */
+            port?: number;
+        };
+        /** @description The key the server shows. */
+        ProbeView: {
+            /** @description The host key's SHA-256 fingerprint (`SHA256:...`). Check it against the server before going on. */
+            host_key_sha256: string;
+        };
         /** @description Wire format (RFC 9457 + Built Panel extensions `code`, `correlation_id`, `errors`). */
         ProblemDetails: {
             /** @description Stable machine-readable code. */
@@ -9314,6 +10016,8 @@ export interface components {
         RebootRequest: {
             /** @description The node's name, typed as it is. */
             confirm: string;
+            /** @description Restart at once, without waiting for the services to stop (default: wait). */
+            hard?: boolean;
         };
         /** @description A zone with its records. */
         RecordList: {
@@ -9551,6 +10255,11 @@ export interface components {
              * @example 128
              */
             pids: number;
+            /**
+             * Format: int64
+             * @description Port speed in megabits a second; 1 to 1000000.
+             */
+            port_speed_mbit?: number;
         };
         /** @description A restart that was queued. */
         Restarted: {
@@ -9630,6 +10339,25 @@ export interface components {
             /** @description Whether an open connection was closed. */
             session_closed: boolean;
         };
+        /** @description One past run. */
+        RunView: {
+            /**
+             * Format: date-time
+             * @description End (RFC 3339).
+             */
+            finished_at: string;
+            /** @description Whether an administrator started it. */
+            manual: boolean;
+            /** @description What it said (the failure when there was one). */
+            message: string;
+            /** @description Whether it went well. */
+            ok: boolean;
+            /**
+             * Format: date-time
+             * @description Start (RFC 3339).
+             */
+            started_at: string;
+        };
         /** @description The account's applications. */
         RuntimeAppList: {
             /** @description The applications. */
@@ -9662,7 +10390,7 @@ export interface components {
             id: string;
             /** @description Whether dependencies are installed before it starts. */
             install: boolean;
-            /** @description `node` or `python`. */
+            /** @description `node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet`, `erlang` or `container`. */
             kind: string;
             /**
              * Format: int32
@@ -9685,10 +10413,24 @@ export interface components {
         };
         /** @description What the account's applications may be, per kind. */
         Runtimes: {
+            /** @description .NET SDK versions, the newest first. */
+            dotnet: string[];
+            /** @description Erlang/OTP versions (with rebar3), the newest first. */
+            erlang: string[];
+            /** @description Go versions, the newest first. */
+            go: string[];
+            /** @description Java versions (a JDK with Maven), the newest first. */
+            java: string[];
             /** @description Node.js versions, the newest first. */
             node: string[];
+            /** @description Perl versions (with cpanm), the newest first. */
+            perl: string[];
             /** @description Python versions, the newest first. */
             python: string[];
+            /** @description Ruby versions (with Bundler), the newest first. */
+            ruby: string[];
+            /** @description Rust versions (with Cargo), the newest first. */
+            rust: string[];
         };
         /** @description A file to save. */
         SaveFile: {
@@ -9844,6 +10586,34 @@ export interface components {
             /** @description Which action. */
             action: string;
         };
+        /** @description What the new server is like. */
+        ServerFacts: {
+            /** @description `x86_64` or `aarch64`. */
+            arch: string;
+            /**
+             * Format: int32
+             * @description Processor cores.
+             */
+            cpus: number;
+            /**
+             * Format: int64
+             * @description Free space on `/` in GB.
+             */
+            disk_free_gb: number;
+            /** @description Whether hardware virtualization is there (Kata Containers needs it). */
+            kvm: boolean;
+            /**
+             * Format: int64
+             * @description Memory in MB.
+             */
+            memory_mb: number;
+            /** @description The operating system's name. */
+            os: string;
+            /** @description What stands in the way of a node here (empty when nothing does). */
+            problems: string[];
+            /** @description Whether the login is root. */
+            root: boolean;
+        };
         /** @description What a node says about itself. */
         ServerInfoView: {
             /** @description The machine's name. */
@@ -9882,6 +10652,46 @@ export interface components {
              */
             uptime_seconds: number;
         };
+        /** @description One job. */
+        ServerMigrationView: {
+            /** @description The server's address. */
+            host: string;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /** @description The installer's output (the last 64 KB), secrets removed. */
+            log: string;
+            /**
+             * Format: uuid
+             * @description The node, once it has joined.
+             */
+            node_id?: string | null;
+            /** @description The node's name here. */
+            node_name: string;
+            /** @description What it is doing: `connecting`, `installing`, `joining`, `joined`, or what went wrong. */
+            phase: string;
+            /**
+             * Format: int32
+             * @description Its SSH port.
+             */
+            port: number;
+            /** @description The login used. */
+            ssh_user: string;
+            /**
+             * Format: date-time
+             * @description Start (RFC 3339).
+             */
+            started_at: string;
+            /** @description `running`, `completed` or `failed`. */
+            status: string;
+            /**
+             * Format: date-time
+             * @description Last change (RFC 3339).
+             */
+            updated_at: string;
+        };
         /** @description A name for a node's mail server. */
         ServerRequest: {
             /**
@@ -9889,6 +10699,49 @@ export interface components {
              * @example mail.example.com
              */
             hostname: string;
+        };
+        /** @description A live reading of a node. Counters only grow: work rates out from two readings. */
+        ServerStatsView: {
+            /** @description The same per processor. */
+            cpu_cores_percent: number[];
+            /**
+             * Format: double
+             * @description Busy share of all processors, 0 to 100.
+             */
+            cpu_percent: number;
+            /** @description The root file system. */
+            disk: components["schemas"]["DiskUsageView"];
+            /** @description Every disk with its counters since boot. */
+            disk_io: components["schemas"]["DiskIoView"][];
+            /** @description Load average over 1, 5 and 15 minutes. */
+            load: number[];
+            /**
+             * Format: int64
+             * @description Memory in all, in bytes.
+             */
+            memory_total_bytes: number;
+            /**
+             * Format: int64
+             * @description Memory in use (not counting cache), in bytes.
+             */
+            memory_used_bytes: number;
+            /** @description Every network interface with its counters since boot. */
+            net_io: components["schemas"]["NetIoView"][];
+            /**
+             * Format: int64
+             * @description Swap in all, in bytes.
+             */
+            swap_total_bytes: number;
+            /**
+             * Format: int64
+             * @description Swap in use, in bytes.
+             */
+            swap_used_bytes: number;
+            /**
+             * Format: int64
+             * @description When it was taken (milliseconds since 1970).
+             */
+            taken_at_ms: number;
         };
         /** @description A node's mail server. */
         ServerView: {
@@ -10087,7 +10940,10 @@ export interface components {
             } | null;
             /** @description Install the dependencies first (default: yes). */
             install?: boolean | null;
-            /** @description `node` or `python`; needed when making one, not changeable. */
+            /**
+             * @description `node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet` or `erlang`; needed when
+             *     making one, not changeable.
+             */
             kind?: string | null;
             /**
              * Format: int32
@@ -10197,6 +11053,18 @@ export interface components {
              */
             updated_at: string;
         };
+        /** @description An account that was not moved. */
+        SkippedAccount: {
+            /** @description Why. */
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The account.
+             */
+            tenant_id: string;
+            /** @description Its name on the server. */
+            username: string;
+        };
         /** @description The mail server, to set. */
         SmtpRequest: {
             /** @description Whether mail is sent. */
@@ -10263,6 +11131,8 @@ export interface components {
             kind: string;
             /** @description SPDX license. */
             license: string;
+            /** @description Where its logo is (none: show the initials of the name). */
+            logo_url?: string | null;
             /**
              * Format: int32
              * @description `container`: the memory it gets, MiB.
@@ -10286,12 +11156,65 @@ export interface components {
             /** @description The version on offer. */
             version: string;
         };
+        /** @description The SSH access of a node. */
+        SshAccessView: {
+            /** @description The text of `sshd_config`. */
+            config: string;
+            /** @description The keys that may log in as root. */
+            keys: components["schemas"]["SshKeyView"][];
+            /** @description Whether passwords may be used to log in. */
+            password_authentication: boolean;
+            /** @description Every port the SSH server listens on. */
+            ports: number[];
+            /** @description Whether keys may be used to log in. */
+            pubkey_authentication: boolean;
+            /** @description `yes`, `no`, `prohibit-password` or `forced-commands-only`. */
+            root_login: string;
+        };
+        /** @description The new text of `sshd_config`. */
+        SshConfigRequest: {
+            /** @description The whole file, at most 64 KiB. */
+            text: string;
+        };
+        /** @description Which key to take away. */
+        SshKeyRemoveRequest: {
+            /** @description The key's fingerprint (`SHA256:...`) as listed. */
+            fingerprint: string;
+        };
+        /** @description A public key to authorise for root. */
+        SshKeyRequest: {
+            /** @description One public key line: `ssh-ed25519 AAAA... comment`. */
+            key: string;
+        };
+        /** @description A key that may log in as root over SSH. */
+        SshKeyView: {
+            /** @description The comment of the key line. */
+            comment: string;
+            /** @description `SHA256:...`, as `ssh-keygen -l` prints it. */
+            fingerprint: string;
+            /** @description `ssh-ed25519`, `ssh-rsa`, ... */
+            kind: string;
+        };
         /** @description One SSH server setting. */
         SshSetting: {
             /** @description The setting (lower case). */
             name: string;
             /** @description Its value. */
             value: string;
+        };
+        /** @description The SSH settings to change; what is absent stays as it is. */
+        SshSettingsRequest: {
+            /** @description Whether passwords may be used to log in. */
+            password_authentication?: boolean | null;
+            /**
+             * Format: int32
+             * @description The port: 22, or 1024 to 65535 (not one the panel uses).
+             */
+            port?: number | null;
+            /** @description Whether keys may be used to log in. */
+            pubkey_authentication?: boolean | null;
+            /** @description `yes`, `no`, `prohibit-password` or `forced-commands-only`. */
+            root_login?: string | null;
         };
         /** @description A domain's certificate. */
         SslView: {
@@ -10355,6 +11278,27 @@ export interface components {
              * @description Size of the file in bytes (as uploaded: compressed, if it is).
              */
             size_bytes: number;
+        };
+        /** @description Start moving a server. */
+        StartRequest: {
+            /** @description The new server's address. */
+            host: string;
+            /** @description The fingerprint `probe` showed. */
+            host_key_sha256: string;
+            /**
+             * @description The node's name in this panel: 2-63 characters, a-z, 0-9 and `-`, starting with a letter.
+             * @example new-server
+             */
+            node_name: string;
+            /** @description The password. */
+            password: string;
+            /**
+             * Format: int32
+             * @description Its SSH port.
+             */
+            port?: number;
+            /** @description The login (`root`, or a user that can run `sudo` without a password). */
+            user?: string;
         };
         /** @description What to put back. */
         StartRestore: {
@@ -10612,6 +11556,22 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** @description Something that is going on, or about to. */
+        TaskView: {
+            /**
+             * Format: date-time
+             * @description Since when it runs, or when it runs next (RFC 3339).
+             */
+            at?: string | null;
+            /** @description `job` (a background job of the panel) or `operation` (work on its way to a node). */
+            kind: string;
+            /** @description What it is. */
+            name: string;
+            /** @description Where (a node's name), for an operation. */
+            node?: string | null;
+            /** @description `running`, `scheduled`, `waiting` (an operation for a node that has not taken it yet) or `working`. */
+            status: string;
+        };
         /** @description A template to save. */
         TemplateInput: {
             /** @description The configuration, up to 32 KiB. */
@@ -10749,6 +11709,18 @@ export interface components {
              * @example alice
              */
             username: string;
+        };
+        /** @description Where the terminal connects to, and the key the node shows. */
+        TerminalTarget: {
+            /** @description The node's address. */
+            host: string;
+            /** @description The host key's SHA-256 fingerprint (`SHA256:...`). Check it before sending a password. */
+            host_key_sha256: string;
+            /**
+             * Format: int32
+             * @description Its SSH port.
+             */
+            port: number;
         };
         /** @description Which time zone. */
         TimezoneRequest: {
@@ -15344,7 +16316,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Offered */
+            /** @description Installed, and a feature of plans */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -15386,7 +16358,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Not offered any more */
+            /** @description Uninstalled */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -15394,6 +16366,81 @@ export interface operations {
                 content?: never;
             };
             /** @description No such software */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddSoftwareFeature: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Software */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is a feature (`app_<slug>`) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such software */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `builtin` or `unavailable`: nothing to install */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRemoveSoftwareFeature: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Software */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not a feature any more */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such software, or it is no feature */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16432,6 +17479,229 @@ export interface operations {
             };
         };
     };
+    adminDropSwap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerActionView"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description There is not enough free memory for what is in swap */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminHostProcesses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The processes (at most 2000) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostProcessView"][];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminHostProcess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+                /** @description Process id */
+                pid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The process */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostProcessDetailView"];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description There is no such process */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSignalHostProcess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+                /** @description Process id */
+                pid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostSignalRequest"];
+            };
+        };
+        responses: {
+            /** @description What came of it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostSignalled"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A signal that is not `term` or `kill`, process 1, or a process that may not be signalled */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminRebootNode: {
         parameters: {
             query?: never;
@@ -16489,6 +17759,56 @@ export interface operations {
             };
             /** @description `confirm` is not the node's name */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminServerStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reading */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerStatsView"];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16753,6 +18073,421 @@ export interface operations {
             };
             /** @description `node_unavailable` */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSshAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The SSH access */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SshAccessView"];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminWriteSshdConfig: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerActionView"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The SSH server does not accept the text, or it would lock everyone out */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddSshKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerActionView"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not a public key this server accepts, or it is there already */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRemoveSshKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshKeyRemoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerActionView"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No key with this fingerprint, or the removal would lock everyone out */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetSshSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SshSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerActionView"];
+                };
+            };
+            /** @description The node is slow; it goes on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Nothing to change, a value that is not allowed, or a change that would lock everyone out */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The WebSocket opens; send the login frame first */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `origin_not_allowed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `too_many_terminals` or `node_address_unknown` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminTerminalHostKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the terminal connects and the key shown */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalTarget"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_address_unknown` or `ssh_unreachable` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18299,6 +20034,459 @@ export interface operations {
             };
             /** @description A level or count that is not usable */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSystemJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By title */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"][];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateSystemJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Job name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobUpdate"];
+            };
+        };
+        responses: {
+            /** @description The job as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A repeat time below the job's shortest or above 30 days */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    runSystemJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Job name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked for */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `job_running`: a run is going on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSystemJobRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most fifty */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunView"][];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listServerMigrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerMigrationView"][];
+                };
+            };
+            /** @description `permission_denied` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    startServerMigration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartRequest"];
+            };
+        };
+        responses: {
+            /** @description Started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerMigrationView"];
+                };
+            };
+            /** @description `migration_running` (one at a time), `node_name_taken`, `license_limit` or an SSH error (`ssh_login_refused`, `ssh_host_key_changed`, `ssh_unreachable`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `enrollment_unavailable`: the panel has no address or CA for nodes to join */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    checkMigrationServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description What the server is like and what stands in the way */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerFacts"];
+                };
+            };
+            /** @description `ssh_login_refused`, `ssh_host_key_changed` or `ssh_unreachable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid fields */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    probeMigrationServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description The key the server shows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeView"];
+                };
+            };
+            /** @description `ssh_unreachable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid address, or one the panel may not connect to */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getServerMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerMigrationView"];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    moveAccountsToMigratedServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Job id (it must have ended with the node online) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Which transfers started and which accounts were left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveView"];
+                };
+            };
+            /** @description No such job or node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `migration_not_done`, `node_unavailable`, `same_node` or `no_backup_destination` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSystemTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Running first, then by time */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskView"][];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26584,6 +28772,15 @@ export interface operations {
                     "application/json": components["schemas"]["ContainerView"];
                 };
             };
+            /** @description `feature_disabled`: the plan does not include this software */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description No such software */
             404: {
                 headers: {
@@ -28777,6 +30974,38 @@ export interface operations {
             };
             /** @description A challenge that is not valid */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    marketplaceLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Software */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image (GIF, PNG, JPEG or SVG) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description No logo */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -75,12 +75,43 @@ pub enum Role {
     Python,
     /// A tenant's own Rust application, built with Cargo (not part of the default stack).
     Rust,
+    /// A tenant's own Go application, built with `go build` (not part of the default stack).
+    Go,
+    /// A tenant's own Java application, built with Maven or Gradle (not part of the default stack).
+    Java,
+    /// A tenant's own Ruby application, with Bundler (not part of the default stack).
+    Ruby,
+    /// A tenant's own Perl application, with cpanm (not part of the default stack).
+    Perl,
+    /// A tenant's own .NET application, built with `dotnet publish` (not part of the default
+    /// stack).
+    Dotnet,
+    /// A tenant's own Erlang application, built with rebar3 (not part of the default stack).
+    Erlang,
     /// Git, run once per deploy of a tenant's site from a repository (T12.09; not part of the
     /// default stack).
     Git,
 }
 
 impl Role {
+    /// Whether it is a runtime a tenant runs their own applications on (each image carries its
+    /// version).
+    #[must_use]
+    pub fn is_runtime(self) -> bool {
+        matches!(
+            self,
+            Self::Node
+                | Self::Python
+                | Self::Rust
+                | Self::Go
+                | Self::Java
+                | Self::Ruby
+                | Self::Perl
+                | Self::Dotnet
+                | Self::Erlang
+        )
+    }
+
     /// The name used in labels and in the allow-list.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -101,6 +132,12 @@ impl Role {
             Self::Node => "node",
             Self::Python => "python",
             Self::Rust => "rust",
+            Self::Go => "go",
+            Self::Java => "java",
+            Self::Ruby => "ruby",
+            Self::Perl => "perl",
+            Self::Dotnet => "dotnet",
+            Self::Erlang => "erlang",
             Self::Git => "git",
         }
     }
@@ -167,7 +204,7 @@ pub struct Allowlist {
     by_role: BTreeMap<Role, Vec<ImageRef>>,
     /// The PHP versions that may run, with their images, default first.
     php: Vec<(String, ImageRef)>,
-    /// The versions of the runtimes tenants run their own applications on (Node.js, Python, Rust),
+    /// The versions of the runtimes tenants run their own applications on (Node.js, Python, Rust, Go, Java, Ruby, Perl, .NET, Erlang),
     /// with their images, newest first.
     runtimes: Vec<(Role, String, ImageRef)>,
     /// For a PHP version with an image of our own: the official one to fall back to.
@@ -286,9 +323,7 @@ impl Allowlist {
                         "a php image needs its version, like \"8.4\"".to_owned(),
                     ));
                 }
-                (role @ (Role::Node | Role::Python | Role::Rust), Some(version))
-                    if is_runtime_version(&version) =>
-                {
+                (role, Some(version)) if role.is_runtime() && is_runtime_version(&version) => {
                     if runtimes.iter().any(|(r, v, _)| *r == role && *v == version) {
                         return Err(StackError::Allowlist(format!(
                             "{role} {version} is listed twice"
@@ -303,11 +338,10 @@ impl Allowlist {
                         None => runtimes.push((role, version, reference.clone())),
                     }
                 }
-                (Role::Node | Role::Python | Role::Rust, _) => {
-                    return Err(StackError::Allowlist(
-                        "a node, python or rust image needs its version, like \"24\", \"3.13\" or \"1.100\""
-                            .to_owned(),
-                    ));
+                (role, _) if role.is_runtime() => {
+                    return Err(StackError::Allowlist(format!(
+                        "a {role} image needs its version, like \"24\", \"3.13\" or \"1.100\""
+                    )));
                 }
                 (_, Some(_)) => {
                     return Err(StackError::Allowlist(format!(
@@ -787,6 +821,12 @@ pub fn render(tenant: &Tenant<'_>, allowlist: &Allowlist) -> Result<Stack, Stack
             | Role::Node
             | Role::Python
             | Role::Rust
+            | Role::Go
+            | Role::Java
+            | Role::Ruby
+            | Role::Perl
+            | Role::Dotnet
+            | Role::Erlang
             | Role::Git => {
                 continue;
             }

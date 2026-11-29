@@ -8494,13 +8494,16 @@ Subsystem sftp /usr/lib/openssh/sftp-server
       http.post("/api/v1/admin/marketplace/:slug", ({ params }) => {
         const a = apps.find((x) => x.slug === params.slug);
         if (!a) return new HttpResponse(null, { status: 404 });
+        // Installing makes it a feature of plans too.
         a.offered = true;
+        (a as any).feature_key = `app_${String(params.slug).replace(/-/g, "_")}`;
         return new HttpResponse(null, { status: 204 });
       }),
       http.delete("/api/v1/admin/marketplace/:slug", ({ params }) => {
         const a = apps.find((x) => x.slug === params.slug);
         if (!a) return new HttpResponse(null, { status: 404 });
         a.offered = false;
+        (a as any).feature_key = null;
         return new HttpResponse(null, { status: 204 });
       }),
       // An app made into a feature of plans (`app_<slug>`), or not any more.

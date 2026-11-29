@@ -1,9 +1,9 @@
 slug        = "clamav"
 name        = "ClamAV"
 category    = "security"
-kind        = "unavailable"
-description = "An antivirus engine."
+kind        = "builtin"
+description = "The antivirus engine; the panel's malware scanner runs it."
 license     = "GPL-2.0-only"
 homepage    = "https://www.clamav.net"
 covers      = ["ClamAV (security)"]
-reason      = "its image has to start as root (it makes its run folder there) and the panel never runs a container as root; the panel's own malware scanner (Security) checks sites"
+provided_by = "the panel itself: the malware scanner runs ClamAV on an account's files (customer Developer tools > Security scans; admin: the account's page)"

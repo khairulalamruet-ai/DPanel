@@ -18,7 +18,9 @@ const mockApiFetch = vi.fn(async (url: string, opts?: any) => {
     return {};
   }
   const slug = decodeURIComponent(url.split("/").pop() ?? "");
-  apps = apps.map((a) => (a.slug === slug ? { ...a, offered: opts?.method === "POST" } : a));
+  // Installing makes it a feature of plans; uninstalling takes both away.
+  const on = opts?.method === "POST";
+  apps = apps.map((a) => (a.slug === slug ? { ...a, offered: on, feature_key: on ? `app_${slug}` : null } : a));
   return {};
 });
 
@@ -84,25 +86,30 @@ describe("Install an App (administrator)", () => {
     expect(screen.getByTestId("app-zeta").querySelector("img")).toBeNull();
   });
 
-  it("makes an app a feature of plans and takes it away again", async () => {
+  it("installs an app as a plan feature, and can give it to every customer instead", async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("feature-redis")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("install-redis")).toBeInTheDocument());
     expect(screen.queryByTestId("feature-php")).toBeNull();
-    fireEvent.click(screen.getByTestId("feature-redis"));
+    fireEvent.click(screen.getByTestId("install-redis"));
     await waitFor(() => expect(screen.getByTestId("feature-badge-redis")).toHaveTextContent("app_redis"));
-    expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "POST" });
+    expect(screen.getByTestId("state-redis")).toHaveTextContent("feature set of their plan includes app_redis");
     fireEvent.click(screen.getByTestId("feature-redis"));
     await waitFor(() => expect(screen.queryByTestId("feature-badge-redis")).toBeNull());
     expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "DELETE" });
+    expect(screen.getByTestId("state-redis")).toHaveTextContent("Every customer gets it");
+    fireEvent.click(screen.getByTestId("feature-redis"));
+    await waitFor(() => expect(screen.getByTestId("feature-badge-redis")).toBeInTheDocument());
+    expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "POST" });
   });
   it("says on each card what the software is here and whether customers can install it", async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByTestId("state-nginx")).toHaveTextContent("Installed by 2"));
-    expect(screen.getByTestId("state-redis")).toHaveTextContent("Not offered yet");
+    await waitFor(() => expect(screen.getByTestId("state-nginx")).toHaveTextContent("Used by 2"));
+    expect(screen.getByTestId("state-redis")).toHaveTextContent("Not installed");
     expect(screen.getByTestId("state-php")).toHaveTextContent("Built in");
-    expect(screen.getByTestId("install-redis")).toHaveTextContent("Offer to customers");
+    expect(screen.getByTestId("install-redis")).toHaveTextContent("Install");
     fireEvent.click(screen.getByTestId("install-redis"));
-    await waitFor(() => expect(screen.getByTestId("state-redis")).toHaveTextContent("Offered"));
+    await waitFor(() => expect(screen.getByTestId("state-redis")).toHaveTextContent("Installed."));
+    expect(screen.getByTestId("remove-redis")).toHaveTextContent("Uninstall");
     // Only what can be installed.
     fireEvent.change(screen.getByTestId("app-show"), { target: { value: "installable" } });
     expect(screen.queryByTestId("app-php")).toBeNull();

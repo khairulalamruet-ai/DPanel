@@ -713,11 +713,16 @@ async fn software_made_into_a_feature_is_only_for_plans_that_include_it(pool: Pg
             .any(|s| s["slug"] == "valkey")
     };
 
-    // Offered, and made into a feature; a builtin entry cannot be one.
+    // Installing it makes it a feature of plans by itself; a builtin entry cannot be one.
     let (status, _) = e
         .call(&root, "POST", "/api/v1/admin/marketplace/valkey", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    let features: Vec<String> = sqlx::query_scalar("SELECT slug FROM marketplace_features")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(features, ["valkey"]);
     let feature = "/api/v1/admin/marketplace/valkey/feature";
     let (status, _) = e.call(&alice, "POST", feature, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "only an administrator");
@@ -800,4 +805,17 @@ async fn software_made_into_a_feature_is_only_for_plans_that_include_it(pool: Pg
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = e.call(&root, "DELETE", feature, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Uninstalling takes the feature away with the offer.
+    let (status, _) = e.call(&root, "POST", feature, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = e
+        .call(&root, "DELETE", "/api/v1/admin/marketplace/valkey", None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM marketplace_features")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

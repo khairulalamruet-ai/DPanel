@@ -1,8 +1,9 @@
 slug        = "rails"
 name        = "Rails"
 category    = "server_side_scripting"
-kind        = "unavailable"
-description = "Rails."
-license     = "Apache-2.0"
+kind        = "builtin"
+description = "The Ruby on Rails web framework; your Rails applications run from Applications."
+license     = "MIT"
+homepage    = "https://rubyonrails.org"
 covers      = ["Rails"]
-reason      = "a language runtime or build tool, not a service; put it in your own container image (Containers)"
+provided_by = "Applications > Ruby (versions 4.0 and 3.4): bundle install runs first, start command bundle exec rails server -b 0.0.0.0 -p $PORT"

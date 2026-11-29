@@ -10,8 +10,10 @@
 //! | GET | `/api/v1/admin/marketplace` | `admin.apps.read` |
 //! | POST, DELETE | `/api/v1/admin/marketplace/{slug}` | `admin.apps.manage` |
 //!
-//! An administrator decides what customers may install: *install* (here) approves a software's
-//! image and offers it, *remove* stops offering it (what customers run keeps running).
+//! An administrator decides what customers may install, as on the server panels customers know:
+//! *install* (here) approves a software's image and makes it a feature of plans (`app_<slug>`),
+//! so a customer gets it when the feature set of their plan includes it; *remove* uninstalls it:
+//! it is not offered and not a feature any more (what customers run keeps running).
 //!
 //! The list is the marketplace of the build (`deploy/marketplace/`) with, for each software, what
 //! this account has installed and whether a newer version is on offer. Installing adds the
@@ -603,11 +605,12 @@ pub async fn admin_list(
     ))
 }
 
-/// Offer a piece of software to customers (its image is approved).
+/// Install a piece of software on the server: its image is approved and it becomes a feature of
+/// plans (`app_<slug>`); customers whose plan includes that feature can then install it.
 #[utoipa::path(post, path = "/api/v1/admin/marketplace/{slug}", tag = "apps",
     operation_id = "adminInstallSoftware", security(("session" = [])),
     params(("slug" = String, Path, description = "Software"), ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
-    responses((status = 204, description = "Offered"),
+    responses((status = 204, description = "Installed, and a feature of plans"),
               (status = 404, description = "No such software", body = ProblemDetails, content_type = "application/problem+json"),
               (status = 409, description = "`builtin` or `unavailable`", body = ProblemDetails, content_type = "application/problem+json")))]
 pub async fn admin_install(
@@ -637,6 +640,9 @@ pub async fn admin_install(
             images::WriteError::Database(db) => internal(db),
         })?;
     }
+    app_features::add(&state.db, &s.slug, &s.name)
+        .await
+        .map_err(internal)?;
     builtpanel_audit::insert(
         &state.db,
         &containers::audit("marketplace.offered", &who, image.id),
@@ -732,11 +738,12 @@ pub async fn admin_remove_feature(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Stop offering a piece of software (what customers run keeps running).
+/// Uninstall a piece of software: it is not offered and not a feature of plans any more (what
+/// customers run keeps running).
 #[utoipa::path(delete, path = "/api/v1/admin/marketplace/{slug}", tag = "apps",
     operation_id = "adminRemoveSoftware", security(("session" = [])),
     params(("slug" = String, Path, description = "Software"), ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
-    responses((status = 204, description = "Not offered any more"),
+    responses((status = 204, description = "Uninstalled"),
               (status = 404, description = "No such software", body = ProblemDetails, content_type = "application/problem+json")))]
 pub async fn admin_remove(
     State(state): State<AppsState>,
@@ -744,6 +751,9 @@ pub async fn admin_remove(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
     let s = find(&slug)?;
+    app_features::remove(&state.db, &s.slug)
+        .await
+        .map_err(internal)?;
     let reference = s.reference();
     if let Some(image) = images::list(&state.db, false)
         .await

@@ -1,8 +1,8 @@
 slug        = "grails"
 name        = "Grails"
-category    = "java_tools"
-kind        = "unavailable"
-description = "Grails."
+category    = "server_side_scripting"
+kind        = "builtin"
+description = "A web framework for Groovy on the Java platform; your Grails applications are built with their Gradle wrapper and run from Applications."
 license     = "Apache-2.0"
 covers      = ["Grails"]
-reason      = "a language runtime or build tool, not a service; put it in your own container image (Containers)"
+provided_by = "Applications > Java (versions 25, 21, 17 and 8, each a JDK with Maven): a project with gradlew is built with ./gradlew build, start the jar it makes"

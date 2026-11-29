@@ -9,7 +9,7 @@ const calls: { url: string; method?: string; body?: any }[] = [];
 vi.mock("@builtpanel/api", () => ({
   apiFetch: async (url: string, opts?: any) => {
     calls.push({ url, method: opts?.method, body: opts?.body ? JSON.parse(opts.body) : undefined });
-    if (url === "/api/v1/client/runtime-apps/runtimes") return { node: ["24"], python: ["3.14"], rust: ["1.100", "1.99"] };
+    if (url === "/api/v1/client/runtime-apps/runtimes") return { node: ["24"], python: ["3.14"], rust: ["1.100", "1.99"], go: ["1.27"], java: ["25", "21"], ruby: ["4.0"], perl: ["5.44"], dotnet: ["11.0", "10.0"], erlang: ["29"] };
     if (url === "/api/v1/client/runtime-apps" && !opts?.method) {
       return {
         items: [
@@ -55,6 +55,25 @@ describe("Applications (customer)", () => {
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toBe("/api/v1/client/runtime-apps");
     expect(post.body).toMatchObject({ name: "hello", kind: "rust", version: "1.99", start_command: "./target/release/hello", install: true });
+  });
+
+  it("offers Go, Java, Ruby, Perl, .NET and Erlang with their own start commands", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("runtime-app-api")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("app-new"));
+    fireEvent.change(screen.getByTestId("app-kind"), { target: { value: "java" } });
+    expect(screen.getByTestId("app-start")).toHaveValue("java -jar target/myapp.jar");
+    await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("Java 21"));
+    for (const [kind, start] of [
+      ["go", "./bin/myapp"],
+      ["ruby", "bundle exec puma -b tcp://0.0.0.0:$PORT"],
+      ["perl", "plackup -p $PORT app.psgi"],
+      ["dotnet", "dotnet out/MyApp.dll"],
+      ["erlang", "_build/prod/rel/myapp/bin/myapp foreground"],
+    ]) {
+      fireEvent.change(screen.getByTestId("app-kind"), { target: { value: kind } });
+      expect(screen.getByTestId("app-start")).toHaveValue(start);
+    }
   });
 
   it("reads NAME=value lines", () => {

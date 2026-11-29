@@ -5479,7 +5479,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "Offer a piece of software to customers (its image is approved).",
+        "summary": "Install a piece of software on the server: its image is approved and it becomes a feature of\nplans (`app_<slug>`); customers whose plan includes that feature can then install it.",
         "operationId": "adminInstallSoftware",
         "parameters": [
           {
@@ -5503,7 +5503,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Offered"
+            "description": "Installed, and a feature of plans"
           },
           "404": {
             "description": "No such software",
@@ -5536,7 +5536,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "Stop offering a piece of software (what customers run keeps running).",
+        "summary": "Uninstall a piece of software: it is not offered and not a feature of plans any more (what\ncustomers run keeps running).",
         "operationId": "adminRemoveSoftware",
         "parameters": [
           {
@@ -5560,7 +5560,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Not offered any more"
+            "description": "Uninstalled"
           },
           "404": {
             "description": "No such software",
@@ -24555,7 +24555,7 @@
         "tags": [
           "apps"
         ],
-        "summary": "The versions of Node.js, Python and Rust that can be chosen.",
+        "summary": "The versions of each runtime that can be chosen.",
         "operationId": "clientRuntimeVersions",
         "responses": {
           "200": {
@@ -36628,7 +36628,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`node`, `python`, `rust` or `container`."
+            "description": "`node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet`, `erlang` or `container`."
           },
           "memory_mb": {
             "type": "integer",
@@ -36664,9 +36664,43 @@
         "required": [
           "node",
           "python",
-          "rust"
+          "rust",
+          "go",
+          "java",
+          "ruby",
+          "perl",
+          "dotnet",
+          "erlang"
         ],
         "properties": {
+          "dotnet": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": ".NET SDK versions, the newest first."
+          },
+          "erlang": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Erlang/OTP versions (with rebar3), the newest first."
+          },
+          "go": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Go versions, the newest first."
+          },
+          "java": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Java versions (a JDK with Maven), the newest first."
+          },
           "node": {
             "type": "array",
             "items": {
@@ -36674,12 +36708,26 @@
             },
             "description": "Node.js versions, the newest first."
           },
+          "perl": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Perl versions (with cpanm), the newest first."
+          },
           "python": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Python versions, the newest first."
+          },
+          "ruby": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ruby versions (with Bundler), the newest first."
           },
           "rust": {
             "type": "array",
@@ -37752,7 +37800,7 @@
               "string",
               "null"
             ],
-            "description": "`node`, `python` or `rust`; needed when making one, not changeable."
+            "description": "`node`, `python`, `rust`, `go`, `java`, `ruby`, `perl`, `dotnet` or `erlang`; needed when\nmaking one, not changeable."
           },
           "memory_mb": {
             "type": [

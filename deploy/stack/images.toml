@@ -172,6 +172,104 @@ reference = "rust@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39
 tag       = "1.99-slim"
 note      = "Rust 1.99 with Cargo, Debian slim"
 
+[[image]]
+role      = "go"
+version   = "1.27"
+reference = "golang@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666"
+tag       = "1.27"
+note      = "Go 1.27.4, Debian"
+
+[[image]]
+role      = "go"
+version   = "1.26"
+reference = "golang@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5"
+tag       = "1.26"
+note      = "Go 1.26.11, Debian"
+
+[[image]]
+role      = "java"
+version   = "25"
+reference = "maven@sha256:fdb6138e3d3600784c9e5f540d34d89c5c7c6074f80f611abd2c6025d9b81ef7"
+tag       = "3.10.2-eclipse-temurin-25"
+note      = "Java 25 (Eclipse Temurin JDK) with Maven 3.10.2"
+
+[[image]]
+role      = "java"
+version   = "21"
+reference = "maven@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0"
+tag       = "3.10.2-eclipse-temurin-21"
+note      = "Java 21 (Eclipse Temurin JDK) with Maven 3.10.2"
+
+[[image]]
+role      = "java"
+version   = "17"
+reference = "maven@sha256:f1943a8dae25df17c32cc6791a75402c98efa0768b970c34806a57e46aaea368"
+tag       = "3.10.2-eclipse-temurin-17"
+note      = "Java 17 (Eclipse Temurin JDK) with Maven 3.10.2"
+
+[[image]]
+role      = "java"
+version   = "8"
+reference = "maven@sha256:42b6e457ea80ed4bb4eccde670e6056a7d9ddacbad5e39b3b5c6541a332e3a72"
+tag       = "3.10.2-eclipse-temurin-8"
+note      = "Java 8 (Eclipse Temurin JDK) with Maven 3.10.2"
+
+[[image]]
+role      = "ruby"
+version   = "4.0"
+reference = "ruby@sha256:809c24829068d905f8bddfeea730e76f6ca8b5f676df13369657c43f72875661"
+tag       = "4.0"
+note      = "Ruby 4.0.10 with Bundler and a compiler for native gems, Debian"
+
+[[image]]
+role      = "ruby"
+version   = "3.4"
+reference = "ruby@sha256:4a8ce6f3fffaabf9ef030f091c8e9d0560b6381aa64949a043c83dc123a08433"
+tag       = "3.4"
+note      = "Ruby 3.4.13 with Bundler and a compiler for native gems, Debian"
+
+[[image]]
+role      = "perl"
+version   = "5.44"
+reference = "perl@sha256:680c4f8663310e39ac95a43650146d091979210dbb4e6d05676a58a6a7eb1d71"
+tag       = "5.44"
+note      = "Perl 5.44.0 with cpanm and a compiler for XS modules, Debian"
+
+[[image]]
+role      = "perl"
+version   = "5.42"
+reference = "perl@sha256:3d8f09cbada980a83e2ccc46e7fd0069fd3b73595f642330ad64bed8fbca0b7e"
+tag       = "5.42"
+note      = "Perl 5.42.3 with cpanm and a compiler for XS modules, Debian"
+
+[[image]]
+role      = "dotnet"
+version   = "11.0"
+reference = "mcr.microsoft.com/dotnet/sdk@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599"
+tag       = "11.0"
+note      = ".NET 11 SDK (ASP.NET Core included), Debian"
+
+[[image]]
+role      = "dotnet"
+version   = "10.0"
+reference = "mcr.microsoft.com/dotnet/sdk@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d"
+tag       = "10.0"
+note      = ".NET 10 LTS SDK (ASP.NET Core included), Debian"
+
+[[image]]
+role      = "erlang"
+version   = "29"
+reference = "erlang@sha256:a78e8a76fcd0618410c9b7590616c386d404278aa61d50b255f463912f2b80a5"
+tag       = "29"
+note      = "Erlang/OTP 29 with rebar3, Debian"
+
+[[image]]
+role      = "erlang"
+version   = "28"
+reference = "erlang@sha256:607ab95511779861c1ff5a042c7948bce70cfdb9010d6667d8bd974d05d31221"
+tag       = "28"
+note      = "Erlang/OTP 28 with rebar3, Debian"
+
 # Git, run in a one-off container to fetch a repository for a tenant's deploy (T12.09). It runs
 # as the tenant's own user; the repository is fetched over http(s) only.
 [[image]]

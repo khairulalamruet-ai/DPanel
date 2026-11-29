@@ -15,7 +15,7 @@ import { useTranslation } from "@builtpanel/i18n";
 import { apiFetch } from "@builtpanel/api";
 import { Code2, Plus, RefreshCw, RotateCw, Trash2, Pencil } from "lucide-react";
 
-export type RuntimeKind = "node" | "python" | "rust";
+export type RuntimeKind = "node" | "python" | "rust" | "go" | "java" | "ruby" | "perl" | "dotnet" | "erlang";
 
 /** `RuntimeAppView`. */
 export interface RuntimeApp {
@@ -42,7 +42,15 @@ const KINDS: { key: RuntimeKind; label: string; start: string; hint: string }[] 
   { key: "node", label: "Node.js", start: "node server.js", hint: "npm ci (or npm install) runs first when package.json is there." },
   { key: "python", label: "Python", start: "python -m gunicorn app:app -b 0.0.0.0:$PORT", hint: "pip installs requirements.txt first." },
   { key: "rust", label: "Rust", start: "./target/release/myapp", hint: "cargo build --release runs first; start the program it builds (the name in Cargo.toml)." },
+  { key: "go", label: "Go", start: "./bin/myapp", hint: "go build runs first when go.mod is there; every main package ends up in bin/." },
+  { key: "java", label: "Java", start: "java -jar target/myapp.jar", hint: "Maven (pom.xml) or your Gradle wrapper (gradlew) builds first; start the jar it makes." },
+  { key: "ruby", label: "Ruby", start: "bundle exec puma -b tcp://0.0.0.0:$PORT", hint: "bundle install runs first when a Gemfile is there (without the development and test groups)." },
+  { key: "perl", label: "Perl", start: "plackup -p $PORT app.psgi", hint: "cpanm installs the modules of cpanfile into local/ first." },
+  { key: "dotnet", label: ".NET", start: "dotnet out/MyApp.dll", hint: "dotnet publish runs first and puts the program in out/; it listens on PORT by itself." },
+  { key: "erlang", label: "Erlang", start: "_build/prod/rel/myapp/bin/myapp foreground", hint: "rebar3 as prod release runs first when rebar.config is there." },
 ];
+
+const NO_RUNTIMES: Runtimes = { node: [], python: [], rust: [], go: [], java: [], ruby: [], perl: [], dotnet: [], erlang: [] };
 
 interface Form {
   name: string;
@@ -88,13 +96,13 @@ const statusColour: Record<string, string> = {
   removing: "bg-muted text-muted-foreground",
 };
 
-/** The account's own Node.js, Python and Rust applications. */
+/** The account's own applications (Node.js, Python, Rust, Go, Java, Ruby, Perl, .NET, Erlang). */
 export function ApplicationsPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [apps, setApps] = useState<RuntimeApp[] | null>(null);
   const [limit, setLimit] = useState<number | null>(null);
-  const [runtimes, setRuntimes] = useState<Runtimes>({ node: [], python: [], rust: [] });
+  const [runtimes, setRuntimes] = useState<Runtimes>(NO_RUNTIMES);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<RuntimeApp | "new" | null>(null);
   const [form, setForm] = useState<Form>(empty());
@@ -114,7 +122,7 @@ export function ApplicationsPage() {
   useEffect(() => {
     void load();
     apiFetch<Runtimes>(`${BASE}/runtimes`)
-      .then((r) => setRuntimes({ node: r.node ?? [], python: r.python ?? [], rust: r.rust ?? [] }))
+      .then((r) => setRuntimes({ ...NO_RUNTIMES, ...r }))
       .catch(() => undefined);
   }, [load]);
 
@@ -200,7 +208,7 @@ export function ApplicationsPage() {
           <p className="text-sm text-muted-foreground">
             {t(
               "applications.subtitle",
-              "Run your own Node.js, Python or Rust application from your files. It gets the port in PORT and can be shown on one of your domains.",
+              "Run your own Node.js, Python, Rust, Go, Java, Ruby, Perl, .NET or Erlang application from your files. It gets the port in PORT and can be shown on one of your domains.",
             )}
             {limit !== null && ` ${t("applications.limit", "Your plan allows {{n}}.", { n: limit })}`}
           </p>

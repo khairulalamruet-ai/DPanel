@@ -3639,7 +3639,20 @@
     "failed": "The change failed.",
     "loadError": "The app list could not be loaded.",
     "builtin": "Part of the panel: {{where}}",
-    "unavailable": "Not available: {{why}}"
+    "unavailable": "Not available: {{why}}",
+    "installedPlan": "{{name}} is installed. Tick {{key}} in the feature set of the plans that should get it.",
+    "uninstalled": "{{name}} is uninstalled; what customers already run keeps running.",
+    "showInstalled": "Installed",
+    "installedBadge": "Installed",
+    "installedLabel": "Installed.",
+    "installedForPlans": "Customers get it when the feature set of their plan includes {{key}}. Used by {{n}} account(s).",
+    "installedForAll": "Every customer gets it (it is not a plan feature). Used by {{n}} account(s).",
+    "notInstalledState": "Not installed: customers do not see it.",
+    "uninstall": "Uninstall",
+    "forEveryone": "Give it to every customer instead",
+    "forPlans": "Only for plans that include it",
+    "builtinLabel": "Built in, nothing to install.",
+    "builtinProvidedBy": "Provided by {{where}}."
   },
   "studio": {
     "back": "Databases",

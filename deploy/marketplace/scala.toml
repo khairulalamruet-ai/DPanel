@@ -1,8 +1,8 @@
 slug        = "scala"
 name        = "Scala"
 category    = "server_side_scripting"
-kind        = "unavailable"
-description = "Scala."
+kind        = "builtin"
+description = "Scala on the Java platform; your Scala applications are built with Maven and run from Applications."
 license     = "Apache-2.0"
 covers      = ["Scala"]
-reason      = "a language runtime or build tool, not a service; put it in your own container image (Containers)"
+provided_by = "Applications > Java (versions 25, 21, 17 and 8, each a JDK with Maven): build with Maven and the scala-maven-plugin, start the jar it makes"

@@ -1,8 +1,10 @@
 slug        = "erlang"
 name        = "Erlang"
 category    = "server_side_scripting"
-kind        = "unavailable"
-description = "Erlang."
+kind        = "builtin"
+description = "Erlang/OTP with rebar3; your Erlang web applications are built and run from Applications."
 license     = "Apache-2.0"
+homepage    = "https://www.erlang.org"
 covers      = ["Erlang"]
-reason      = "a language runtime or build tool, not a service; put it in your own container image (Containers)"
+version     = "29"
+provided_by = "Applications > Erlang (versions 29 and 28): rebar3 as prod release runs first, start the release in _build/prod/rel/"

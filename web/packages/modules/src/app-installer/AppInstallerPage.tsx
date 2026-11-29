@@ -56,8 +56,11 @@ export function AppInstallerPage() {
       await apiFetch(`${BASE}/${encodeURIComponent(app.slug)}`, { method: install ? "POST" : "DELETE" });
       toast({
         title: install
-          ? t("appInstaller.installed", "{{name}} is offered: customers can now install it from Install an App in their panel.", { name: app.name })
-          : t("appInstaller.removed", "{{name}} is no longer offered; what customers already run keeps running.", { name: app.name }),
+          ? t("appInstaller.installedPlan", "{{name}} is installed. Tick {{key}} in the feature set of the plans that should get it.", {
+              name: app.name,
+              key: app.feature_key ?? `app_${app.slug.replace(/-/g, "_")}`,
+            })
+          : t("appInstaller.uninstalled", "{{name}} is uninstalled; what customers already run keeps running.", { name: app.name }),
       });
       await load();
     } catch (err: any) {
@@ -164,7 +167,7 @@ export function AppInstallerPage() {
         >
           <option value="all">{t("appInstaller.showAll", "Everything")}</option>
           <option value="installable">{t("appInstaller.showInstallable", "Installable")}</option>
-          <option value="offered">{t("appInstaller.showOffered", "Offered")}</option>
+          <option value="offered">{t("appInstaller.showInstalled", "Installed")}</option>
           <option value="builtin">{t("appInstaller.showBuiltin", "Built in")}</option>
           <option value="unavailable">{t("appInstaller.showUnavailable", "Not available")}</option>
         </select>
@@ -227,7 +230,7 @@ export function AppInstallerPage() {
                       data-testid={`offered-${app.slug}`}
                       className="bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] px-1.5 py-0.2 font-medium shrink-0"
                     >
-                      {t("appInstaller.offered", "Offered")}
+                      {t("appInstaller.installedBadge", "Installed")}
                     </Badge>
                   )}
                 </div>
@@ -279,15 +282,22 @@ export function AppInstallerPage() {
                           className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-800 dark:text-emerald-300"
                           data-testid={`state-${app.slug}`}
                         >
-                          {t(
-                            "appInstaller.offeredState",
-                            "Offered: customers install it from Install an App in their panel. Installed by {{n}} account(s).",
-                            { n: app.installs ?? 0 },
-                          )}
+                          <span className="font-semibold">{t("appInstaller.installedLabel", "Installed.")}</span>{" "}
+                          {app.feature_key
+                            ? t(
+                                "appInstaller.installedForPlans",
+                                "Customers get it when the feature set of their plan includes {{key}}. Used by {{n}} account(s).",
+                                { key: app.feature_key, n: app.installs ?? 0 },
+                              )
+                            : t(
+                                "appInstaller.installedForAll",
+                                "Every customer gets it (it is not a plan feature). Used by {{n}} account(s).",
+                                { n: app.installs ?? 0 },
+                              )}
                         </div>
                       ) : (
                         <div className="rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground" data-testid={`state-${app.slug}`}>
-                          {t("appInstaller.notOfferedState", "Not offered yet: customers do not see it.")}
+                          {t("appInstaller.notInstalledState", "Not installed: customers do not see it.")}
                         </div>
                       )}
                       {app.offered ? (
@@ -300,7 +310,7 @@ export function AppInstallerPage() {
                           data-testid={`remove-${app.slug}`}
                         >
                           {busy === app.slug ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
-                          {t("appInstaller.stopOffering", "Stop offering")}
+                          {t("appInstaller.uninstall", "Uninstall")}
                         </Button>
                       ) : (
                         <Button
@@ -311,7 +321,7 @@ export function AppInstallerPage() {
                           data-testid={`install-${app.slug}`}
                         >
                           {busy === app.slug ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-1.5 h-3.5 w-3.5" />}
-                          {t("appInstaller.offer", "Offer to customers")}
+                          {t("appInstaller.install", "Install")}
                         </Button>
                       )}
                       <Button
@@ -319,19 +329,20 @@ export function AppInstallerPage() {
                         variant="ghost"
                         className="w-full h-7 text-[11px] text-muted-foreground"
                         disabled={busy === app.slug}
+                        hidden={!app.offered}
                         onClick={() => changeFeature(app, !app.feature_key)}
                         data-testid={`feature-${app.slug}`}
                       >
                         <Layers className="mr-1.5 h-3 w-3" />
                         {app.feature_key
-                          ? t("appInstaller.removeFeature", "Remove from plan features")
-                          : t("appInstaller.addFeature", "Add to plan features")}
+                          ? t("appInstaller.forEveryone", "Give it to every customer instead")
+                          : t("appInstaller.forPlans", "Only for plans that include it")}
                       </Button>
                     </>
                   ) : app.kind === "builtin" ? (
                     <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-800 dark:text-sky-300" data-testid={`state-${app.slug}`}>
                       <span className="font-semibold">{t("appInstaller.builtinLabel", "Built in, nothing to install.")}</span>{" "}
-                      {t("appInstaller.builtinWhere", "Customers find it in {{where}}.", { where: app.provided_by })}
+                      {t("appInstaller.builtinProvidedBy", "Provided by {{where}}.", { where: app.provided_by })}
                     </div>
                   ) : (
                     <div className="rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground" data-testid={`state-${app.slug}`}>

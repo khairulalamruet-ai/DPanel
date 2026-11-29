@@ -1,8 +1,8 @@
 slug        = "cxs"
 name        = "CXS"
 category    = "security"
-kind        = "unavailable"
-description = "CXS."
+kind        = "builtin"
+description = "A scanner for exploits in uploaded files; the panel has its own malware scanner."
 license     = "GPL-2.0-only"
 covers      = ["CXS"]
-reason      = "it works on the whole server and needs root, which an account never has; the panel's own firewall and login protection do this for the server"
+provided_by = "the panel itself: malware scans of an account's files with ClamAV (customer Developer tools > Security scans), and the WAF in front of every site"

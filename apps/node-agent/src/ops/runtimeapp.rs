@@ -46,7 +46,15 @@ fn role_of(kind: &str) -> Result<Role, AgentError> {
         "node" => Ok(Role::Node),
         "python" => Ok(Role::Python),
         "rust" => Ok(Role::Rust),
-        _ => Err(invalid("the application is node, python or rust")),
+        "go" => Ok(Role::Go),
+        "java" => Ok(Role::Java),
+        "ruby" => Ok(Role::Ruby),
+        "perl" => Ok(Role::Perl),
+        "dotnet" => Ok(Role::Dotnet),
+        "erlang" => Ok(Role::Erlang),
+        _ => Err(invalid(
+            "the application is node, python, rust, go, java, ruby, perl, dotnet or erlang",
+        )),
     }
 }
 
@@ -146,10 +154,67 @@ fn install_script(kind: &str) -> &'static str {
             "if [ -f Cargo.toml ]; then cargo build --release --locked 2>&1 || \
                    cargo build --release; fi"
         }
+        // Every main package of the module, into bin/.
+        "go" => "if [ -f go.mod ]; then mkdir -p bin && go build -trimpath -o bin/ ./...; fi",
+        // Maven or the project's own Gradle wrapper; the jar ends up in target/ or build/libs/.
+        "java" => {
+            "if [ -f pom.xml ]; then mvn -B -q -DskipTests -Dmaven.repo.local=.m2/repository \
+             package; elif [ -f gradlew ]; then sh ./gradlew --no-daemon -x test build; fi"
+        }
+        // The gems of the Gemfile, without the development and test groups, into vendor/bundle.
+        "ruby" => "if [ -f Gemfile ]; then bundle install; fi",
+        // The modules of the cpanfile (or Makefile.PL) into local/.
+        "perl" => {
+            "if [ -f cpanfile ] || [ -f Makefile.PL ]; then cpanm --notest --installdeps \
+             -L local .; fi"
+        }
+        // The published program into out/ (start it with `dotnet out/<Name>.dll`).
+        "dotnet" => {
+            "set -- *.sln *.slnx *.csproj *.fsproj *.vbproj; for f; do [ -f \"$f\" ] && \
+             exec dotnet publish \"$f\" -c Release -o out; done; true"
+        }
+        // A release in _build/prod/rel/.
+        "erlang" => "if [ -f rebar.config ]; then rebar3 as prod release; fi",
         _ => {
             "if [ -f requirements.txt ]; then pip install --no-cache-dir \
              --disable-pip-version-check --target .deps -r requirements.txt; fi"
         }
+    }
+}
+
+/// Where the tools of a runtime keep what they download and build: in the application's folder,
+/// which the account owns (the image's own folders belong to root and its root is read-only).
+fn kind_env(kind: &str, workdir: &str) -> Vec<(&'static str, String)> {
+    const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    match kind {
+        "go" => vec![
+            ("GOPATH", format!("{workdir}/.go")),
+            ("GOCACHE", format!("{workdir}/.cache/go-build")),
+            ("GOTOOLCHAIN", "local".into()),
+            ("PATH", format!("{workdir}/bin:/usr/local/go/bin:{PATH}")),
+        ],
+        // (Maven's own downloads: -Dmaven.repo.local in the install step.)
+        "java" => vec![("GRADLE_USER_HOME", format!("{workdir}/.gradle"))],
+        "ruby" => vec![
+            ("GEM_HOME", format!("{workdir}/vendor/bundle")),
+            ("BUNDLE_PATH", format!("{workdir}/vendor/bundle")),
+            ("BUNDLE_APP_CONFIG", format!("{workdir}/.bundle")),
+            ("BUNDLE_WITHOUT", "development:test".into()),
+            ("PATH", format!("{workdir}/vendor/bundle/bin:{PATH}")),
+        ],
+        "perl" => vec![
+            ("PERL5LIB", format!("{workdir}/local/lib/perl5")),
+            ("PERL_CPANM_HOME", "/tmp/.cpanm".into()),
+            ("PATH", format!("{workdir}/local/bin:{PATH}")),
+        ],
+        "dotnet" => vec![
+            ("DOTNET_CLI_HOME", "/tmp".into()),
+            ("NUGET_PACKAGES", format!("{workdir}/.nuget/packages")),
+            ("DOTNET_CLI_TELEMETRY_OPTOUT", "1".into()),
+            ("DOTNET_NOLOGO", "1".into()),
+        ],
+        "erlang" => vec![("REBAR_CACHE_DIR", format!("{workdir}/.cache/rebar3"))],
+        _ => Vec::new(),
     }
 }
 
@@ -361,6 +426,9 @@ pub async fn set_runtime_app(
             spec.env
                 .insert("CARGO_TARGET_DIR".into(), format!("{workdir}/target"));
         }
+        for (key, value) in kind_env(&kind, &workdir) {
+            spec.env.insert(key.into(), value);
+        }
         if kind == "python" {
             spec.env.insert("PYTHONUNBUFFERED".into(), "1".into());
             spec.env
@@ -437,8 +505,20 @@ pub async fn set_runtime_app(
     spec.memory_bytes = u64::from(memory_mb) * 1024 * 1024;
     spec.restart = Restart::UnlessStopped;
     spec.env.insert("PORT".into(), port.to_string());
-    if kind == "node" {
-        spec.env.insert("NODE_ENV".into(), "production".into());
+    match kind.as_str() {
+        "node" => {
+            spec.env.insert("NODE_ENV".into(), "production".into());
+        }
+        // ASP.NET Core listens where it is told (it would take 8080 otherwise).
+        "dotnet" => {
+            spec.env
+                .insert("ASPNETCORE_HTTP_PORTS".into(), port.to_string());
+        }
+        "ruby" => {
+            spec.env.insert("RACK_ENV".into(), "production".into());
+            spec.env.insert("RAILS_ENV".into(), "production".into());
+        }
+        _ => {}
     }
     spec.volumes.push(VolumeMount {
         volume,
@@ -606,6 +686,25 @@ mod tests {
         ] {
             assert!(run_settings(Some(&bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn every_runtime_has_images_and_a_build_step_of_its_own() {
+        let list = Allowlist::embedded().unwrap();
+        let python = install_script("python");
+        for kind in [
+            "node", "python", "rust", "go", "java", "ruby", "perl", "dotnet", "erlang",
+        ] {
+            let role = role_of(kind).unwrap();
+            assert!(!list.runtime_versions(role).is_empty(), "{kind}");
+            assert!(kind == "python" || install_script(kind) != python, "{kind}");
+        }
+        assert!(role_of("container").is_err());
+        // What the tools download stays in the application's folder.
+        for (_, value) in kind_env("go", "/app/api") {
+            assert!(value.contains("/app/api") || value == "local", "{value}");
+        }
+        assert!(kind_env("python", "/app").is_empty());
     }
 
     #[test]
