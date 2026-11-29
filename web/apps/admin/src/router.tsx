@@ -60,6 +60,7 @@ import {
   CommandPalette,
   CommandPaletteTrigger,
   UpdatePage,
+  UpdateBanner,
   AppInstallerPage,
   ApiTokensPage,
   SupportReportPage,
@@ -114,6 +115,7 @@ function AuthenticatedContent() {
             <NotificationBell settingsHref="/settings/notifications" />
           </div>
         }
+        banner={<UpdateBanner onOpen={(href) => router.navigate({ to: href as any })} />}
       >
         <Outlet />
       </AppShell>

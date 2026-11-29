@@ -666,7 +666,8 @@
       "db": "ডাটাবেস",
       "files": "ফাইলস ও স্টোরেজ",
       "mail": "ইমেইল সার্ভিস",
-      "security": "নিরাপত্তা ও ওয়াফ"
+      "security": "নিরাপত্তা ও ওয়াফ",
+      "apps": "মার্কেটপ্লেস অ্যাপ"
     },
     "dialog": {
       "createTitle": "নতুন ফিচার সেট তৈরি করুন",
@@ -3488,7 +3489,11 @@
       "switchedOn": "স্বয়ংক্রিয় আপডেট চালু হয়েছে",
       "switchedOff": "স্বয়ংক্রিয় আপডেট বন্ধ হয়েছে",
       "saveFailed": "সেটিং সংরক্ষণ করা যায়নি।"
-    }
+    },
+    "bannerAvailable": "Built Panel {{version}} এসেছে (এই সার্ভারে চলছে {{current}})।",
+    "bannerRunning": "{{version}}-এ আপডেট হচ্ছে…",
+    "bannerUpdate": "এখনই আপডেট করুন",
+    "bannerDismiss": "লুকান"
   },
   "apiTokens": {
     "nav": "এপিআই টোকেন",

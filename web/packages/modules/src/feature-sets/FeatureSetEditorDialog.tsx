@@ -11,9 +11,36 @@ import {
   Badge,
 } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
+import { apiFetch } from "@builtpanel/api";
 import { CheckSquare, Square, Layers, Save } from "lucide-react";
-import { FeatureSet, CreateFeatureSetPayload, FeatureCategoryKey } from "./types";
-import { AVAILABLE_FEATURES, CATEGORY_ORDER } from "./feature-definitions";
+import { FeatureSet, CreateFeatureSetPayload, FeatureCategoryKey, FeatureDefinition } from "./types";
+import { AVAILABLE_FEATURES as MODULE_FEATURES, CATEGORY_ORDER } from "./feature-definitions";
+
+/** One entry of `GET /api/v1/admin/features`. */
+interface CatalogueFeature {
+  key: string;
+  module: string;
+  title?: string | null;
+}
+
+/** The marketplace apps the administrator made into features (`app_<slug>`), as definitions. */
+export function appFeatures(items: CatalogueFeature[]): FeatureDefinition[] {
+  return items
+    .filter((f) => f.module === "marketplace")
+    .map((f) => {
+      const name = f.title || f.key;
+      return {
+        key: f.key,
+        title: { en: name, bn: name },
+        description: {
+          en: `Customers may install ${name} from the marketplace.`,
+          bn: `গ্রাহকরা মার্কেটপ্লেস থেকে ${name} ইনস্টল করতে পারবেন।`,
+        },
+        category: "apps" as FeatureCategoryKey,
+        module: "marketplace",
+      };
+    });
+}
 
 export interface FeatureSetEditorDialogProps {
   open: boolean;
@@ -38,6 +65,20 @@ export function FeatureSetEditorDialog({
   const [isDefault, setIsDefault] = useState(false);
   const [selectedFeatures, setSelectedFeatures] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [apps, setApps] = useState<FeatureDefinition[]>([]);
+  const AVAILABLE_FEATURES = [...MODULE_FEATURES, ...apps];
+
+  // The marketplace apps made into features come from the API (the modules' features are known).
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    apiFetch<{ items: CatalogueFeature[] }>("/api/v1/admin/features")
+      .then((res) => alive && setApps(appFeatures(res.items ?? [])))
+      .catch(() => alive && setApps([]));
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (featureSet) {
@@ -180,6 +221,7 @@ export function FeatureSetEditorDialog({
 
             {CATEGORY_ORDER.map((catKey) => {
               const catFeatures = AVAILABLE_FEATURES.filter((f) => f.category === catKey);
+              if (catFeatures.length === 0) return null;
               const selectedInCat = catFeatures.filter((f) => selectedFeatures.includes(f.key));
               const allSelected = selectedInCat.length === catFeatures.length;
 

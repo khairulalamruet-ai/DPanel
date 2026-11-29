@@ -201,4 +201,5 @@ export const CATEGORY_ORDER: FeatureCategoryKey[] = [
   "files",
   "mail",
   "security",
+  "apps",
 ];

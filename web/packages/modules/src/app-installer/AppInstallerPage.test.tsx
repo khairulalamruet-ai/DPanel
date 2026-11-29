@@ -12,6 +12,11 @@ const calls: { url: string; method?: string }[] = [];
 const mockApiFetch = vi.fn(async (url: string, opts?: any) => {
   calls.push({ url, method: opts?.method });
   if (url === "/api/v1/admin/marketplace") return apps;
+  if (url.endsWith("/feature")) {
+    const slug = decodeURIComponent(url.split("/").slice(-2)[0] ?? "");
+    apps = apps.map((a) => (a.slug === slug ? { ...a, feature_key: opts?.method === "POST" ? `app_${slug}` : null } : a));
+    return {};
+  }
   const slug = decodeURIComponent(url.split("/").pop() ?? "");
   apps = apps.map((a) => (a.slug === slug ? { ...a, offered: opts?.method === "POST" } : a));
   return {};
@@ -32,7 +37,7 @@ describe("Install an App (administrator)", () => {
   beforeEach(() => {
     calls.length = 0;
     apps = [
-      { ...base, slug: "redis", name: "Redis", category: "databases", category_name: "Databases", description: "A cache.", kind: "container", offered: false },
+      { ...base, slug: "redis", name: "Redis", category: "databases", category_name: "Databases", description: "A cache.", kind: "container", offered: false, logo_url: "/api/v1/public/marketplace/logos/redis" },
       { ...base, slug: "nginx", name: "Nginx", category: "web_servers", category_name: "Web servers", description: "A web server.", kind: "container", offered: true },
       { ...base, slug: "php", name: "PHP", category: "server_side_scripting", category_name: "Server side scripting", description: "PHP.", kind: "builtin", provided_by: "PHP settings", offered: false },
     ];
@@ -69,5 +74,25 @@ describe("Install an App (administrator)", () => {
     fireEvent.change(screen.getByTestId("app-search"), { target: { value: "cache" } });
     expect(screen.getByTestId("app-redis")).toBeInTheDocument();
     expect(screen.queryByTestId("app-nginx")).toBeNull();
+  });
+  it("shows the logo the API gives, and the initials without one", async () => {
+    apps = apps.map((a) => (a.slug === "nginx" ? { ...a, name: "Zeta Server", slug: "zeta", logo_url: null } : a));
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("app-redis")).toBeInTheDocument());
+    const card = screen.getByTestId("app-redis");
+    expect(card.querySelector("img")?.getAttribute("src")).toBe("/api/v1/public/marketplace/logos/redis");
+    expect(screen.getByTestId("app-zeta").querySelector("img")).toBeNull();
+  });
+
+  it("makes an app a feature of plans and takes it away again", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("feature-redis")).toBeInTheDocument());
+    expect(screen.queryByTestId("feature-php")).toBeNull();
+    fireEvent.click(screen.getByTestId("feature-redis"));
+    await waitFor(() => expect(screen.getByTestId("feature-badge-redis")).toHaveTextContent("app_redis"));
+    expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "POST" });
+    fireEvent.click(screen.getByTestId("feature-redis"));
+    await waitFor(() => expect(screen.queryByTestId("feature-badge-redis")).toBeNull());
+    expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "DELETE" });
   });
 });

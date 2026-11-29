@@ -43,15 +43,18 @@ function hash(text: string): number {
 export interface SoftwareIconProps {
   name: string;
   slug?: string;
+  /** The logo the API gives (`logo_url`); used before the built-in map. */
+  logoUrl?: string | null;
   size?: number;
   className?: string;
 }
 
-export function SoftwareIcon({ name, slug, size = 44, className }: SoftwareIconProps) {
+export function SoftwareIcon({ name, slug, logoUrl, size = 44, className }: SoftwareIconProps) {
   const [imgError, setImgError] = useState(false);
 
   const key = (slug || name).toLowerCase().replace(/[^a-z0-9]/g, "");
-  const logoSrc = LOGO_MAP[slug?.toLowerCase() ?? ""] || LOGO_MAP[key] || LOGO_MAP[name.toLowerCase()];
+  const logoSrc =
+    logoUrl || LOGO_MAP[slug?.toLowerCase() ?? ""] || LOGO_MAP[key] || LOGO_MAP[name.toLowerCase()];
 
   if (logoSrc && !imgError) {
     return (

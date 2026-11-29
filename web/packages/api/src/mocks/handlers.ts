@@ -8484,7 +8484,7 @@ Subsystem sftp /usr/lib/openssh/sftp-server
   ...(() => {
     // The administrator's app list ("Install an App"): offering a software to customers and taking it back.
     const apps = [
-      { slug: "redis", name: "Redis", category: "databases", category_name: "Databases", description: "In-memory data store used as cache and message broker.", license: "BSD-3-Clause", homepage: "https://redis.io", kind: "container", version: "8.0.2", provided_by: "", reason: "", memory_mb: 256, offered: false },
+      { slug: "redis", name: "Redis", category: "databases", category_name: "Databases", description: "In-memory data store used as cache and message broker.", license: "BSD-3-Clause", homepage: "https://redis.io", kind: "container", version: "8.0.2", provided_by: "", reason: "", memory_mb: 256, offered: false, logo_url: "/api/v1/public/marketplace/logos/redis", feature_key: null },
       { slug: "postgresql", name: "PostgreSQL", category: "databases", category_name: "Databases", description: "The relational database.", license: "PostgreSQL", homepage: "https://postgresql.org", kind: "container", version: "18.1", provided_by: "", reason: "", memory_mb: 512, offered: true },
       { slug: "nginx", name: "Nginx", category: "web_servers", category_name: "Web servers", description: "Web server and reverse proxy.", license: "BSD-2-Clause", homepage: "https://nginx.org", kind: "container", version: "1.29.0", provided_by: "", reason: "", memory_mb: 128, offered: false },
       { slug: "php", name: "PHP", category: "server_side_scripting", category_name: "Server side scripting", description: "PHP versions are part of the panel.", license: "PHP-3.01", homepage: "https://php.net", kind: "builtin", version: "", provided_by: "Domains, PHP settings", reason: "", memory_mb: 0, offered: false },
@@ -8503,6 +8503,27 @@ Subsystem sftp /usr/lib/openssh/sftp-server
         a.offered = false;
         return new HttpResponse(null, { status: 204 });
       }),
+      // An app made into a feature of plans (`app_<slug>`), or not any more.
+      http.post("/api/v1/admin/marketplace/:slug/feature", ({ params }) => {
+        const a: any = apps.find((x) => x.slug === params.slug);
+        if (!a) return new HttpResponse(null, { status: 404 });
+        if (a.kind !== "container") return new HttpResponse(null, { status: 409 });
+        a.feature_key = `app_${String(params.slug).replace(/-/g, "_")}`;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete("/api/v1/admin/marketplace/:slug/feature", ({ params }) => {
+        const a: any = apps.find((x) => x.slug === params.slug);
+        if (!a?.feature_key) return new HttpResponse(null, { status: 404 });
+        a.feature_key = null;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.get("/api/v1/admin/features", () =>
+        HttpResponse.json({
+          items: (apps as any[])
+            .filter((a) => a.feature_key)
+            .map((a) => ({ key: a.feature_key, module: "marketplace", module_title: { en: "Marketplace" }, category: "apps", title: a.name })),
+        }),
+      ),
     ];
   })(),
                                               // ===================================                                              // T18.11: API Tokens & Scoped Execution

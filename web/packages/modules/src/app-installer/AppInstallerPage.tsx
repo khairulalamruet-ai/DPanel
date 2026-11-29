@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, CardContent, Input, useToast } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
 import { apiFetch } from "@builtpanel/api";
-import { Download, Trash2, ExternalLink, Search, Sparkles, Check, HardDrive } from "lucide-react";
+import { Download, Trash2, ExternalLink, Search, Sparkles, Check, HardDrive, Layers } from "lucide-react";
 import { AdminSoftware } from "./types";
 import { SoftwareIcon } from "./SoftwareIcon";
 
@@ -62,6 +62,24 @@ export function AppInstallerPage() {
     }
   };
 
+  // Make an app a feature of plans (`app_<slug>`), or take that away again.
+  const changeFeature = async (app: AdminSoftware, add: boolean) => {
+    setBusy(app.slug);
+    try {
+      await apiFetch(`${BASE}/${encodeURIComponent(app.slug)}/feature`, { method: add ? "POST" : "DELETE" });
+      toast({
+        title: add
+          ? t("appInstaller.featureAdded", "{{name}} is now a feature: tick it in a feature set to offer it on plans.", { name: app.name })
+          : t("appInstaller.featureRemoved", "{{name}} is no longer a feature of plans.", { name: app.name }),
+      });
+      await load();
+    } catch (err: any) {
+      toast({ title: err?.message || t("appInstaller.failed", "The change failed."), variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="app-installer-page">
       {/* Page Header */}
@@ -102,7 +120,7 @@ export function AppInstallerPage() {
                     isSelected ? "border-primary ring-1 ring-primary/30 bg-primary/5" : "border-border"
                   }`}
                 >
-                  <SoftwareIcon slug={a.slug} name={a.name} size={36} />
+                  <SoftwareIcon slug={a.slug} name={a.name} logoUrl={a.logo_url} size={36} />
                   <div className="min-w-0">
                     <p className="text-xs font-bold truncate max-w-[100px] leading-tight">{a.name}</p>
                     <p className="text-[10px] text-muted-foreground truncate">{a.category_name}</p>
@@ -176,6 +194,16 @@ export function AppInstallerPage() {
                       v{app.version}
                     </Badge>
                   )}
+                  {app.feature_key && (
+                    <Badge
+                      variant="outline"
+                      data-testid={`feature-badge-${app.slug}`}
+                      className="text-[10px] px-1.5 py-0.2 font-mono shrink-0"
+                      title={t("appInstaller.featureHint", "Only plans whose feature set includes this key offer it.")}
+                    >
+                      {app.feature_key}
+                    </Badge>
+                  )}
                   {app.offered && (
                     <Badge
                       data-testid={`offered-${app.slug}`}
@@ -202,7 +230,7 @@ export function AppInstallerPage() {
               {/* Card Body */}
               <CardContent className="p-4 flex-1 flex flex-col justify-between gap-3">
                 <div className="flex items-start gap-3.5">
-                  <SoftwareIcon slug={app.slug} name={app.name} size={56} />
+                  <SoftwareIcon slug={app.slug} name={app.name} logoUrl={app.logo_url} size={56} />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{app.description}</p>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -227,7 +255,8 @@ export function AppInstallerPage() {
                 {/* Card Action / Footer */}
                 <div className="pt-2 border-t mt-1">
                   {app.kind === "container" ? (
-                    app.offered ? (
+                    <div className="space-y-1.5">
+                    {app.offered ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -250,7 +279,21 @@ export function AppInstallerPage() {
                         <Download className="mr-1.5 h-3.5 w-3.5" />
                         {t("appInstaller.install", "Install")}
                       </Button>
-                    )
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="w-full h-7 text-[11px] text-muted-foreground"
+                      disabled={busy === app.slug}
+                      onClick={() => changeFeature(app, !app.feature_key)}
+                      data-testid={`feature-${app.slug}`}
+                    >
+                      <Layers className="mr-1.5 h-3 w-3" />
+                      {app.feature_key
+                        ? t("appInstaller.removeFeature", "Remove from plan features")
+                        : t("appInstaller.addFeature", "Add to plan features")}
+                    </Button>
+                    </div>
                   ) : (
                     <div className="py-1 px-2.5 rounded-lg bg-muted/40 border border-muted text-xs text-muted-foreground">
                       {app.kind === "builtin"

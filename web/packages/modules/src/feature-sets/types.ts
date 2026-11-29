@@ -4,7 +4,8 @@ export type FeatureCategoryKey =
   | "db"
   | "files"
   | "mail"
-  | "security";
+  | "security"
+  | "apps";
 
 export interface FeatureDefinition {
   key: string;

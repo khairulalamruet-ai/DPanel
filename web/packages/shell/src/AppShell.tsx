@@ -26,10 +26,12 @@ export interface AppShellProps {
   title: string;
   navItems?: NavItem[];
   headerActions?: React.ReactNode;
+  /** A strip above the page (for example the update notice). */
+  banner?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function AppShell({ title, navItems, headerActions, children }: AppShellProps) {
+export function AppShell({ title, navItems, headerActions, banner, children }: AppShellProps) {
   const { data: session, logout } = useSession();
   const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -181,6 +183,7 @@ export function AppShell({ title, navItems, headerActions, children }: AppShellP
             </div>
           </header>
 
+          {banner}
           <main className="flex-1 p-6 md:p-8">
             {children}
           </main>

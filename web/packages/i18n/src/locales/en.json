@@ -666,7 +666,8 @@
       "db": "Databases",
       "files": "Files & Storage",
       "mail": "Email Services",
-      "security": "Security & WAF"
+      "security": "Security & WAF",
+      "apps": "Marketplace apps"
     },
     "dialog": {
       "createTitle": "Create Feature Set",
@@ -3488,7 +3489,11 @@
       "switchedOn": "Automatic updates are on",
       "switchedOff": "Automatic updates are off",
       "saveFailed": "The setting could not be saved."
-    }
+    },
+    "bannerAvailable": "Built Panel {{version}} is available (this server runs {{current}}).",
+    "bannerRunning": "Updating to {{version}}…",
+    "bannerUpdate": "Update now",
+    "bannerDismiss": "Hide"
   },
   "apiTokens": {
     "nav": "API Tokens",
