@@ -21,6 +21,8 @@ export * from "./user-wizard";
 export * from "./user-detail";
 export * from "./client-dashboard";
 export * from "./domains";
+export * from "./domains-hub";
+export * from "./applications";
 export * from "./dns";
 export * from "./ssl";
 export * from "./vhost";

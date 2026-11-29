@@ -314,17 +314,7 @@ export const registeredFrontendModules: FrontendModule[] = [
       permissions: ["dns.read", "dns.create", "dns.update", "dns.delete"],
       features: ["dns", "bind_export", "bind_import"],
     },
-    adminNav: [
-      {
-        id: "dns",
-        labelKey: "dns.nav",
-        icon: <Globe className="h-4 w-4" />,
-        href: "/dns",
-        order: 32,
-        permission: "dns.read",
-        feature: "dns",
-      },
-    ],
+    adminNav: [],
     clientNav: [
       {
         id: "dns",
@@ -377,16 +367,7 @@ export const registeredFrontendModules: FrontendModule[] = [
       core: true,
       permissions: ["admin.vhost.manage"],
     },
-    adminNav: [
-      {
-        id: "vhost",
-        labelKey: "vhost.nav",
-        icon: <FileCode2 className="h-4 w-4" />,
-        href: "/vhost-templates",
-        order: 36,
-        permission: "admin.vhost.manage",
-      },
-    ],
+    adminNav: [],
   },
   {
     manifest: {
@@ -396,16 +377,7 @@ export const registeredFrontendModules: FrontendModule[] = [
       core: true,
       permissions: ["admin.templates.manage"],
     },
-    adminNav: [
-      {
-        id: "error-pages",
-        labelKey: "errorPages.nav",
-        icon: <FileText className="h-4 w-4" />,
-        href: "/error-pages",
-        order: 37,
-        permission: "admin.templates.manage",
-      },
-    ],
+    adminNav: [],
   },
   {
     manifest: {

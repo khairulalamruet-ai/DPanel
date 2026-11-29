@@ -34,8 +34,19 @@ interface DomainView {
   created_at: string;
 }
 
-const D = "/api/v1/client/domains";
+// The page serves both panels: a customer's own domains, or (administrator) every domain.
+let D = "/api/v1/client/domains";
+let NAMESERVERS = "/api/v1/client/dns/nameservers";
+let LIST = D;
 const enc = encodeURIComponent;
+
+/** Which panel's endpoints the DNS editor talks to. */
+export function setDnsScope(scope: "client" | "admin") {
+  D = `/api/v1/${scope}/domains`;
+  NAMESERVERS = `/api/v1/${scope}/dns/nameservers`;
+  // The administrator's list is paged; the editor takes the first 200 by name.
+  LIST = scope === "admin" ? `${D}?limit=200` : D;
+}
 
 /** `weight port target` of an SRV record, `flags tag "value"` of a CAA one. */
 export function toRecord(zoneId: string, r: RecordView): DnsRecord {
@@ -78,8 +89,8 @@ export function contentOf(p: {
 
 export async function listZones(): Promise<DnsZone[]> {
   const [domains, ns] = await Promise.all([
-    apiFetch<{ items: DomainView[] }>(D),
-    apiFetch<{ nameservers: string[] }>("/api/v1/client/dns/nameservers").catch(() => ({ nameservers: [] as string[] })),
+    apiFetch<{ items: DomainView[] }>(LIST),
+    apiFetch<{ nameservers: string[] }>(NAMESERVERS).catch(() => ({ nameservers: [] as string[] })),
   ]);
   return domains.items.map((d) => ({
     id: d.id,

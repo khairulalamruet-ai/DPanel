@@ -22,7 +22,7 @@ import {
   DialogFooter,
   useToast,
 } from "@builtpanel/ui";
-import { listZones, loadZone, updateRecord, deleteRecord, verifyNameservers } from "./api";
+import { listZones, loadZone, updateRecord, deleteRecord, verifyNameservers, setDnsScope } from "./api";
 import { useTranslation } from "@builtpanel/i18n";
 import {
   Globe,
@@ -56,7 +56,13 @@ const FILTER_TYPES: Array<DnsRecordType | "ALL"> = [
   "CAA",
 ];
 
-export function DnsEditorPage() {
+export interface DnsEditorPageProps {
+  /** `admin`: every domain of the server, through the administrator's endpoints. */
+  scope?: "client" | "admin";
+}
+
+export function DnsEditorPage({ scope = "client" }: DnsEditorPageProps = {}) {
+  setDnsScope(scope);
   const { t } = useTranslation();
   const { toast } = useToast();
 

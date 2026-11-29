@@ -4,6 +4,7 @@ import {
   createRoute,
   createRootRoute,
   Outlet,
+  useNavigate,
 } from "@tanstack/react-router";
 import { ThemeProvider, ToastProvider } from "@builtpanel/ui";
 import { SessionProvider, useSession, LoginPage, AccountSecurityPage } from "@builtpanel/auth";
@@ -26,13 +27,9 @@ import {
   UserDetailPage,
   ClientDashboardPage,
   ClientDomainsPage,
-  AdminDomainsPage,
-  DnsEditorPage,
   SslPage,
-  VhostTemplatesPage,
   PhpManagementPage,
   ServicesPage,
-  ErrorPagesPage,
   ClientDatabasesPage,
   AdminDatabasesPage,
   FileManagerPage,
@@ -61,6 +58,8 @@ import {
   CommandPaletteTrigger,
   UpdatePage,
   UpdateBanner,
+  DomainsHub,
+  type DomainsTab,
   AppInstallerPage,
   ApiTokensPage,
   SupportReportPage,
@@ -268,18 +267,36 @@ const clientDomainsRoute = createRoute({
   component: ClientDomainsPage,
 });
 
-// 18. Domains management route (T05.06)
+// 18. Domains, with its tabs: the list, the DNS zone editor, rate limiting, zone templates, the
+// domain (page) templates and the VirtualHost templates.
+function domainsTab(tab: DomainsTab) {
+  return function DomainsTabPage() {
+    const navigate = useNavigate();
+    return <DomainsHub tab={tab} onNavigate={(href) => navigate({ to: href as any })} />;
+  };
+}
 const domainsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/domains",
-  component: AdminDomainsPage,
+  component: domainsTab("domains"),
 });
+const domainsTabRoutes = (
+  [
+    ["/domains/dns", "dns"],
+    ["/domains/rate-limiting", "rate-limiting"],
+    ["/domains/zone-templates", "zone-templates"],
+    ["/domains/page-templates", "page-templates"],
+    ["/domains/vhost-templates", "vhost-templates"],
+  ] as [string, DomainsTab][]
+).map(([path, tab]) =>
+  createRoute({ getParentRoute: () => rootRoute, path, component: domainsTab(tab) }),
+);
 
-// 19. DNS Zone Editor route (T05.11)
+// 19. DNS Zone Editor route (T05.11): the old address, now a tab of Domains.
 const dnsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dns",
-  component: DnsEditorPage,
+  component: domainsTab("dns"),
 });
 
 // DNS Cluster route (T16.04)
@@ -300,7 +317,7 @@ const sslRoute = createRoute({
 const vhostRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/vhost-templates",
-  component: VhostTemplatesPage,
+  component: domainsTab("vhost-templates"),
 });
 
 // 22. PHP Runtime Management route (T06.11)
@@ -321,7 +338,7 @@ const servicesRoute = createRoute({
 const errorPagesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/error-pages",
-  component: ErrorPagesPage,
+  component: domainsTab("page-templates"),
 });
 
 // 25. Databases route (T07.10)
@@ -734,6 +751,7 @@ const loginRoute = createRoute({
 // 19. Route Tree
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  ...domainsTabRoutes,
   demoRoute,
   securityRoute,
   auditRoute,

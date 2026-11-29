@@ -3685,5 +3685,8 @@
     "rowsIn": "{{ms}} ms-এ {{count}}টি সারি",
     "affected": "{{ms}} ms-এ {{count}}টি সারি বদলেছে",
     "history": "এই সেশনের স্টেটমেন্ট"
+  },
+  "applications": {
+    "nav": "অ্যাপ্লিকেশন"
   }
 }

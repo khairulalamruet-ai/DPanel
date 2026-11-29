@@ -1,18 +1,16 @@
-# Frontend work left after the marketplace and update changes
+# Domains and applications: what is still missing
 
-Done on `main` (by Claude, on the human's request): marketplace logos from `logo_url`, "Add to
-plan features" on the admin Install App cards with the `app_<slug>` badge, marketplace apps as an
-"Apps" group in the feature set editor (from `GET /api/v1/admin/features`), and the update banner
-above every admin page (`UpdateBanner`, through the new `banner` slot of `AppShell`).
+Done on `main` (by Claude, on the human's request): the admin Domains area with tabs (Domains,
+DNS zone editor, Rate limiting, Zone templates, Domain templates, VirtualHost templates), the
+customer Applications page (Node.js, Python, Rust), marketplace logos, apps as plan features, the
+update banner, and the T10.15 test.
 
-Left for Antigravity:
+Not done, because the backend does not have it yet (each needs a backend task first):
 
-1. **Applications page for customers (Node.js, Python, Rust).** The backend has had
-   `/api/v1/client/runtime-apps` (list, create, update, redeploy, delete) and
-   `/api/v1/client/runtime-apps/runtimes` (`node`, `python`, `rust` versions) for a while, but
-   the client app has no page for it. The create form: name, kind, version, folder, start command
-   (hint for Rust: `./target/release/<name>`; the install step runs `cargo build --release`),
-   port, memory, environment.
-2. **`ServerToolsPages.test.tsx` fails on `main`**: it renders `AdminSystemPage` without a
-   `SessionProvider` (mock `useSession` with `hasPermission`), and after that it still looks for
-   `server-tools-title`, which the T10.15 redesign removed. Update the test to the new page.
+- Domains list columns PHP version, web server, SSL state and WAF state: the admin domain list
+  (`DomainView`) does not carry them; per-domain calls would be one request per row.
+- Rate limiting usage (requests, peaks, 429 counts) and a server-wide default: only the
+  per-domain limit (`rate_limit_per_second` of the domain policy) exists.
+- Suspension reasons with their own pages (DMCA, billing, phishing) and an editable default page
+  for new domains: the page templates are `suspended_domain`, `suspended_account`, `not_found` and
+  `bad_gateway`.

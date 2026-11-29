@@ -9,9 +9,9 @@ import { ThemeProvider, ToastProvider } from "@builtpanel/ui";
 import { SessionProvider, useSession, LoginPage, AccountSecurityPage } from "@builtpanel/auth";
 import { queryClient, QueryClientProvider } from "@builtpanel/api";
 import { AppShell, NotFoundPage, RouteErrorFallback } from "@builtpanel/shell";
-import { ClientDashboardPage, ClientDomainsPage, DnsEditorPage, SslPage, PhpManagementPage, ServicesPage, ClientDatabasesPage, FileManagerPage, DiskUsagePage, FtpAccountsPage, ClientBackupsPage, CronJobsPage, LogViewerPage, ClientUsagePage, ClientProcessesPage, ClientWafPage, ClientFirewallPage, AppsPage, ClientEmailPage, ResellerPortalPage, MigrationPage, NotificationBell, NotificationPreferencesPage, ClientToolsPage, CommandPalette, CommandPaletteTrigger } from "@builtpanel/modules";
+import { ClientDashboardPage, ClientDomainsPage, DnsEditorPage, SslPage, PhpManagementPage, ServicesPage, ClientDatabasesPage, FileManagerPage, DiskUsagePage, FtpAccountsPage, ClientBackupsPage, CronJobsPage, LogViewerPage, ClientUsagePage, ClientProcessesPage, ClientWafPage, ClientFirewallPage, AppsPage, ApplicationsPage, ClientEmailPage, ResellerPortalPage, MigrationPage, NotificationBell, NotificationPreferencesPage, ClientToolsPage, CommandPalette, CommandPaletteTrigger } from "@builtpanel/modules";
 import { useTranslation } from "@builtpanel/i18n";
-import { LayoutDashboard, ShieldCheck, ShieldAlert, Globe, Lock, Database, Folder, Server, Archive, Clock, FileText, Activity, Terminal, Flame, Boxes, Mail, Briefcase, ArrowRightLeft, Wrench } from "lucide-react";
+import { LayoutDashboard, ShieldCheck, ShieldAlert, Globe, Lock, Database, Folder, Server, Archive, Clock, FileText, Activity, Terminal, Flame, Boxes, Mail, Briefcase, ArrowRightLeft, Wrench, Code2 } from "lucide-react";
 
 /** The plan feature a menu entry needs; entries that are not listed are always shown. */
 const NAV_FEATURE: Record<string, string> = {
@@ -124,6 +124,12 @@ function AuthenticatedContent() {
       labelKey: "apps.nav",
       icon: <Boxes className="h-4 w-4" />,
       href: "/apps",
+    },
+    {
+      id: "applications",
+      labelKey: "applications.nav",
+      icon: <Code2 className="h-4 w-4" />,
+      href: "/applications",
     },
     {
       id: "email",
@@ -333,6 +339,12 @@ const appsRoute = createRoute({
   component: AppsPage,
 });
 
+const applicationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/applications",
+  component: ApplicationsPage,
+});
+
 const emailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/email",
@@ -383,7 +395,7 @@ const loginRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, domainsRoute, dnsRoute, sslRoute, phpRoute, servicesRoute, databasesRoute, filesRoute, diskUsageRoute, ftpRoute, backupsRoute, cronRoute, toolsRoute, logsRoute, usageRoute, processesRoute, wafRoute, firewallRoute, appsRoute, emailRoute, resellerRoute, migrationRoute, securityRoute, notificationsRoute, settingsNotificationsRoute, loginRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, domainsRoute, dnsRoute, sslRoute, phpRoute, servicesRoute, databasesRoute, filesRoute, diskUsageRoute, ftpRoute, backupsRoute, cronRoute, toolsRoute, logsRoute, usageRoute, processesRoute, wafRoute, firewallRoute, appsRoute, applicationsRoute, emailRoute, resellerRoute, migrationRoute, securityRoute, notificationsRoute, settingsNotificationsRoute, loginRoute]);
 
 export const router = createRouter({
   routeTree,

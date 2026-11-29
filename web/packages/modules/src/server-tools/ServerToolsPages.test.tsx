@@ -14,6 +14,11 @@ vi.mock("@builtpanel/api", () => ({
   apiFetch: (...args: any[]) => mockApiFetch(...args),
 }));
 
+// The system page asks the session what the administrator may do.
+vi.mock("@builtpanel/auth", () => ({
+  useSession: () => ({ data: null, isLoading: false, hasPermission: () => true }),
+}));
+
 // Mock @builtpanel/i18n
 vi.mock("@builtpanel/i18n", () => ({
   useTranslation: () => ({
@@ -125,13 +130,13 @@ describe("Server Tools & Maintenance UI (T10.15)", () => {
     render(<AdminServerToolsPage />);
 
     await waitFor(() => {
-      expect(screen.getByTestId("server-tools-title")).toBeInTheDocument();
+      // The system page (T10.15): a title, the node's overview and one tab per tool.
+      expect(screen.getByTestId("system-page-title")).toBeInTheDocument();
       expect(screen.getByTestId("text-node-hostname")).toHaveTextContent("node-1.builtpanel.internal");
+      for (const tab of ["time", "ssh", "reboot", "swap", "migrate", "multi-server"]) {
+        expect(screen.getByTestId(`tab-system-${tab}`)).toBeInTheDocument();
+      }
       expect(screen.getByTestId("title-timezone-config")).toBeInTheDocument();
-      expect(screen.getByTestId("title-swap-management")).toBeInTheDocument();
-      expect(screen.getByTestId("title-drop-caches")).toBeInTheDocument();
-      expect(screen.getByTestId("title-ssh-config")).toBeInTheDocument();
-      expect(screen.getByTestId("title-server-audit-trail")).toBeInTheDocument();
     });
   });
 

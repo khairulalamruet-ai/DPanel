@@ -3685,5 +3685,8 @@
     "rowsIn": "{{count}} rows in {{ms}} ms",
     "affected": "{{count}} rows affected in {{ms}} ms",
     "history": "This session’s statements"
+  },
+  "applications": {
+    "nav": "Applications"
   }
 }
