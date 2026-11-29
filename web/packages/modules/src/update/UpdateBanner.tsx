@@ -4,8 +4,9 @@ import { apiFetch } from "@builtpanel/api";
 import { ArrowUpCircle, Loader2, X } from "lucide-react";
 import { PanelUpdateStatus } from "./types";
 
-/** How often the banner asks again (the panel itself asks the release site every half hour). */
-const EVERY_MS = 30 * 60 * 1000;
+/** How often the banner asks again (asking makes the panel look for a new release when its last
+ * look is more than five minutes old). */
+const EVERY_MS = 5 * 60 * 1000;
 
 export interface UpdateBannerProps {
   /** Opens the update page (where the update is confirmed with the password). */

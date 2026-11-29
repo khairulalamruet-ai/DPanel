@@ -674,15 +674,22 @@ pub async fn auto_round(
     publish(db, version, "started", None, Mark::Attempted).await
 }
 
-/// Looks for a new release now and then (the first time two minutes after the start, then every half
-/// hour; the release site is asked at most every six hours) and runs [`auto_round`].
+/// How often the release site is asked in the background (a new release is then known, and the
+/// administrators told, within this time).
+const CHECK_EVERY_SECONDS: u64 = 600;
+/// A check younger than this is good enough when an administrator opens the update page.
+const FRESH_SECONDS: i64 = 300;
+
+/// Looks for a new release now and then (the first time half a minute after the start, then every
+/// ten minutes) and runs [`auto_round`], which tells the administrators about a new one at once.
 pub async fn run_auto(db: PgPool, registry: Arc<SettingsRegistry>, config: Arc<UpdateConfig>) {
-    tokio::time::sleep(Duration::from_secs(120)).await;
-    let mut every = tokio::time::interval(Duration::from_secs(1800));
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let mut every = tokio::time::interval(Duration::from_secs(CHECK_EVERY_SECONDS));
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         every.tick().await;
-        let fresh = cached().filter(|c| now() - c.at < 6 * 3600);
+        // A check the update page made a moment ago is reused; otherwise the site is asked.
+        let fresh = cached().filter(|c| now() - c.at < FRESH_SECONDS);
         let checked = match fresh {
             Some(c) => Some(c),
             None => match check_now(&config).await {
@@ -718,6 +725,21 @@ pub async fn status(
     State(state): State<UpdateState>,
     _who: Require<SettingsRead>,
 ) -> Result<Json<UpdateStatus>, AppError> {
+    // An administrator looking at the update page sees a release that came out minutes ago: an
+    // old check is done again (and a new release is announced at once).
+    if cached().is_none_or(|c| now() - c.at >= FRESH_SECONDS)
+        && let Ok(fresh) = check_now(&state.config).await
+        && let Err(error) = auto_round(
+            &state.db,
+            &state.settings,
+            &state.config,
+            now(),
+            fresh.offer.as_ref(),
+        )
+        .await
+    {
+        tracing::warn!(%error, "the update check of the update page failed");
+    }
     let dir = &state.config.status_dir;
     let history: Vec<UpdateHistoryItem> = read_json(dir.join("history.json"))
         .await
