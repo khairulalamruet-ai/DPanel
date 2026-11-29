@@ -782,6 +782,18 @@ async fn software_made_into_a_feature_is_only_for_plans_that_include_it(pool: Pg
     assert!(listed(&mine), "{mine}");
     let (status, got) = e.call(&alice, "POST", install, Some(json!({}))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    // The administrator sees that one account installed it.
+    let (_, all) = e
+        .call(&root, "GET", "/api/v1/admin/marketplace", None)
+        .await;
+    let row = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slug"] == "valkey")
+        .unwrap()
+        .clone();
+    assert_eq!(row["installs"], 1, "{row}");
 
     // Taken away again: governed by the offer alone.
     let (status, _) = e.call(&root, "DELETE", feature, None).await;

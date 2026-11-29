@@ -288,3 +288,23 @@ pub async fn of_apps(pool: &PgPool, app_ids: &[Uuid]) -> Result<Vec<(Uuid, Uuid)
     .fetch_all(pool)
     .await
 }
+
+/// How many applications (not being removed) run each image whose note starts with `prefix`, by
+/// note.
+///
+/// # Errors
+/// Database errors.
+pub async fn installs_by_note(
+    pool: &PgPool,
+    prefix: &str,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.note, count(*) FROM runtime_apps a \
+         JOIN runtime_app_images l ON l.app_id = a.id \
+         JOIN container_images i ON i.id = l.image_id \
+         WHERE a.status <> 'removing' AND starts_with(i.note, $1) GROUP BY i.note",
+    )
+    .bind(prefix)
+    .fetch_all(pool)
+    .await
+}

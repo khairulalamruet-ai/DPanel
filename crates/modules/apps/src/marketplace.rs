@@ -211,6 +211,22 @@ async fn installed_of(state: &AppsState, tenant_id: Uuid) -> Result<Vec<Have>, A
     Ok(have)
 }
 
+/// How many customer installations each marketplace entry has, across all accounts.
+async fn installs_by_slug(
+    state: &AppsState,
+) -> Result<std::collections::BTreeMap<String, i64>, AppError> {
+    let rows = images::installs_by_note(&state.db, "marketplace:")
+        .await
+        .map_err(internal)?;
+    let mut out = std::collections::BTreeMap::new();
+    for (note, n) in rows {
+        if let Some((slug, _)) = parse_note(&note) {
+            *out.entry(slug).or_insert(0) += n;
+        }
+    }
+    Ok(out)
+}
+
 /// The references of the images the administrator offers (enabled).
 async fn offered_references(
     state: &AppsState,
@@ -544,6 +560,8 @@ pub struct AdminSoftwareView {
     pub feature_key: Option<String>,
     /// Customers may install it.
     pub offered: bool,
+    /// How many customer installations of it there are (any version, not being removed).
+    pub installs: i64,
 }
 
 /// The whole marketplace, with what is offered to customers.
@@ -557,10 +575,12 @@ pub async fn admin_list(
 ) -> Result<Json<Vec<AdminSoftwareView>>, AppError> {
     let offered = offered_references(&state).await?;
     let features = app_features(&state).await?;
+    let installs = installs_by_slug(&state).await?;
     Ok(Json(
         catalog()?
             .into_iter()
             .map(|s| AdminSoftwareView {
+                installs: installs.get(&s.slug).copied().unwrap_or(0),
                 feature_key: features
                     .contains(&s.slug)
                     .then(|| app_features::key(&s.slug)),

@@ -27848,7 +27848,8 @@
           "provided_by",
           "reason",
           "memory_mb",
-          "offered"
+          "offered",
+          "installs"
         ],
         "properties": {
           "category": {
@@ -27873,6 +27874,11 @@
           "homepage": {
             "type": "string",
             "description": "Project page."
+          },
+          "installs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many customer installations of it there are (any version, not being removed)."
           },
           "kind": {
             "type": "string",

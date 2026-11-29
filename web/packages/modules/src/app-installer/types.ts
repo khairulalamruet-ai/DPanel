@@ -20,4 +20,6 @@ export interface AdminSoftware {
   feature_key?: string | null;
   /** Customers may install it. */
   offered: boolean;
+  /** How many customer installations it has. */
+  installs?: number;
 }

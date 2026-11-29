@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, CardContent, Input, useToast } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
 import { apiFetch } from "@builtpanel/api";
-import { Download, Trash2, ExternalLink, Search, Sparkles, Check, HardDrive, Layers } from "lucide-react";
+import { Download, Trash2, ExternalLink, Search, Sparkles, Check, HardDrive, Layers, Loader2 } from "lucide-react";
 import { AdminSoftware } from "./types";
 import { SoftwareIcon } from "./SoftwareIcon";
 
@@ -15,6 +15,7 @@ export function AppInstallerPage() {
   const [error, setError] = useState<string | null>(null);
   const [category, setCategory] = useState("all");
   const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "installable" | "offered" | "builtin" | "unavailable">("all");
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -41,9 +42,13 @@ export function AppInstallerPage() {
     return (apps ?? []).filter(
       (a) =>
         (category === "all" || a.category === category) &&
+        (show === "all" ||
+          (show === "installable" && a.kind === "container") ||
+          (show === "offered" && a.offered) ||
+          (show !== "installable" && show !== "offered" && a.kind === show)) &&
         (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)),
     );
-  }, [apps, category, query]);
+  }, [apps, category, query, show]);
 
   const change = async (app: AdminSoftware, install: boolean) => {
     setBusy(app.slug);
@@ -51,8 +56,8 @@ export function AppInstallerPage() {
       await apiFetch(`${BASE}/${encodeURIComponent(app.slug)}`, { method: install ? "POST" : "DELETE" });
       toast({
         title: install
-          ? t("appInstaller.installed", "{{name}} is now offered to customers.", { name: app.name })
-          : t("appInstaller.removed", "{{name}} is no longer offered.", { name: app.name }),
+          ? t("appInstaller.installed", "{{name}} is offered: customers can now install it from Install an App in their panel.", { name: app.name })
+          : t("appInstaller.removed", "{{name}} is no longer offered; what customers already run keeps running.", { name: app.name }),
       });
       await load();
     } catch (err: any) {
@@ -150,6 +155,19 @@ export function AppInstallerPage() {
             data-testid="app-search"
           />
         </div>
+        <select
+          value={show}
+          onChange={(e) => setShow(e.target.value as typeof show)}
+          aria-label={t("appInstaller.show", "Show")}
+          className="h-9 rounded-md border bg-background px-2 text-xs"
+          data-testid="app-show"
+        >
+          <option value="all">{t("appInstaller.showAll", "Everything")}</option>
+          <option value="installable">{t("appInstaller.showInstallable", "Installable")}</option>
+          <option value="offered">{t("appInstaller.showOffered", "Offered")}</option>
+          <option value="builtin">{t("appInstaller.showBuiltin", "Built in")}</option>
+          <option value="unavailable">{t("appInstaller.showUnavailable", "Not available")}</option>
+        </select>
         <div className="flex flex-wrap gap-1.5 overflow-x-auto pb-1 sm:pb-0" role="tablist" aria-label={t("appInstaller.categories", "Categories")}>
           {[["all", t("appInstaller.all", "All")] as [string, string], ...categories].map(([key, label]) => (
             <Button
@@ -252,53 +270,73 @@ export function AppInstallerPage() {
                   </div>
                 </div>
 
-                {/* Card Action / Footer */}
-                <div className="pt-2 border-t mt-1">
+                {/* Card Action / Footer: what this software is here, and what the button does */}
+                <div className="pt-2 border-t mt-1 space-y-1.5">
                   {app.kind === "container" ? (
-                    <div className="space-y-1.5">
-                    {app.offered ? (
+                    <>
+                      {app.offered ? (
+                        <div
+                          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-800 dark:text-emerald-300"
+                          data-testid={`state-${app.slug}`}
+                        >
+                          {t(
+                            "appInstaller.offeredState",
+                            "Offered: customers install it from Install an App in their panel. Installed by {{n}} account(s).",
+                            { n: app.installs ?? 0 },
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground" data-testid={`state-${app.slug}`}>
+                          {t("appInstaller.notOfferedState", "Not offered yet: customers do not see it.")}
+                        </div>
+                      )}
+                      {app.offered ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="w-full h-8 text-xs font-semibold border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900/40 dark:text-red-400 dark:hover:bg-red-950/40"
+                          disabled={busy === app.slug}
+                          onClick={() => change(app, false)}
+                          data-testid={`remove-${app.slug}`}
+                        >
+                          {busy === app.slug ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
+                          {t("appInstaller.stopOffering", "Stop offering")}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          className="w-full h-8 text-xs font-semibold"
+                          disabled={busy === app.slug}
+                          onClick={() => change(app, true)}
+                          data-testid={`install-${app.slug}`}
+                        >
+                          {busy === app.slug ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-1.5 h-3.5 w-3.5" />}
+                          {t("appInstaller.offer", "Offer to customers")}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        variant="outline"
-                        className="w-full h-8 text-xs font-semibold border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900/40 dark:text-red-400 dark:hover:bg-red-950/40"
+                        variant="ghost"
+                        className="w-full h-7 text-[11px] text-muted-foreground"
                         disabled={busy === app.slug}
-                        onClick={() => change(app, false)}
-                        data-testid={`remove-${app.slug}`}
+                        onClick={() => changeFeature(app, !app.feature_key)}
+                        data-testid={`feature-${app.slug}`}
                       >
-                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                        {t("appInstaller.remove", "Remove")}
+                        <Layers className="mr-1.5 h-3 w-3" />
+                        {app.feature_key
+                          ? t("appInstaller.removeFeature", "Remove from plan features")
+                          : t("appInstaller.addFeature", "Add to plan features")}
                       </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        className="w-full h-8 text-xs font-semibold"
-                        disabled={busy === app.slug}
-                        onClick={() => change(app, true)}
-                        data-testid={`install-${app.slug}`}
-                      >
-                        <Download className="mr-1.5 h-3.5 w-3.5" />
-                        {t("appInstaller.install", "Install")}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="w-full h-7 text-[11px] text-muted-foreground"
-                      disabled={busy === app.slug}
-                      onClick={() => changeFeature(app, !app.feature_key)}
-                      data-testid={`feature-${app.slug}`}
-                    >
-                      <Layers className="mr-1.5 h-3 w-3" />
-                      {app.feature_key
-                        ? t("appInstaller.removeFeature", "Remove from plan features")
-                        : t("appInstaller.addFeature", "Add to plan features")}
-                    </Button>
+                    </>
+                  ) : app.kind === "builtin" ? (
+                    <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 text-xs text-sky-800 dark:text-sky-300" data-testid={`state-${app.slug}`}>
+                      <span className="font-semibold">{t("appInstaller.builtinLabel", "Built in, nothing to install.")}</span>{" "}
+                      {t("appInstaller.builtinWhere", "Customers find it in {{where}}.", { where: app.provided_by })}
                     </div>
                   ) : (
-                    <div className="py-1 px-2.5 rounded-lg bg-muted/40 border border-muted text-xs text-muted-foreground">
-                      {app.kind === "builtin"
-                        ? t("appInstaller.builtin", "Part of the panel: {{where}}", { where: app.provided_by })
-                        : t("appInstaller.unavailable", "Not available: {{why}}", { why: app.reason })}
+                    <div className="rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground" data-testid={`state-${app.slug}`}>
+                      <span className="font-semibold">{t("appInstaller.unavailableLabel", "Not available.")}</span>{" "}
+                      {app.reason}
                     </div>
                   )}
                 </div>

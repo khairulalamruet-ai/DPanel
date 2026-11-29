@@ -38,7 +38,7 @@ describe("Install an App (administrator)", () => {
     calls.length = 0;
     apps = [
       { ...base, slug: "redis", name: "Redis", category: "databases", category_name: "Databases", description: "A cache.", kind: "container", offered: false, logo_url: "/api/v1/public/marketplace/logos/redis" },
-      { ...base, slug: "nginx", name: "Nginx", category: "web_servers", category_name: "Web servers", description: "A web server.", kind: "container", offered: true },
+      { ...base, slug: "nginx", name: "Nginx", category: "web_servers", category_name: "Web servers", description: "A web server.", kind: "container", offered: true, installs: 2 },
       { ...base, slug: "php", name: "PHP", category: "server_side_scripting", category_name: "Server side scripting", description: "PHP.", kind: "builtin", provided_by: "PHP settings", offered: false },
     ];
   });
@@ -94,5 +94,18 @@ describe("Install an App (administrator)", () => {
     fireEvent.click(screen.getByTestId("feature-redis"));
     await waitFor(() => expect(screen.queryByTestId("feature-badge-redis")).toBeNull());
     expect(calls).toContainEqual({ url: "/api/v1/admin/marketplace/redis/feature", method: "DELETE" });
+  });
+  it("says on each card what the software is here and whether customers can install it", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("state-nginx")).toHaveTextContent("Installed by 2"));
+    expect(screen.getByTestId("state-redis")).toHaveTextContent("Not offered yet");
+    expect(screen.getByTestId("state-php")).toHaveTextContent("Built in");
+    expect(screen.getByTestId("install-redis")).toHaveTextContent("Offer to customers");
+    fireEvent.click(screen.getByTestId("install-redis"));
+    await waitFor(() => expect(screen.getByTestId("state-redis")).toHaveTextContent("Offered"));
+    // Only what can be installed.
+    fireEvent.change(screen.getByTestId("app-show"), { target: { value: "installable" } });
+    expect(screen.queryByTestId("app-php")).toBeNull();
+    expect(screen.getByTestId("app-redis")).toBeInTheDocument();
   });
 });
