@@ -1346,14 +1346,32 @@ pub async fn report_sizes(
         )
         .await
         .map_err(|e| sql_error(&e))?;
-    let items = rows
+    let mut items = Vec::new();
+    for r in rows
         .iter()
         .take(builtpanel_node_protocol::MAX_DB_SIZES_PER_REPORT)
-        .map(|r| DbSize {
-            name: r.get::<_, String>(0),
+    {
+        let name = r.get::<_, String>(0);
+        // The tables of a database are seen only from inside it; a database that cannot be
+        // reached now is reported without them.
+        let tables = match connect(&context, &name).await {
+            Ok(inner) => inner
+                .query_one(
+                    "SELECT count(*)::bigint FROM pg_catalog.pg_tables
+                     WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+                    &[],
+                )
+                .await
+                .ok()
+                .and_then(|row| u64::try_from(row.get::<_, i64>(0)).ok()),
+            Err(_) => None,
+        };
+        items.push(DbSize {
             bytes: u64::try_from(r.get::<_, i64>(1)).unwrap_or(0),
-        })
-        .collect();
+            name,
+            tables,
+        });
+    }
     Ok(Output::DbSizes { items })
 }
 

@@ -852,9 +852,10 @@ pub async fn report_db_sizes(
     };
     let mut conn = root_conn(&context).await?;
     // The server's own schemas are not the panel's business.
-    let rows: Vec<(String, u64)> = conn
+    let rows: Vec<(String, u64, u64)> = conn
         .query(
-            "SELECT s.SCHEMA_NAME, CAST(COALESCE(SUM(t.DATA_LENGTH + t.INDEX_LENGTH), 0) AS UNSIGNED)
+            "SELECT s.SCHEMA_NAME, CAST(COALESCE(SUM(t.DATA_LENGTH + t.INDEX_LENGTH), 0) AS UNSIGNED),
+                    CAST(COUNT(t.TABLE_NAME) AS UNSIGNED)
              FROM information_schema.SCHEMATA s
              LEFT JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
              WHERE s.SCHEMA_NAME NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
@@ -867,7 +868,11 @@ pub async fn report_db_sizes(
         items: rows
             .into_iter()
             .take(builtpanel_node_protocol::MAX_DB_SIZES_PER_REPORT)
-            .map(|(name, bytes)| builtpanel_node_protocol::DbSize { name, bytes })
+            .map(|(name, bytes, tables)| builtpanel_node_protocol::DbSize {
+                name,
+                bytes,
+                tables: Some(tables),
+            })
             .collect(),
     })
 }

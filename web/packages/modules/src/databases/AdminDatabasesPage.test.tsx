@@ -1,74 +1,94 @@
 import React from "react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { ToastProvider } from "@builtpanel/ui";
 import { AdminDatabasesPage } from "./AdminDatabasesPage";
 
-function renderWithProviders(ui: React.ReactElement) {
-  return render(<ToastProvider>{ui}</ToastProvider>);
-}
+const calls: { url: string; method?: string }[] = [];
+const mysql = [
+  { id: "db_1", name: "alice_blog", engine: "mysql", status: "ready", size_bytes: 482_000, tables: 4, account_id: "t1", account: "alice", node: "n1" },
+  { id: "db_2", name: "bob_shop", engine: "mysql", status: "ready", size_bytes: 5_300_000, tables: 56, account_id: "t2", account: "bob", node: "n1" },
+  { id: "db_3", name: "alice_crm", engine: "mysql", status: "pending", size_bytes: 0, tables: null, account_id: "t1", account: "alice", node: "n1" },
+];
 
-describe("AdminDatabasesPage (T07.11)", () => {
-  it("renders page title, summary metrics, and node distributions", async () => {
-    renderWithProviders(<AdminDatabasesPage />);
+vi.mock("@builtpanel/api", () => ({
+  apiFetch: vi.fn(async (url: string, opts?: any) => {
+    calls.push({ url, method: opts?.method });
+    if (url === "/api/v1/admin/databases?engine=mysql") return { items: mysql, databases: 3, accounts: 2, size_bytes: 5_782_000 };
+    if (url === "/api/v1/admin/databases?engine=postgres") return { items: [], databases: 0, accounts: 0, size_bytes: 0 };
+    if (url === "/api/v1/admin/databases/servers")
+      return {
+        servers: [
+          {
+            slug: "mongodb",
+            name: "MongoDB",
+            logo_url: null,
+            installed: true,
+            installs: [{ id: "m1", name: "mongodb", status: "ready", version: "8.2.3", memory_mb: 512, account_id: "t1", account: "alice", node: "n1" }],
+          },
+          { slug: "redis", name: "Redis", logo_url: null, installed: true, installs: [] },
+        ],
+      };
+    if (url.endsWith("/studio")) return { type: "tables", tables: [{ name: "posts", kind: "table", rows: 3, size_bytes: 16384 }] };
+    throw new Error(`unexpected ${url}`);
+  }),
+}));
 
-    await waitFor(() => {
-      expect(screen.getByTestId("admin-db-title")).toBeInTheDocument();
-    });
+const renderPage = () =>
+  render(
+    <ToastProvider>
+      <AdminDatabasesPage />
+    </ToastProvider>,
+  );
 
-    // Summary Metrics
-    expect(screen.getByTestId("metric-total-dbs")).toHaveTextContent("48");
-    expect(screen.getByTestId("metric-total-storage")).toHaveTextContent("1.85 GB");
-    expect(screen.getByTestId("metric-total-users")).toHaveTextContent("52");
-    expect(screen.getByTestId("metric-active-nodes")).toHaveTextContent("3");
-
-    // DoD: Node-wise database count and size
-    expect(screen.getByTestId("card-db-node-node_01")).toBeInTheDocument();
-    expect(screen.getByTestId("node-count-node_01")).toHaveTextContent("24");
-    expect(screen.getByTestId("node-size-node_01")).toHaveTextContent("1000.0 MB");
-
-    expect(screen.getByTestId("card-db-node-node_02")).toBeInTheDocument();
-    expect(screen.getByTestId("node-count-node_02")).toHaveTextContent("16");
-    expect(screen.getByTestId("node-size-node_02")).toHaveTextContent("650.0 MB");
-
-    expect(screen.getByTestId("card-db-node-node_03")).toBeInTheDocument();
-    expect(screen.getByTestId("node-count-node_03")).toHaveTextContent("8");
-    expect(screen.getByTestId("node-size-node_03")).toHaveTextContent("244.5 MB");
+describe("Databases (administrator)", () => {
+  beforeEach(() => {
+    calls.length = 0;
   });
 
-  it("DoD: displays largest databases table with top consumption items", async () => {
-    renderWithProviders(<AdminDatabasesPage />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("largest-db-row-ecomm_magento_prod")).toBeInTheDocument();
-    });
-
-    expect(screen.getByTestId("largest-db-row-portal_lms_db")).toBeInTheDocument();
-    expect(screen.getByTestId("largest-db-row-crm_enterprise_leads")).toBeInTheDocument();
-    expect(screen.getByTestId("largest-db-row-demo_wordpress")).toBeInTheDocument();
-
-    expect(screen.getByTestId("db-size-ecomm_magento_prod")).toHaveTextContent("500.0 MB");
+  it("lists every account's MariaDB databases with owner, type, tables and size", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("db-row-alice_blog")).toBeInTheDocument());
+    expect(screen.getByTestId("db-summary")).toHaveTextContent("3 databases across 2 users");
+    const row = screen.getByTestId("db-row-bob_shop");
+    expect(row).toHaveTextContent("bob");
+    expect(row).toHaveTextContent("MariaDB");
+    expect(row).toHaveTextContent("56");
+    // Not ready yet: no studio.
+    expect(screen.getByTestId("db-studio-alice_crm")).toBeDisabled();
   });
 
-  it("filters largest databases by search input and node selector", async () => {
-    renderWithProviders(<AdminDatabasesPage />);
+  it("searches by name or owner and sorts by size", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("db-row-alice_blog")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("db-search"), { target: { value: "bob" } });
+    expect(screen.queryByTestId("db-row-alice_blog")).toBeNull();
+    expect(screen.getByTestId("db-row-bob_shop")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("db-search"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("sort-size_bytes"));
+    fireEvent.click(screen.getByTestId("sort-size_bytes"));
+    const names = screen.getAllByTestId(/^db-row-/).map((r) => r.getAttribute("data-testid"));
+    expect(names[0]).toBe("db-row-bob_shop");
+  });
 
-    await waitFor(() => {
-      expect(screen.getByTestId("largest-db-row-ecomm_magento_prod")).toBeInTheDocument();
-    });
+  it("opens a database in the studio through the administrator's endpoint", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("db-studio-alice_blog")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("db-studio-alice_blog"));
+    await waitFor(() => expect(screen.getByTestId("database-studio")).toBeInTheDocument());
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/v1/admin/databases/db_1/studio" && c.method === "POST")).toBe(true));
+  });
 
-    // Search for "magento"
-    const searchInput = screen.getByTestId("input-search-largest-dbs");
-    fireEvent.change(searchInput, { target: { value: "magento" } });
-
-    expect(screen.getByTestId("largest-db-row-ecomm_magento_prod")).toBeInTheDocument();
-    expect(screen.queryByTestId("largest-db-row-portal_lms_db")).not.toBeInTheDocument();
-
-    // Clear search and filter by node_02
-    fireEvent.change(searchInput, { target: { value: "" } });
-    fireEvent.change(screen.getByTestId("select-filter-node"), { target: { value: "node_02" } });
-
-    expect(screen.getByTestId("largest-db-row-crm_enterprise_leads")).toBeInTheDocument();
-    expect(screen.queryByTestId("largest-db-row-ecomm_magento_prod")).not.toBeInTheDocument();
+  it("has a PostgreSQL tab and a tab for each installed database server", async () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("db-tab-postgres"));
+    await waitFor(() => expect(screen.getByTestId("db-summary")).toHaveTextContent("0 databases"));
+    await waitFor(() => expect(screen.getByTestId("db-tab-mongodb")).toBeInTheDocument());
+    expect(screen.getByTestId("db-tab-redis")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("db-tab-mongodb"));
+    expect(screen.getByTestId("server-row-alice-mongodb")).toHaveTextContent("MongoDB 8.2.3");
+    expect(screen.getByTestId("server-summary")).toHaveTextContent("1 MongoDB servers across 1 users");
+    fireEvent.click(screen.getByTestId("db-tab-redis"));
+    expect(screen.getByText("No customer runs Redis yet.")).toBeInTheDocument();
   });
 });

@@ -1449,6 +1449,91 @@
         ]
       }
     },
+    "/api/v1/admin/databases": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "The databases of every account, on MariaDB or on PostgreSQL.",
+        "operationId": "adminListDatabases",
+        "parameters": [
+          {
+            "name": "engine",
+            "in": "path",
+            "description": "`mysql` (MariaDB, the default) or `postgres`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "path",
+            "description": "Only those whose name or account contains this.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "How many (1..=1000, default 500).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The databases",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDatabaseList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.databases.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_engine` or `invalid_limit`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/databases/biggest": {
       "get": {
         "tags": [
@@ -1543,6 +1628,149 @@
           },
           "403": {
             "description": "`permission_denied` (needs admin.databases.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/databases/servers": {
+      "get": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "The database servers from the marketplace (category `databases`) the administrator\ninstalled or an account runs: each is a tab of its own next to MariaDB and PostgreSQL.",
+        "operationId": "adminListDatabaseServers",
+        "responses": {
+          "200": {
+            "description": "The servers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDbServerList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.databases.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/databases/{id}/studio": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "The studio on a database of any account, for an administrator (what a change did is in the\naudit log under the administrator's name).",
+        "operationId": "adminDatabaseStudio",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Database id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer (a request the server refused is a `type: error` answer)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.databases.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such database",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`web_client_unavailable`, `database_not_ready` or `tenant_not_running`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests in a short time",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_unavailable` or `node_busy`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27831,6 +28059,204 @@
           }
         },
         "additionalProperties": false
+      },
+      "AdminDatabase": {
+        "type": "object",
+        "description": "A database of an account, in the administrator's list.",
+        "required": [
+          "id",
+          "name",
+          "engine",
+          "status",
+          "size_bytes",
+          "account_id",
+          "account",
+          "node"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account's system name."
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account it belongs to."
+          },
+          "engine": {
+            "type": "string",
+            "description": "`mysql` (MariaDB) or `postgres`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Whole name."
+          },
+          "node": {
+            "type": "string",
+            "description": "The node."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size as last measured (bytes)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `ready`, `failed` or `deleting`."
+          },
+          "tables": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many tables, as last counted (none before the first count)."
+          }
+        }
+      },
+      "AdminDatabaseList": {
+        "type": "object",
+        "description": "The databases of every account on one kind of server.",
+        "required": [
+          "items",
+          "databases",
+          "accounts",
+          "size_bytes"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of how many accounts."
+          },
+          "databases": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many databases there are of this kind (whatever the search)."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminDatabase"
+            },
+            "description": "By name (at most `limit`)."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How big together (bytes)."
+          }
+        }
+      },
+      "AdminDbInstall": {
+        "type": "object",
+        "description": "A database server an account runs, installed from the marketplace.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "version",
+          "memory_mb",
+          "account_id",
+          "account",
+          "node"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account's system name."
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account it belongs to."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The application's id."
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Memory limit (MiB)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the account."
+          },
+          "node": {
+            "type": "string",
+            "description": "The node."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `ready`, `failed` or `removing`."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version it runs."
+          }
+        }
+      },
+      "AdminDbServer": {
+        "type": "object",
+        "description": "One kind of database server of the marketplace (MongoDB, Redis, ...), with who runs it.",
+        "required": [
+          "slug",
+          "name",
+          "installed",
+          "installs"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean",
+            "description": "Whether the administrator installed it (customers can install it)."
+          },
+          "installs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminDbInstall"
+            },
+            "description": "The accounts that run it, by account."
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its logo is served, when it has one."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name (`MongoDB`)."
+          },
+          "slug": {
+            "type": "string",
+            "description": "The marketplace entry (`mongodb`)."
+          }
+        }
+      },
+      "AdminDbServerList": {
+        "type": "object",
+        "description": "The marketplace's database servers that are installed or run by some account.",
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminDbServer"
+            },
+            "description": "By name."
+          }
+        }
       },
       "AdminSoftwareView": {
         "type": "object",

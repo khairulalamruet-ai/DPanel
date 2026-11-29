@@ -70,13 +70,22 @@ export type StudioResult =
   | { type: "changed"; affected: number }
   | { type: "error"; code: "invalid" | "sql" | "not_found" | "too_large"; message: string };
 
-/** One request; an answer of `type: "error"` is thrown as an `Error` with the server's words. */
+/** Where the studio of a database is asked: the customer's own, or an administrator's. */
+export function studioEndpoint(databaseId: string, admin = false): string {
+  return `/api/v1/${admin ? "admin" : "client"}/databases/${encodeURIComponent(databaseId)}/studio`;
+}
+
+/**
+ * One request; an answer of `type: "error"` is thrown as an `Error` with the server's words.
+ * `database` is a database id (the customer's own studio) or a whole endpoint path.
+ */
 export async function studio<T extends StudioResult["type"]>(
-  databaseId: string,
+  database: string,
   request: StudioRequest,
   expect: T,
 ): Promise<Extract<StudioResult, { type: T }>> {
-  const result = await apiFetch<StudioResult>(`/api/v1/client/databases/${databaseId}/studio`, {
+  const url = database.startsWith("/") ? database : studioEndpoint(database);
+  const result = await apiFetch<StudioResult>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),

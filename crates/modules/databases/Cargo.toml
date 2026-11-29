@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 builtpanel-audit.workspace = true
+builtpanel-catalog.workspace = true
 builtpanel-auth-core.workspace = true
 builtpanel-database.workspace = true
 builtpanel-domain.workspace = true

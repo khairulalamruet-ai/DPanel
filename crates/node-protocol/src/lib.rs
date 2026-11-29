@@ -1198,6 +1198,9 @@ pub struct DbSize {
     pub name: String,
     /// Data and indexes, in bytes.
     pub bytes: u64,
+    /// How many tables it has (not given by an older agent, or when it could not be counted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tables: Option<u64>,
 }
 
 /// One cron job, as the node's scheduler needs it.

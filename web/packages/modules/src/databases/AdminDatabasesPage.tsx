@@ -1,332 +1,379 @@
-import React, { useState, useEffect, useCallback } from "react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  Button,
-  Badge,
-  Table,
-  TableHeader,
-  TableRow,
-  TableHead,
-  TableBody,
-  TableCell,
-  Input,
-} from "@builtpanel/ui";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Database, MoreHorizontal, RefreshCw, Search, Table2 } from "lucide-react";
+import { Badge, Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, useToast } from "@builtpanel/ui";
 import { apiFetch } from "@builtpanel/api";
-import {
-  Database,
-  Server,
-  HardDrive,
-  Users,
-  Search,
-  RefreshCw,
-  ArrowUpDown,
-  Filter,
-  CheckCircle2,
-  AlertTriangle,
-} from "lucide-react";
-import { AdminDbOverviewResponse, AdminDbNodeDistribution, AdminLargestDatabaseItem } from "./types";
 import { useTranslation } from "@builtpanel/i18n";
+import { formatBytes } from "./api";
+import { DatabaseStudio } from "./studio";
 
-export function AdminDatabasesPage() {
+/** `AdminDatabase`. */
+export interface AdminDatabase {
+  id: string;
+  name: string;
+  engine: "mysql" | "postgres";
+  status: string;
+  size_bytes: number;
+  tables?: number | null;
+  account_id: string;
+  account: string;
+  node: string;
+}
+
+/** `AdminDatabaseList`. */
+export interface AdminDatabaseList {
+  items: AdminDatabase[];
+  databases: number;
+  accounts: number;
+  size_bytes: number;
+}
+
+/** `AdminDbInstall`. */
+export interface AdminDbInstall {
+  id: string;
+  name: string;
+  status: string;
+  version: string;
+  memory_mb: number;
+  account_id: string;
+  account: string;
+  node: string;
+}
+
+/** `AdminDbServer`: a database server of the marketplace that is installed or run somewhere. */
+export interface AdminDbServer {
+  slug: string;
+  name: string;
+  logo_url?: string | null;
+  installed: boolean;
+  installs: AdminDbInstall[];
+}
+
+/** `mysql`, `postgres`, or the slug of a marketplace database server (`mongodb`, `redis`, ...). */
+export type DbTab = string;
+type SortKey = "name" | "account" | "tables" | "size_bytes";
+
+const BUILT_IN: { key: DbTab; label: string }[] = [
+  { key: "mysql", label: "MySQL" },
+  { key: "postgres", label: "PostgreSQL" },
+];
+
+const ENGINE: Record<AdminDatabase["engine"], string> = { mysql: "MariaDB", postgres: "PostgreSQL" };
+
+/**
+ * Every account's databases for the administrator: MariaDB and PostgreSQL, and a tab of its own
+ * for each database server of the marketplace that is installed or that an account runs.
+ */
+export function AdminDatabasesPage({ initialTab = "mysql" }: { initialTab?: DbTab }) {
   const { t } = useTranslation();
-
-  const [data, setData] = useState<AdminDbOverviewResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedNode, setSelectedNode] = useState<string>("all");
-
-  const fetchOverview = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const res = await apiFetch<AdminDbOverviewResponse>("/api/v1/admin/databases/overview");
-      setData(res);
-    } catch (err: any) {
-      setError(err?.message || "Failed to load admin databases overview");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const [tab, setTab] = useState<DbTab>(initialTab);
+  const [studioDb, setStudioDb] = useState<AdminDatabase | null>(null);
+  const [servers, setServers] = useState<AdminDbServer[]>([]);
 
   useEffect(() => {
-    fetchOverview();
-  }, [fetchOverview]);
+    apiFetch<{ servers: AdminDbServer[] }>("/api/v1/admin/databases/servers")
+      .then((r) => setServers(r.servers ?? []))
+      .catch(() => setServers([]));
+  }, []);
 
-  if (isLoading) {
-    return (
-      <div className="flex h-96 items-center justify-center">
-        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-      </div>
-    );
+  const tabs = [...BUILT_IN, ...servers.map((s) => ({ key: s.slug, label: s.name }))];
+  const server = servers.find((s) => s.slug === tab);
+
+  if (studioDb) {
+    return <DatabaseStudio admin database={studioDb} onClose={() => setStudioDb(null)} />;
   }
-
-  if (error || !data) {
-    return (
-      <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-6 text-center">
-        <p className="text-sm text-destructive">{error || t("databases.errors.loadFailed")}</p>
-      </div>
-    );
-  }
-
-  const { summary, node_distributions, largest_databases } = data;
-
-  // Filtered largest databases
-  const filteredDbs = largest_databases.filter((db: AdminLargestDatabaseItem) => {
-    const matchesSearch =
-      searchQuery === "" ||
-      db.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      db.tenant_username.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesNode = selectedNode === "all" || db.node_id === selectedNode;
-    return matchesSearch && matchesNode;
-  });
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-6" data-testid="admin-databases-page">
+      <nav className="-mx-1 flex gap-1 overflow-x-auto border-b" role="tablist" aria-label={t("adminDatabases.tabs", "Database servers")}>
+        {tabs.map((x) => {
+          const active = x.key === tab;
+          return (
+            <button
+              key={x.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`db-tab-${x.key}`}
+              onClick={() => setTab(x.key)}
+              className={`shrink-0 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                active ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {x.label}
+            </button>
+          );
+        })}
+      </nav>
+      <div role="tabpanel">
+        {server ? (
+          <ServerTab key={server.slug} server={server} />
+        ) : (
+          <SqlTab key={tab} engine={tab === "postgres" ? "postgres" : "mysql"} onOpen={setStudioDb} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SqlTab({ engine, onOpen }: { engine: "mysql" | "postgres"; onOpen: (db: AdminDatabase) => void }) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const [data, setData] = useState<AdminDatabaseList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false });
+  const [menu, setMenu] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setData(await apiFetch<AdminDatabaseList>(`/api/v1/admin/databases?engine=${engine}`));
+    } catch (err: any) {
+      setError(err?.message || t("adminDatabases.loadFailed", "The databases could not be loaded."));
+    }
+  }, [engine, t]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = (data?.items ?? []).filter((d) => !q || d.name.toLowerCase().includes(q) || d.account.toLowerCase().includes(q));
+    const value = (d: AdminDatabase) => (sort.key === "tables" ? (d.tables ?? -1) : d[sort.key]);
+    return [...list].sort((a, b) => {
+      const x = value(a);
+      const y = value(b);
+      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      return sort.desc ? -c : c;
+    });
+  }, [data, search, sort]);
+
+  const header = (key: SortKey, label: string, className = "") => (
+    <TableHead className={className}>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 hover:text-foreground"
+        onClick={() => setSort((s) => ({ key, desc: s.key === key ? !s.desc : false }))}
+        data-testid={`sort-${key}`}
+      >
+        {label}
+        {sort.key !== key ? (
+          <ArrowUpDown className="h-3 w-3 opacity-50" />
+        ) : sort.desc ? (
+          <ArrowDown className="h-3 w-3" />
+        ) : (
+          <ArrowUp className="h-3 w-3" />
+        )}
+      </button>
+    </TableHead>
+  );
+
+  const copy = async (name: string) => {
+    setMenu(null);
+    try {
+      await navigator.clipboard.writeText(name);
+      toast({ title: t("adminDatabases.copied", "Copied {{name}}.", { name }) });
+    } catch {
+      toast({ title: name });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground" data-testid="admin-db-title">
-            {t("databases.admin.title", "Cluster Databases Overview")}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t("databases.admin.subtitle", "Node-wise database allocations, capacity utilization, and high-consumption database metrics.")}
+          <h1 className="text-2xl font-bold tracking-tight">{t("adminDatabases.title", "Databases")}</h1>
+          <p className="text-sm text-muted-foreground" data-testid="db-summary">
+            {data
+              ? t("adminDatabases.summary", "{{n}} databases across {{users}} users, {{size}} in total.", {
+                  n: data.databases,
+                  users: data.accounts,
+                  size: formatBytes(data.size_bytes),
+                })
+              : t("common.loading", "Loading…")}
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={fetchOverview}
-            className="text-xs"
-            data-testid="btn-refresh-admin-db"
-          >
-            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-            {t("common.refresh")}
-          </Button>
-        </div>
+        <Button variant="outline" size="sm" onClick={() => void load()} aria-label={t("common.refresh", "Refresh")}>
+          <RefreshCw className="h-4 w-4" />
+        </Button>
       </div>
 
-      {/* Summary Metrics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("databases.admin.totalDbs", "Total Databases")}
-              </p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold font-mono text-foreground" data-testid="metric-total-dbs">
-                  {summary.total_databases}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-full bg-primary/10 p-2.5 text-primary">
-              <Database className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("databases.admin.totalStorage", "Cluster DB Storage")}
-              </p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold font-mono text-foreground" data-testid="metric-total-storage">
-                  {summary.total_size_formatted}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-full bg-primary/10 p-2.5 text-primary">
-              <HardDrive className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("databases.admin.totalUsers", "Total Database Users")}
-              </p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold font-mono text-foreground" data-testid="metric-total-users">
-                  {summary.total_users}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-full bg-primary/10 p-2.5 text-primary">
-              <Users className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">
-                {t("databases.admin.activeNodes", "Active DB Nodes")}
-              </p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold font-mono text-foreground" data-testid="metric-active-nodes">
-                  {summary.active_nodes}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-full bg-primary/10 p-2.5 text-primary">
-              <Server className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="relative max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t("adminDatabases.search", "Search by database/owner…")}
+          className="pl-8"
+          data-testid="db-search"
+        />
       </div>
 
-      {/* DoD Section 1: Node Distributions (Node অনুযায়ী DB সংখ্যা আর size) */}
-      <div className="space-y-4">
-        <h2 className="text-base font-semibold text-foreground">
-          {t("databases.admin.nodeDistributionTitle", "Database Distribution by Node")}
-        </h2>
+      {error && <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {node_distributions.map((node: AdminDbNodeDistribution) => (
-            <Card key={node.node_id} data-testid={`card-db-node-${node.node_id}`}>
-              <CardContent className="p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Server className="h-4 w-4 text-primary" />
-                    <span className="font-semibold text-sm text-foreground">{node.node_name}</span>
-                  </div>
-                  <Badge
-                    variant={node.status === "healthy" ? "success" : "secondary"}
-                    className="text-xs capitalize"
-                  >
-                    {node.status}
-                  </Badge>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs border-t border-border pt-2 font-mono">
-                  <div>
-                    <span className="text-muted-foreground block text-[11px]">
-                      {t("databases.table.tables", "Databases")}
-                    </span>
-                    <span className="font-semibold text-foreground text-sm" data-testid={`node-count-${node.node_id}`}>
-                      {node.database_count}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block text-[11px]">
-                      {t("databases.table.size", "Total Size")}
-                    </span>
-                    <span className="font-semibold text-foreground text-sm" data-testid={`node-size-${node.node_id}`}>
-                      {node.total_size_formatted}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="text-[11px] text-muted-foreground font-mono flex items-center justify-between border-t border-border pt-2">
-                  <span>Engine:</span>
-                  <span className="text-foreground">{node.db_version}</span>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      </div>
-
-      {/* DoD Section 2: Largest Databases Table (বড় DB-র তালিকা) */}
-      <div className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-base font-semibold text-foreground">
-            {t("databases.admin.largestDbsTitle", "Largest Databases (Top Consumption)")}
-          </h2>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Search */}
-            <div className="relative w-48 sm:w-64">
-              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder={t("databases.admin.searchPlaceholder", "Search db or tenant...")}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-8 pl-8 pr-3 rounded-md border border-input bg-background text-xs font-mono focus:outline-none focus:ring-1 focus:ring-ring"
-                data-testid="input-search-largest-dbs"
-              />
-            </div>
-
-            {/* Node Filter */}
-            <select
-              value={selectedNode}
-              onChange={(e) => setSelectedNode(e.target.value)}
-              className="h-8 rounded-md border border-input bg-background px-2 text-xs font-mono"
-              data-testid="select-filter-node"
-            >
-              <option value="all">All Nodes</option>
-              {node_distributions.map((n) => (
-                <option key={n.node_id} value={n.node_id}>
-                  {n.node_name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          <Table>
-            <TableHeader>
+      <div className="overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {header("name", t("adminDatabases.database", "Database"))}
+              {header("account", t("adminDatabases.owner", "Owner"))}
+              <TableHead>{t("adminDatabases.type", "Type")}</TableHead>
+              {header("tables", t("adminDatabases.tables", "Tables"))}
+              {header("size_bytes", t("adminDatabases.size", "Size"))}
+              <TableHead className="w-[1%]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data && rows.length === 0 && (
               <TableRow>
-                <TableHead>{t("databases.table.name", "Database Name")}</TableHead>
-                <TableHead>{t("databases.admin.tenant", "Tenant Owner")}</TableHead>
-                <TableHead>{t("databases.admin.node", "Cluster Node")}</TableHead>
-                <TableHead>{t("databases.table.size", "Size")}</TableHead>
-                <TableHead>{t("databases.table.tables", "Tables")}</TableHead>
-                <TableHead>{t("databases.table.charset", "Charset")}</TableHead>
+                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                  {search ? t("adminDatabases.noMatch", "No database matches.") : t("adminDatabases.none", "No databases yet.")}
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredDbs.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                    {t("databases.admin.noMatches", "No databases match the filter.")}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredDbs.map((db: AdminLargestDatabaseItem) => (
-                  <TableRow key={db.id} data-testid={`largest-db-row-${db.name}`}>
-                    <TableCell className="font-mono text-xs font-semibold text-foreground">
-                      <div className="flex items-center gap-2">
-                        <Database className="h-3.5 w-3.5 text-primary" />
-                        <span>{db.name}</span>
+            )}
+            {rows.map((d) => (
+              <TableRow key={d.id} data-testid={`db-row-${d.name}`}>
+                <TableCell className="font-medium">
+                  {d.name}
+                  {d.status !== "ready" && (
+                    <Badge variant="outline" className="ml-2 text-[10px]">
+                      {d.status}
+                    </Badge>
+                  )}
+                </TableCell>
+                <TableCell className="text-primary">{d.account}</TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Database className="h-4 w-4" />
+                    {ENGINE[d.engine]}
+                  </span>
+                </TableCell>
+                <TableCell>{d.tables ?? "—"}</TableCell>
+                <TableCell>{formatBytes(d.size_bytes)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right">
+                  <div className="relative inline-flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 text-primary"
+                      disabled={d.status !== "ready"}
+                      onClick={() => onOpen(d)}
+                      data-testid={`db-studio-${d.name}`}
+                      title={t("adminDatabases.studioHint", "Browse tables, edit rows and run SQL in the browser")}
+                    >
+                      <Table2 className="mr-1.5 h-4 w-4" />
+                      {t("adminDatabases.studio", "Studio")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-8 p-0"
+                      aria-label={t("adminDatabases.more", "More")}
+                      aria-expanded={menu === d.id}
+                      onClick={() => setMenu(menu === d.id ? null : d.id)}
+                      data-testid={`db-more-${d.name}`}
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                    {menu === d.id && (
+                      <div role="menu" className="absolute right-0 top-9 z-20 w-48 rounded-md border bg-popover p-1 text-left text-sm shadow-md">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+                          onClick={() => void copy(d.name)}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          {t("adminDatabases.copyName", "Copy name")}
+                        </button>
+                        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                          {t("adminDatabases.onServer", "Server: {{node}}", { node: d.node })}
+                        </p>
                       </div>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      <Badge variant="secondary" className="text-[10px] py-0">
-                        {db.tenant_username}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {db.node_name}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs font-semibold text-foreground" data-testid={`db-size-${db.name}`}>
-                      {db.size_formatted}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {db.tables_count}
-                    </TableCell>
-                    <TableCell className="font-mono text-[11px] text-muted-foreground">
-                      {db.charset}
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {t("adminDatabases.measured", "Tables and sizes are as the server last measured them (about once an hour).")}
+      </p>
+    </div>
+  );
+}
+
+function ServerTab({ server }: { server: AdminDbServer }) {
+  const { t } = useTranslation();
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const rows = server.installs.filter((m) => !q || m.name.toLowerCase().includes(q) || m.account.toLowerCase().includes(q));
+  const accounts = new Set(server.installs.map((m) => m.account_id)).size;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        {server.logo_url && <img src={server.logo_url} alt="" className="h-9 w-9 rounded object-contain" />}
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{server.name}</h1>
+          <p className="text-sm text-muted-foreground" data-testid="server-summary">
+            {t("adminDatabases.serverSummary", "{{n}} {{name}} servers across {{users}} users.", {
+              n: server.installs.length,
+              name: server.name,
+              users: accounts,
+            })}{" "}
+            {server.installed
+              ? t("adminDatabases.serverInstalled", "Customers whose plan includes it install it from Install an App; each runs in its own account.")
+              : t("adminDatabases.serverNotInstalled", "Not installed any more: no new customer can install it; these keep running.")}
+          </p>
         </div>
+      </div>
+      <div className="relative max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("adminDatabases.serverSearch", "Search by name/owner…")} className="pl-8" />
+      </div>
+      <div className="overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("adminDatabases.name", "Name")}</TableHead>
+              <TableHead>{t("adminDatabases.owner", "Owner")}</TableHead>
+              <TableHead>{t("adminDatabases.type", "Type")}</TableHead>
+              <TableHead>{t("adminDatabases.memory", "Memory")}</TableHead>
+              <TableHead>{t("adminDatabases.node", "Server")}</TableHead>
+              <TableHead>{t("adminDatabases.status", "Status")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                  {t("adminDatabases.serverNone", "No customer runs {{name}} yet.", { name: server.name })}
+                </TableCell>
+              </TableRow>
+            )}
+            {rows.map((m) => (
+              <TableRow key={m.id} data-testid={`server-row-${m.account}-${m.name}`}>
+                <TableCell className="font-medium">{m.name}</TableCell>
+                <TableCell className="text-primary">{m.account}</TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <Database className="h-4 w-4" />
+                    {server.name} {m.version}
+                  </span>
+                </TableCell>
+                <TableCell>{m.memory_mb} MiB</TableCell>
+                <TableCell className="text-muted-foreground">{m.node}</TableCell>
+                <TableCell>
+                  <Badge variant={m.status === "ready" ? "secondary" : "outline"}>{m.status}</Badge>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </div>
     </div>
   );

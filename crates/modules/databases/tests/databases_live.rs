@@ -1902,6 +1902,67 @@ async fn the_administrator_sees_databases_per_node_and_the_biggest_ones(pool: Pg
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Every database of one kind of server, with its owner, searchable.
+    let (status, _) = e.call(&a, "GET", "/api/v1/admin/databases", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, all) = e
+        .call(&root, "GET", "/api/v1/admin/databases?engine=mysql", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["databases"], 4, "{all}");
+    let names: Vec<&str> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "by name");
+    assert!(all["items"][0]["account"].is_string());
+    let (_, found) = e
+        .call(&root, "GET", "/api/v1/admin/databases?search=BIG", None)
+        .await;
+    assert_eq!(found["items"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["items"][0]["name"], "alice_big");
+    assert_eq!(found["items"][0]["account"], "alice");
+    let (_, pg) = e
+        .call(
+            &root,
+            "GET",
+            "/api/v1/admin/databases?engine=postgres",
+            None,
+        )
+        .await;
+    assert_eq!(pg["databases"], 0, "{pg}");
+    let (status, _) = e
+        .call(&root, "GET", "/api/v1/admin/databases?engine=oracle", None)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Nothing of the marketplace is installed or run: no tab besides MariaDB and PostgreSQL.
+    let (status, servers) = e
+        .call(&root, "GET", "/api/v1/admin/databases/servers", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{servers}");
+    assert_eq!(servers["servers"], json!([]));
+
+    // The studio of a customer's database: only with the right to manage databases.
+    let id = found["items"][0]["id"].as_str().unwrap().to_owned();
+    let studio = format!("/api/v1/admin/databases/{id}/studio");
+    let (status, _) = e
+        .call(&a, "POST", &studio, Some(json!({"type": "tables"})))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = e
+        .call(
+            &root,
+            "POST",
+            &format!("/api/v1/admin/databases/{}/studio", uuid::Uuid::nil()),
+            Some(json!({"type": "tables"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrations = "../../../migrations")]

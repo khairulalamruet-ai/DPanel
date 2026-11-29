@@ -9,6 +9,8 @@
 //! | PUT | `/api/v1/client/db-users/{id}/password` | the owner |
 //! | DELETE | `/api/v1/client/db-users/{id}` | the owner |
 //! | GET | `/api/v1/admin/databases/overview`, `/api/v1/admin/databases/biggest` | `admin.databases.read` |
+//! | GET | `/api/v1/admin/databases`, `/api/v1/admin/databases/servers` | `admin.databases.read` |
+//! | POST | `/api/v1/admin/databases/{id}/studio` | `admin.databases.manage` (see [`studio`]) |
 //! | GET, PUT | `/api/v1/client/db-users/{id}/remote-hosts` | the owner; the `db_remote` feature to change |
 //! | POST, GET, PUT | `.../databases/{id}/imports`, `/api/v1/client/imports...` | SQL imports, see [`imports`] |
 //! | POST, GET, DELETE | `.../databases/{id}/exports`, `/api/v1/client/exports...` | SQL exports, see [`exports`] |
@@ -131,6 +133,9 @@ pub fn admin_router() -> Router<DatabasesState> {
     Router::new()
         .route("/api/v1/admin/databases/overview", get(admin_overview))
         .route("/api/v1/admin/databases/biggest", get(admin_biggest))
+        .route("/api/v1/admin/databases", get(admin_list))
+        .route("/api/v1/admin/databases/servers", get(admin_servers))
+        .merge(studio::admin_router())
 }
 
 fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> AppError {
@@ -827,6 +832,245 @@ pub async fn admin_biggest(
     }))
 }
 
+/// A database of an account, in the administrator's list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDatabase {
+    /// Id.
+    pub id: Uuid,
+    /// Whole name.
+    pub name: String,
+    /// `mysql` (MariaDB) or `postgres`.
+    pub engine: String,
+    /// `pending`, `ready`, `failed` or `deleting`.
+    pub status: String,
+    /// Size as last measured (bytes).
+    pub size_bytes: i64,
+    /// How many tables, as last counted (none before the first count).
+    pub tables: Option<i32>,
+    /// The account it belongs to.
+    pub account_id: Uuid,
+    /// The account's system name.
+    pub account: String,
+    /// The node.
+    pub node: String,
+}
+
+/// The databases of every account on one kind of server.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDatabaseList {
+    /// By name (at most `limit`).
+    pub items: Vec<AdminDatabase>,
+    /// How many databases there are of this kind (whatever the search).
+    pub databases: i64,
+    /// Of how many accounts.
+    pub accounts: i64,
+    /// How big together (bytes).
+    pub size_bytes: i64,
+}
+
+/// Which databases to list.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct AdminListQuery {
+    /// `mysql` (MariaDB, the default) or `postgres`.
+    pub engine: Option<String>,
+    /// Only those whose name or account contains this.
+    pub search: Option<String>,
+    /// How many (1..=1000, default 500).
+    pub limit: Option<i64>,
+}
+
+/// The databases of every account, on MariaDB or on PostgreSQL.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/databases",
+    tag = "databases",
+    operation_id = "adminListDatabases",
+    security(("session" = [])),
+    params(AdminListQuery),
+    responses(
+        (status = 200, description = "The databases", body = AdminDatabaseList),
+        (status = 403, description = "`permission_denied` (needs admin.databases.read)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "`invalid_engine` or `invalid_limit`", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_list(
+    State(state): State<DatabasesState>,
+    _who: Require<DatabasesRead>,
+    Query(q): Query<AdminListQuery>,
+) -> Result<Json<AdminDatabaseList>, AppError> {
+    let engine = q.engine.as_deref().unwrap_or("mysql");
+    if !matches!(engine, "mysql" | "postgres") {
+        return Err(AppError::validation(vec![FieldError::new(
+            "engine",
+            "invalid_engine",
+            "mysql or postgres.",
+        )]));
+    }
+    let limit = q.limit.unwrap_or(500);
+    if !(1..=1000).contains(&limit) {
+        return Err(AppError::validation(vec![FieldError::new(
+            "limit",
+            "invalid_limit",
+            "The limit is 1 to 1000.",
+        )]));
+    }
+    let search = q
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(100).collect::<String>());
+    let rows = store::list_all(&state.db, engine, search.as_deref(), limit)
+        .await
+        .map_err(internal)?;
+    let (databases, accounts, size_bytes) =
+        store::totals(&state.db, engine).await.map_err(internal)?;
+    Ok(Json(AdminDatabaseList {
+        items: rows
+            .into_iter()
+            .map(|d| AdminDatabase {
+                id: d.id,
+                name: d.name,
+                engine: d.engine,
+                status: d.status,
+                size_bytes: d.size_bytes,
+                tables: d.table_count,
+                account_id: d.tenant_id,
+                account: d.tenant,
+                node: d.node,
+            })
+            .collect(),
+        databases,
+        accounts,
+        size_bytes,
+    }))
+}
+
+/// A database server an account runs, installed from the marketplace.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDbInstall {
+    /// The application's id.
+    pub id: Uuid,
+    /// Its name in the account.
+    pub name: String,
+    /// `pending`, `ready`, `failed` or `removing`.
+    pub status: String,
+    /// The version it runs.
+    pub version: String,
+    /// Memory limit (MiB).
+    pub memory_mb: i32,
+    /// The account it belongs to.
+    pub account_id: Uuid,
+    /// The account's system name.
+    pub account: String,
+    /// The node.
+    pub node: String,
+}
+
+/// One kind of database server of the marketplace (MongoDB, Redis, ...), with who runs it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDbServer {
+    /// The marketplace entry (`mongodb`).
+    pub slug: String,
+    /// Its name (`MongoDB`).
+    pub name: String,
+    /// Where its logo is served, when it has one.
+    pub logo_url: Option<String>,
+    /// Whether the administrator installed it (customers can install it).
+    pub installed: bool,
+    /// The accounts that run it, by account.
+    pub installs: Vec<AdminDbInstall>,
+}
+
+/// The marketplace's database servers that are installed or run by some account.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDbServerList {
+    /// By name.
+    pub servers: Vec<AdminDbServer>,
+}
+
+/// The database servers from the marketplace (category `databases`) the administrator
+/// installed or an account runs: each is a tab of its own next to MariaDB and PostgreSQL.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/databases/servers",
+    tag = "databases",
+    operation_id = "adminListDatabaseServers",
+    security(("session" = [])),
+    responses(
+        (status = 200, description = "The servers", body = AdminDbServerList),
+        (status = 403, description = "`permission_denied` (needs admin.databases.read)", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_servers(
+    State(state): State<DatabasesState>,
+    _who: Require<DatabasesRead>,
+) -> Result<Json<AdminDbServerList>, AppError> {
+    let catalog = builtpanel_catalog::marketplace::embedded().map_err(internal)?;
+    let offered = store::offered_marketplace(&state.db)
+        .await
+        .map_err(internal)?;
+    let installs = store::marketplace_installs(&state.db)
+        .await
+        .map_err(internal)?;
+    let mut servers: Vec<AdminDbServer> = catalog
+        .into_iter()
+        .filter(|s| {
+            s.category == "databases" && s.kind == builtpanel_catalog::marketplace::Kind::Container
+        })
+        .filter_map(|s| {
+            let mine: Vec<AdminDbInstall> = installs
+                .iter()
+                .filter(|i| i.slug == s.slug)
+                .map(|m| AdminDbInstall {
+                    id: m.id,
+                    name: m.name.clone(),
+                    status: m.status.clone(),
+                    version: m.version.clone(),
+                    memory_mb: m.memory_mb,
+                    account_id: m.tenant_id,
+                    account: m.tenant.clone(),
+                    node: m.node.clone(),
+                })
+                .collect();
+            let installed = offered.contains(&s.slug);
+            (installed || !mine.is_empty()).then(|| AdminDbServer {
+                logo_url: builtpanel_catalog::marketplace::logo(&s.slug)
+                    .map(|_| format!("/api/v1/public/marketplace/logos/{}", s.slug)),
+                slug: s.slug,
+                name: s.name,
+                installed,
+                installs: mine,
+            })
+        })
+        .collect();
+    servers.sort_by_key(|s| s.name.to_lowercase());
+    Ok(Json(AdminDbServerList { servers }))
+}
+
+/// The account a database belongs to, for an administrator.
+pub(crate) async fn hosting_of_database(
+    state: &DatabasesState,
+    database_id: Uuid,
+) -> Result<Hosting, AppError> {
+    let tenant_id: Uuid =
+        builtpanel_database::sqlx::query_scalar("SELECT tenant_id FROM databases WHERE id = $1")
+            .bind(database_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| AppError::not_found("database"))?;
+    let tenant = tenants::get(&state.db, tenant_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| AppError::not_found("database"))?;
+    let plan = plans::get(&state.db, tenant.plan_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| internal(std::io::Error::other("the plan of a tenant vanished")))?;
+    Ok(Hosting { tenant, plan })
+}
+
 /// Remove a database and everything in it.
 #[utoipa::path(
     delete,
@@ -1488,16 +1732,17 @@ pub async fn set_remote(
     paths(
         list_databases, create_database, delete_database, list_users, create_user,
         change_password, delete_user, set_grant, remove_grant, get_remote, set_remote,
-        admin_overview, admin_biggest, imports::start_import, imports::list_imports, imports::get_import,
+        admin_overview, admin_biggest, admin_list, admin_servers, imports::start_import, imports::list_imports, imports::get_import,
         imports::put_chunk, imports::complete_import, imports::cancel_import,
         exports::start_export, exports::list_exports, exports::get_export,
         exports::make_link, exports::delete_export,
-        phpmyadmin::open_phpmyadmin, studio::studio
+        phpmyadmin::open_phpmyadmin, studio::studio, studio::admin_studio
     ),
     components(schemas(
         GrantView, DatabaseView, DatabaseList, UserGrantView, DbUserView, DbUserList,
         DbUserCreated, AddDatabase, AddDbUser, NewPassword, SetAccess, RemoteHosts,
-        NodeDatabases, DatabaseOverview, BigDatabase, BigDatabaseList, imports::ImportView, imports::ImportList, imports::StartImport,
+        NodeDatabases, DatabaseOverview, BigDatabase, BigDatabaseList, AdminDatabase, AdminDatabaseList,
+        AdminDbInstall, AdminDbServer, AdminDbServerList, imports::ImportView, imports::ImportList, imports::StartImport,
         exports::ExportView, exports::ExportList, exports::DownloadLink,
         phpmyadmin::PhpMyAdminLink,
         builtpanel_node_protocol::studio::StudioRequest, builtpanel_node_protocol::studio::StudioResult,

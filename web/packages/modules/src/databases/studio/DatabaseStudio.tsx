@@ -3,7 +3,7 @@ import { ArrowLeft, Database, Eye, RefreshCw, Table2 } from "lucide-react";
 import { Button, Input, cn } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
 import { formatBytes } from "../api";
-import { type ColumnInfo, type IndexInfo, type TableInfo, studio } from "./api";
+import { type ColumnInfo, type IndexInfo, type TableInfo, studio, studioEndpoint } from "./api";
 import { TableDataView } from "./TableDataView";
 import { StructureView } from "./StructureView";
 import { SqlView } from "./SqlView";
@@ -13,6 +13,8 @@ type Tab = "data" | "structure" | "sql";
 interface Props {
   database: { id: string; name: string };
   onClose: () => void;
+  /** Opened by an administrator from the list of every database (the admin endpoint). */
+  admin?: boolean;
 }
 
 interface Described {
@@ -22,8 +24,10 @@ interface Described {
 }
 
 /** The database studio: tables on the left; a table's rows and structure, or the SQL editor, on the right. */
-export function DatabaseStudio({ database, onClose }: Props) {
+export function DatabaseStudio({ database, onClose, admin = false }: Props) {
   const { t } = useTranslation();
+  // What every request names: the database, or the administrator's endpoint for it.
+  const target = admin ? studioEndpoint(database.id, true) : database.id;
   const [tables, setTables] = useState<TableInfo[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("data");
@@ -33,14 +37,14 @@ export function DatabaseStudio({ database, onClose }: Props) {
 
   const loadTables = useCallback(async () => {
     try {
-      const r = await studio(database.id, { type: "tables" }, "tables");
+      const r = await studio(target, { type: "tables" }, "tables");
       setTables(r.tables);
       setError(null);
       setSelected((current) => (current && r.tables.some((x) => x.name === current) ? current : null));
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [database.id]);
+  }, [target]);
 
   useEffect(() => {
     void loadTables();
@@ -50,13 +54,13 @@ export function DatabaseStudio({ database, onClose }: Props) {
     setDescribed(null);
     if (!selected) return;
     let live = true;
-    studio(database.id, { type: "describe", table: selected }, "described")
+    studio(target, { type: "describe", table: selected }, "described")
       .then((r) => live && setDescribed({ columns: r.columns, indexes: r.indexes, create_sql: r.create_sql }))
       .catch((e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
-  }, [database.id, selected]);
+  }, [target, selected]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,7 +164,7 @@ export function DatabaseStudio({ database, onClose }: Props) {
           </div>
 
           {tab === "sql" ? (
-            <SqlView databaseId={database.id} databaseName={database.name} onRan={() => void loadTables()} />
+            <SqlView databaseId={target} databaseName={database.name} onRan={() => void loadTables()} />
           ) : !selected || !current ? (
             <p className="py-10 text-center text-sm text-muted-foreground" data-testid="pick-table">
               {t("studio.pickTable", "Pick a table on the left.")}
@@ -168,7 +172,7 @@ export function DatabaseStudio({ database, onClose }: Props) {
           ) : !described ? (
             <p className="py-10 text-center text-sm text-muted-foreground">{t("common.loading", "Loading...")}</p>
           ) : tab === "data" ? (
-            <TableDataView key={selected} databaseId={database.id} table={selected} editable={current.kind === "table"} columns={described.columns} />
+            <TableDataView key={selected} databaseId={target} table={selected} editable={current.kind === "table"} columns={described.columns} />
           ) : (
             <StructureView columns={described.columns} indexes={described.indexes} createSql={described.create_sql} />
           )}

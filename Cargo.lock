@@ -1089,6 +1089,7 @@ dependencies = [
  "builtpanel-audit",
  "builtpanel-auth-core",
  "builtpanel-cache",
+ "builtpanel-catalog",
  "builtpanel-database",
  "builtpanel-domain",
  "builtpanel-http-kit",

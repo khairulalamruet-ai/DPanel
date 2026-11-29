@@ -392,18 +392,21 @@ pub async fn set_remote_hosts(
 pub async fn record_sizes(
     conn: &mut PgConnection,
     node_id: Uuid,
-    sizes: &[(String, i64)],
+    sizes: &[(String, i64, Option<i64>)],
 ) -> Result<u64, sqlx::Error> {
     let mut updated = 0;
-    for (name, bytes) in sizes {
-        let done = sqlx::query!(
-            "UPDATE databases d SET size_bytes = $3, size_checked_at = now()
+    for (name, bytes, tables) in sizes {
+        // (How many tables: kept as it was when the node did not count them.)
+        let done = sqlx::query(
+            "UPDATE databases d SET size_bytes = $3, size_checked_at = now(),
+                    table_count = COALESCE($4, d.table_count)
              FROM tenants t
              WHERE d.tenant_id = t.id AND t.node_id = $1 AND d.name = $2",
-            node_id,
-            name,
-            (*bytes).max(0),
         )
+        .bind(node_id)
+        .bind(name)
+        .bind((*bytes).max(0))
+        .bind(tables.map(|t| i32::try_from(t.max(0)).unwrap_or(i32::MAX)))
         .execute(&mut *conn)
         .await?;
         updated += done.rows_affected();
@@ -586,5 +589,130 @@ pub async fn engine_of(
     .bind(tenant_id)
     .bind(name)
     .fetch_optional(pool)
+    .await
+}
+
+/// A database of any account, for the administrator's list.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AnyDb {
+    /// Id.
+    pub id: Uuid,
+    /// Whole name.
+    pub name: String,
+    /// `mysql` (MariaDB) or `postgres`.
+    pub engine: String,
+    /// `pending`, `ready`, `failed` or `deleting`.
+    pub status: String,
+    /// Size as last measured (bytes).
+    pub size_bytes: i64,
+    /// How many tables, as last counted.
+    pub table_count: Option<i32>,
+    /// The account.
+    pub tenant_id: Uuid,
+    /// The account's system name.
+    pub tenant: String,
+    /// The node's name.
+    pub node: String,
+}
+
+/// The databases of every account on one kind of server, those whose name or account matches
+/// `search` (any part, any case) when it is given; by name.
+///
+/// # Errors
+/// Database errors.
+pub async fn list_all(
+    pool: &PgPool,
+    engine: &str,
+    search: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AnyDb>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT db.id, db.name, db.engine, db.status, db.size_bytes, db.table_count,
+                t.id AS tenant_id, t.username AS tenant, n.name AS node
+         FROM databases db
+         JOIN tenants t ON t.id = db.tenant_id
+         JOIN nodes n ON n.id = t.node_id
+         WHERE db.engine = $1
+           AND ($2::text IS NULL
+                OR strpos(lower(db.name), lower($2)) > 0
+                OR strpos(lower(t.username), lower($2)) > 0)
+         ORDER BY db.name
+         LIMIT $3",
+    )
+    .bind(engine)
+    .bind(search)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// How many databases, of how many accounts, how big, on one kind of server.
+///
+/// # Errors
+/// Database errors.
+pub async fn totals(pool: &PgPool, engine: &str) -> Result<(i64, i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT count(*), count(DISTINCT tenant_id), COALESCE(sum(size_bytes), 0)::bigint
+         FROM databases WHERE engine = $1",
+    )
+    .bind(engine)
+    .fetch_one(pool)
+    .await
+}
+
+/// A marketplace software an account runs (MongoDB, Redis, ...: a container of the account).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MarketplaceInstall {
+    /// The marketplace entry (`mongodb`).
+    pub slug: String,
+    /// The application's id.
+    pub id: Uuid,
+    /// Its name in the account.
+    pub name: String,
+    /// `pending`, `ready`, `failed` or `removing`.
+    pub status: String,
+    /// The marketplace's version it runs.
+    pub version: String,
+    /// Memory limit (MiB).
+    pub memory_mb: i32,
+    /// The account.
+    pub tenant_id: Uuid,
+    /// The account's system name.
+    pub tenant: String,
+    /// The node's name.
+    pub node: String,
+}
+
+/// Every marketplace software the accounts run, by account.
+///
+/// # Errors
+/// Database errors.
+pub async fn marketplace_installs(pool: &PgPool) -> Result<Vec<MarketplaceInstall>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT split_part(i.note, ':', 2) AS slug, a.id, a.name, a.status,
+                split_part(i.note, ':', 3) AS version, a.memory_mb,
+                t.id AS tenant_id, t.username AS tenant, n.name AS node
+         FROM runtime_apps a
+         JOIN runtime_app_images l ON l.app_id = a.id
+         JOIN container_images i ON i.id = l.image_id
+         JOIN tenants t ON t.id = a.tenant_id
+         JOIN nodes n ON n.id = t.node_id
+         WHERE starts_with(i.note, 'marketplace:')
+         ORDER BY t.username, a.name",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The marketplace software the administrator installed (offered to customers).
+///
+/// # Errors
+/// Database errors.
+pub async fn offered_marketplace(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT split_part(note, ':', 2) FROM container_images
+         WHERE enabled AND starts_with(note, 'marketplace:')",
+    )
+    .fetch_all(pool)
     .await
 }

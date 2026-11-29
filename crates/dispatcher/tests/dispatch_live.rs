@@ -1513,10 +1513,12 @@ async fn database_sizes_are_asked_for_only_where_there_are_databases_and_kept(po
                 builtpanel_node_protocol::DbSize {
                     name: "dina_shop".into(),
                     bytes: 123_456,
+                    tables: Some(7),
                 },
                 builtpanel_node_protocol::DbSize {
                     name: "someone_elses".into(),
                     bytes: 9,
+                    tables: None,
                 },
             ],
         })
@@ -1579,6 +1581,12 @@ async fn database_sizes_are_asked_for_only_where_there_are_databases_and_kept(po
     .await
     .unwrap();
     assert!(checked);
+    let tables: Option<i32> =
+        sqlx::query_scalar("SELECT table_count FROM databases WHERE name = 'dina_shop'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(tables, Some(7));
     agent_stop.send(true).unwrap();
     agent.await.unwrap();
 }

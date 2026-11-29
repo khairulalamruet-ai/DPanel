@@ -5498,6 +5498,39 @@ Subsystem sftp /usr/lib/openssh/sftp-server
     ),
   ),
 
+  // Every account's databases for the administrator (GET /api/v1/admin/databases).
+  http.get(/\/api\/v1\/admin\/databases$/, ({ request }) => {
+    const engine = new URL(request.url).searchParams.get("engine") ?? "mysql";
+    const items =
+      engine === "postgres"
+        ? [{ id: "pg_1", name: "testinguser_reports", engine: "postgres", status: "ready", size_bytes: 8_400_000, tables: 9, account_id: "t_1", account: "testinguser", node: "node-1" }]
+        : [
+            { id: "db_1", name: "testinguser_blog", engine: "mysql", status: "ready", size_bytes: 482_000, tables: 4, account_id: "t_1", account: "testinguser", node: "node-1" },
+            { id: "db_2", name: "testinguser_shop", engine: "mysql", status: "ready", size_bytes: 5_300_000, tables: 56, account_id: "t_1", account: "testinguser", node: "node-1" },
+            { id: "db_3", name: "acme_crm", engine: "mysql", status: "pending", size_bytes: 0, tables: null, account_id: "t_2", account: "acme", node: "node-1" },
+          ];
+    return HttpResponse.json({
+      items,
+      databases: items.length,
+      accounts: new Set(items.map((i) => i.account_id)).size,
+      size_bytes: items.reduce((n, i) => n + i.size_bytes, 0),
+    });
+  }),
+  http.get(/\/api\/v1\/admin\/databases\/servers$/, () =>
+    HttpResponse.json({
+      servers: [
+        {
+          slug: "mongodb",
+          name: "MongoDB",
+          logo_url: "/api/v1/public/marketplace/logos/mongodb",
+          installed: true,
+          installs: [{ id: "m_1", name: "mongodb", status: "ready", version: "8.2.3", memory_mb: 512, account_id: "t_1", account: "testinguser", node: "node-1" }],
+        },
+      ],
+    }),
+  ),
+  http.post(/\/api\/v1\/admin\/databases\/[^/]+\/studio$/, () => HttpResponse.json({ type: "tables", tables: [] })),
+
   // Admin Databases Overview (GET /api/v1/admin/databases/overview)
   // TODO(api:T07.11): Replace with real backend admin databases overview endpoint
   http.get(/\/api\/v1\/admin\/databases\/overview$/, () => {

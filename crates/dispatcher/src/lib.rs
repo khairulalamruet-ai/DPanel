@@ -1831,9 +1831,15 @@ impl Dispatcher {
     }
 
     async fn store_db_sizes(&self, node_id: Uuid, items: &[builtpanel_node_protocol::DbSize]) {
-        let sizes: Vec<(String, i64)> = items
+        let sizes: Vec<(String, i64, Option<i64>)> = items
             .iter()
-            .map(|d| (d.name.clone(), i64::try_from(d.bytes).unwrap_or(i64::MAX)))
+            .map(|d| {
+                (
+                    d.name.clone(),
+                    i64::try_from(d.bytes).unwrap_or(i64::MAX),
+                    d.tables.and_then(|t| i64::try_from(t).ok()),
+                )
+            })
             .collect();
         let result = async {
             let mut tx = self.ops.db().begin().await?;

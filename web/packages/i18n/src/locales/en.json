@@ -3701,5 +3701,35 @@
   },
   "applications": {
     "nav": "Applications"
+  },
+  "adminDatabases": {
+    "tabs": "Database servers",
+    "title": "Databases",
+    "loadFailed": "The databases could not be loaded.",
+    "summary": "{{n}} databases across {{users}} users, {{size}} in total.",
+    "search": "Search by database/owner…",
+    "database": "Database",
+    "owner": "Owner",
+    "type": "Type",
+    "tables": "Tables",
+    "size": "Size",
+    "noMatch": "No database matches.",
+    "none": "No databases yet.",
+    "studio": "Studio",
+    "studioHint": "Browse tables, edit rows and run SQL in the browser",
+    "more": "More",
+    "copied": "Copied {{name}}.",
+    "copyName": "Copy name",
+    "node": "Server",
+    "measured": "Tables and sizes are as the server last measured them (about once an hour).",
+    "name": "Name",
+    "memory": "Memory",
+    "status": "Status",
+    "serverSummary": "{{n}} {{name}} servers across {{users}} users.",
+    "serverInstalled": "Customers whose plan includes it install it from Install an App; each runs in its own account.",
+    "serverNotInstalled": "Not installed any more: no new customer can install it; these keep running.",
+    "serverSearch": "Search by name/owner…",
+    "serverNone": "No customer runs {{name}} yet.",
+    "onServer": "Server: {{node}}"
   }
 }

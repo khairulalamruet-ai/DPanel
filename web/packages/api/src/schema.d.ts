@@ -236,6 +236,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The databases of every account, on MariaDB or on PostgreSQL. */
+        get: operations["adminListDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/databases/biggest": {
         parameters: {
             query?: never;
@@ -264,6 +281,46 @@ export interface paths {
         get: operations["adminDatabasesOverview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/databases/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The database servers from the marketplace (category `databases`) the administrator
+         *     installed or an account runs: each is a tab of its own next to MariaDB and PostgreSQL.
+         */
+        get: operations["adminListDatabaseServers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/databases/{id}/studio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The studio on a database of any account, for an administrator (what a change did is in the
+         *     audit log under the administrator's name).
+         */
+        post: operations["adminDatabaseStudio"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6012,6 +6069,105 @@ export interface components {
              * @description The user (account id) it is added for.
              */
             user_id: string;
+        };
+        /** @description A database of an account, in the administrator's list. */
+        AdminDatabase: {
+            /** @description The account's system name. */
+            account: string;
+            /**
+             * Format: uuid
+             * @description The account it belongs to.
+             */
+            account_id: string;
+            /** @description `mysql` (MariaDB) or `postgres`. */
+            engine: string;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /** @description Whole name. */
+            name: string;
+            /** @description The node. */
+            node: string;
+            /**
+             * Format: int64
+             * @description Size as last measured (bytes).
+             */
+            size_bytes: number;
+            /** @description `pending`, `ready`, `failed` or `deleting`. */
+            status: string;
+            /**
+             * Format: int32
+             * @description How many tables, as last counted (none before the first count).
+             */
+            tables?: number | null;
+        };
+        /** @description The databases of every account on one kind of server. */
+        AdminDatabaseList: {
+            /**
+             * Format: int64
+             * @description Of how many accounts.
+             */
+            accounts: number;
+            /**
+             * Format: int64
+             * @description How many databases there are of this kind (whatever the search).
+             */
+            databases: number;
+            /** @description By name (at most `limit`). */
+            items: components["schemas"]["AdminDatabase"][];
+            /**
+             * Format: int64
+             * @description How big together (bytes).
+             */
+            size_bytes: number;
+        };
+        /** @description A database server an account runs, installed from the marketplace. */
+        AdminDbInstall: {
+            /** @description The account's system name. */
+            account: string;
+            /**
+             * Format: uuid
+             * @description The account it belongs to.
+             */
+            account_id: string;
+            /**
+             * Format: uuid
+             * @description The application's id.
+             */
+            id: string;
+            /**
+             * Format: int32
+             * @description Memory limit (MiB).
+             */
+            memory_mb: number;
+            /** @description Its name in the account. */
+            name: string;
+            /** @description The node. */
+            node: string;
+            /** @description `pending`, `ready`, `failed` or `removing`. */
+            status: string;
+            /** @description The version it runs. */
+            version: string;
+        };
+        /** @description One kind of database server of the marketplace (MongoDB, Redis, ...), with who runs it. */
+        AdminDbServer: {
+            /** @description Whether the administrator installed it (customers can install it). */
+            installed: boolean;
+            /** @description The accounts that run it, by account. */
+            installs: components["schemas"]["AdminDbInstall"][];
+            /** @description Where its logo is served, when it has one. */
+            logo_url?: string | null;
+            /** @description Its name (`MongoDB`). */
+            name: string;
+            /** @description The marketplace entry (`mongodb`). */
+            slug: string;
+        };
+        /** @description The marketplace's database servers that are installed or run by some account. */
+        AdminDbServerList: {
+            /** @description By name. */
+            servers: components["schemas"]["AdminDbServer"][];
         };
         /** @description One piece of software as an administrator sees it. */
         AdminSoftwareView: {
@@ -13532,6 +13688,51 @@ export interface operations {
             };
         };
     };
+    adminListDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `mysql` (MariaDB, the default) or `postgres`. */
+                engine: string | null;
+                /** @description Only those whose name or account contains this. */
+                search: string | null;
+                /** @description How many (1..=1000, default 500). */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The databases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminDatabaseList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.databases.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `invalid_engine` or `invalid_limit` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminBiggestDatabases: {
         parameters: {
             query?: never;
@@ -13595,6 +13796,110 @@ export interface operations {
             };
             /** @description `permission_denied` (needs admin.databases.read) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListDatabaseServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The servers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminDbServerList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.databases.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDatabaseStudio: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Database id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioRequest"];
+            };
+        };
+        responses: {
+            /** @description The answer (a request the server refused is a `type: error` answer) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioResult"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.databases.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such database */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `web_client_unavailable`, `database_not_ready` or `tenant_not_running` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many requests in a short time */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_unavailable` or `node_busy` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
