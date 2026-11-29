@@ -440,7 +440,11 @@ impl ControlConfig {
     pub fn load_from(path: &Path) -> Result<Self, ConfigError> {
         let config: Self = Figment::from(Serialized::defaults(Self::default()))
             .merge(Toml::file(path))
-            .merge(Env::prefixed("BUILTPANEL_").ignore(&["CONFIG"]).split("__"))
+            .merge(
+                Env::prefixed("BUILTPANEL_")
+                    .filter(|key| is_config_key(key.as_str()))
+                    .split("__"),
+            )
             .extract()
             .map_err(describe_figment_error)?;
         config.validate()?;
@@ -716,6 +720,31 @@ impl ControlConfig {
     }
 }
 
+/// The top-level keys of [`ControlConfig`]: only `BUILTPANEL_` variables under one of them are
+/// configuration. Others with the same prefix belong to other programs (the update service's
+/// `BUILTPANEL_DEPLOY_STATE`, the license authority's `BUILTPANEL_LA_*`, `BUILTPANEL_CONFIG` itself)
+/// and are left alone. A misspelt key below a known one is still an error.
+const CONFIG_KEYS: &[&str] = &[
+    "listen",
+    "trusted_proxies",
+    "log",
+    "database",
+    "redis",
+    "auth",
+    "secrets",
+    "agent",
+    "pki",
+    "dns",
+    "license",
+    "imports",
+    "metrics",
+];
+
+fn is_config_key(key: &str) -> bool {
+    let first = key.split("__").next().unwrap_or_default();
+    CONFIG_KEYS.iter().any(|k| first.eq_ignore_ascii_case(k))
+}
+
 /// Turns figment's error chain into one line per problem:
 /// `` `database.max_connections`: invalid type: found string "lots", expected u32 (from `BUILTPANEL_` environment variable(s)) ``.
 /// Key paths come from figment; the `default` profile prefix is dropped.
@@ -804,6 +833,26 @@ mod tests {
 
     fn load(jail: &Jail) -> Result<ControlConfig, ConfigError> {
         ControlConfig::load_from(&jail.directory().join("control.toml"))
+    }
+
+    #[test]
+    fn other_programs_variables_are_left_alone_but_typos_are_not() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            // What the update service and the license authority set (seen on a real update).
+            jail.set_env("BUILTPANEL_DEPLOY_STATE", "/var/lib/builtpanel-deploy/work");
+            jail.set_env("BUILTPANEL_RELEASE_KEYS", "/etc/builtpanel/keys.txt");
+            jail.set_env("BUILTPANEL_LA_LISTEN", "127.0.0.1:9100");
+            jail.set_env("BUILTPANEL_DATABASE__MAX_CONNECTIONS", "20");
+            let cfg = load(jail).expect("foreign variables are ignored");
+            assert_eq!(cfg.database.max_connections, 20);
+            jail.set_env("BUILTPANEL_DATABASE__MAX_CONECTIONS", "20");
+            assert!(
+                load(jail).is_err(),
+                "a misspelt key of a known section still fails"
+            );
+            Ok(())
+        });
     }
 
     #[test]
