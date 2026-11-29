@@ -104,11 +104,12 @@ export function AppShell({ title, navItems, headerActions, banner, children }: A
       <div className="flex">
         {/* Sidebar */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 w-64 transform border-r bg-card p-4 transition-transform duration-200 ease-in-out md:static md:translate-x-0 ${
-            sidebarOpen ? "translate-x-0" : "-translate-x-0 hidden md:block"
+          className={`fixed inset-y-0 left-0 z-40 w-64 transform flex-col border-r bg-card p-4 transition-transform duration-200 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 ${
+            sidebarOpen ? "flex translate-x-0" : "-translate-x-0 hidden md:flex"
           }`}
+          data-testid="app-sidebar"
         >
-          <div className="hidden md:flex items-center gap-2 px-2 py-4 border-b">
+          <div className="hidden md:flex shrink-0 items-center gap-2 px-2 py-4 border-b">
             {session?.branding?.logoUrl ? (
               <img src={session.branding.logoUrl} alt="Logo" className="h-6 w-auto object-contain" />
             ) : (
@@ -119,7 +120,8 @@ export function AppShell({ title, navItems, headerActions, banner, children }: A
             </span>
           </div>
 
-          <div className="py-4">
+          {/* The menu scrolls on its own; the account stays below it, never on top of it. */}
+          <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <nav className="space-y-1">
               {items.map((item) => (
                 <a
@@ -135,7 +137,7 @@ export function AppShell({ title, navItems, headerActions, banner, children }: A
           </div>
 
           {session?.user && (
-            <div className="absolute bottom-4 left-4 right-4 border-t pt-4">
+            <div className="shrink-0 border-t pt-4" data-testid="sidebar-account">
               <div className="flex items-center justify-between px-2 py-1">
                 <div className="flex items-center gap-3 overflow-hidden">
                   <div className="h-8 w-8 rounded-full bg-primary/20 flex items-center justify-center text-primary font-bold text-xs shrink-0">
