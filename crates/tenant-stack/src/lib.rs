@@ -49,6 +49,9 @@ pub enum Role {
     Db,
     /// The node's phpMyAdmin (not part of a tenant's stack).
     Pma,
+    /// A tenant's database studio, Tabularis web with its database drivers (not part of the
+    /// default stack; started when the studio is opened).
+    Studio,
     /// The node's PostgreSQL server (not part of a tenant's stack; T07.12).
     Pg,
     /// The node's mail server (not part of a tenant's stack; T13.02).
@@ -120,6 +123,7 @@ impl Role {
             Self::Php => "php",
             Self::Db => "db",
             Self::Pma => "pma",
+            Self::Studio => "studio",
             Self::Pg => "pg",
             Self::Mail => "mail",
             Self::Webmail => "webmail",
@@ -809,6 +813,7 @@ pub fn render(tenant: &Tenant<'_>, allowlist: &Allowlist) -> Result<Stack, Stack
             // The database server is the node's, not a tenant's.
             Role::Db
             | Role::Pma
+            | Role::Studio
             | Role::Pg
             | Role::Mail
             | Role::Webmail

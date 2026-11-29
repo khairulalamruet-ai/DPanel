@@ -77,6 +77,15 @@ reference = "phpmyadmin@sha256:e4b3eb5305cd42d21512bb55def2bab52625d56df927ad4ee
 tag       = "5.2-apache"
 note      = "phpMyAdmin 5.2.3 (Apache), the node's one database browser; clients reach it through single sign-on only"
 
+# The database studio (Tabularis web, Apache-2.0), one per account, opened through single
+# sign-on only. Our image (deploy/images/studio) adds the Tabularis database drivers we may ship;
+# deploy/images/studio/refresh.py finds the newest official release and driver versions.
+[[image]]
+role      = "studio"
+reference = "ghcr.io/tabularisdb/tabularis@sha256:5a8526473c2cfbec0ac1e1196952e69db34160aeda014609d121f2ebf7f0d7cd"
+tag       = "0.34.0"
+note      = "Tabularis 0.34.0 web server (Debian slim, user 10001): the database studio"
+
 [[image]]
 role      = "sftp"
 reference = "drakkan/sftpgo@sha256:484f430b2115ec8e015644b1a5e54a5f5b8568f883cb5146e9043885f691d8f7"

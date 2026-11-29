@@ -1,0 +1,388 @@
+# The Tabularis database drivers (written by refresh.py; do not edit by hand).
+# bundle = true: the studio image carries it (checked against its SHA-256).
+# bundle = false: listed with the reason; nothing is dropped silently.
+
+[[driver]]
+id = "bigquery"
+name = "BigQuery"
+engine = "bigquery"
+version = "0.2.1"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-bigquery-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-bigquery-plugin/releases/download/v0.2.1/bigquery-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "6dd423dbd8b4e5b701ee02dea546f1ec7358567add75c730e2398158cb85f5b4"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-bigquery-plugin/releases/download/v0.2.1/bigquery-plugin-linux-x64.zip"
+linux_x64_sha256 = "325a90360407801205c4f5182d17ae2f3a738afcc4656d4d65f227653b547ef4"
+
+[[driver]]
+id = "cassandra"
+name = "Cassandra"
+engine = "cassandra"
+version = "0.1.1"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-cassandra-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-cassandra-plugin/releases/download/v0.1.1/tabularis-cassandra-plugin-0.1.1-linux-arm64.zip"
+linux_arm64_sha256 = "70167000aae3c401587137ee9e3a7db858a0b737980be51750fe1f1f53c940bb"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-cassandra-plugin/releases/download/v0.1.1/tabularis-cassandra-plugin-0.1.1-linux-x64.zip"
+linux_x64_sha256 = "53ddcb303191d9fea51fab5e540114e8f3c73b655f0d6438768cd73c000e637c"
+
+[[driver]]
+id = "clickhouse"
+name = "ClickHouse"
+engine = "clickhouse"
+version = "0.2.4"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-clickhouse-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-clickhouse-plugin/releases/download/v0.2.4/clickhouse-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "79bc44f277341b6e7042fb578dce16e4b66118577ca80e5779c7f427ebadb9a8"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-clickhouse-plugin/releases/download/v0.2.4/clickhouse-plugin-linux-x64.zip"
+linux_x64_sha256 = "9cca29214fde6ac06c52ecd486522fa57aef83462cee638026f11e98732d65e0"
+
+[[driver]]
+id = "cloudflare-d1"
+name = "Cloudflare D1"
+engine = "d1"
+version = "1.0.1"
+license = "MIT"
+repository = "https://github.com/josejorge/tabularis_cloudflare_d1_plugin"
+bundle = true
+linux_arm64_url = "https://github.com/josejorge/tabularis_cloudflare_d1_plugin/releases/download/v1.0.1/cloudflare-d1-linux-arm64-1.0.1.zip"
+linux_arm64_sha256 = "6272b0a36d4f91792c20c564c5a58f10e4216b65a3a8829770edeee36460fda2"
+linux_x64_url = "https://github.com/josejorge/tabularis_cloudflare_d1_plugin/releases/download/v1.0.1/cloudflare-d1-linux-x64-1.0.1.zip"
+linux_x64_sha256 = "c4d7d66fbdc1f7585e9cb4384db3a98eb80ef3d7475d4f166768339f5d1d9ffd"
+
+[[driver]]
+id = "cockroachdb"
+name = "CockroachDB"
+engine = "cockroachdb"
+version = "0.1.0-alpha.3"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-cockroachdb-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-cockroachdb-plugin/releases/download/v0.1.0-alpha.3/cockroachdb-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "2488380080edafec65b562f52691ecaf5d5d3748725d360bfdc4caa9c8162b4c"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-cockroachdb-plugin/releases/download/v0.1.0-alpha.3/cockroachdb-plugin-linux-x64.zip"
+linux_x64_sha256 = "3d820187b01d5ffa1bf7a9281e910cf4ba3d64cf0094bbefd7dc0522927c039c"
+
+[[driver]]
+id = "csv"
+name = "CSV"
+engine = "csv"
+version = "1.0.5"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-csv-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+
+[[driver]]
+id = "dameng"
+name = "dameng"
+engine = "dameng"
+version = "1.0.1"
+license = "Apache-2.0"
+repository = "https://github.com/haos666/tabularis-dameng-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/haos666/tabularis-dameng-plugin/releases/download/v1.0.1/tabularis-dameng-plugin-1.0.1-linux-arm64.zip"
+linux_arm64_sha256 = "4a5b921d9cd1bef0c3f22f319b906d4fe911f153e55b5e44e81d6a82e08d1a45"
+linux_x64_url = "https://github.com/haos666/tabularis-dameng-plugin/releases/download/v1.0.1/tabularis-dameng-plugin-1.0.1-linux-x64.zip"
+linux_x64_sha256 = "4a5b921d9cd1bef0c3f22f319b906d4fe911f153e55b5e44e81d6a82e08d1a45"
+
+[[driver]]
+id = "db2"
+name = "Db2"
+engine = "db2"
+version = "0.1.2"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-db2-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-db2-plugin/releases/download/v0.1.2/db2-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "1b24a579f1a7f58433888994c3f0ef93d48bc7e79e9afe81d75ca7a50d21454f"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-db2-plugin/releases/download/v0.1.2/db2-plugin-linux-x64.zip"
+linux_x64_sha256 = "0c270fcf53e9fddd47c809551b17b90b21b1c8e5d252247c2a5f0a4b2ae14d3b"
+
+[[driver]]
+id = "duckdb"
+name = "DuckDB"
+engine = "duckdb"
+version = "0.3.0"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-duckdb-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-duckdb-plugin/releases/download/v0.3.0/duckdb-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "d211dc0eaa6ae4a038bdefc81eae249fd386a78ced6f244525dcc53b14ead71c"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-duckdb-plugin/releases/download/v0.3.0/duckdb-plugin-linux-x64.zip"
+linux_x64_sha256 = "1e612a1e5a63cdc2657d951759b6bec2e82fc996346c20cde64d87cdf006003e"
+
+[[driver]]
+id = "dynamodb"
+name = "DynamoDB"
+engine = "dynamodb"
+version = "0.1.11"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-dynamodb-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-dynamodb-plugin/releases/download/v0.1.11/dynamodb-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "aed259a39be91d50a8cb938f019cd8cd099e2c84004272a0adf47528571a49e4"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-dynamodb-plugin/releases/download/v0.1.11/dynamodb-plugin-linux-x64.zip"
+linux_x64_sha256 = "bebac2d7f351450317676e137d8ce7f45171b1df88a93850e158b277ac8eb47d"
+
+[[driver]]
+id = "elasticsearch"
+name = "Elasticsearch"
+engine = "elasticsearch"
+version = "0.1.7"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-elasticsearch-plugin"
+bundle = true
+linux_x64_url = "https://github.com/TabularisDB/tabularis-elasticsearch-plugin/releases/download/v0.1.7/elasticsearch-plugin-linux-x64.zip"
+linux_x64_sha256 = "499e1234fc42b7aee1e62f3cec7728975e9663aac07bdf18dc69af21562dffc3"
+
+[[driver]]
+id = "firebird"
+name = "firebird"
+engine = "firebird"
+version = "1.0.0"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-firebird-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-firebird-plugin/releases/download/v1.0.0/firebird-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "22eb434243b01e809f448f58defbd82e9571ede154a6cd2fb02ed5dcb1251d10"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-firebird-plugin/releases/download/v1.0.0/firebird-plugin-linux-x64.zip"
+linux_x64_sha256 = "17ec161eb66a702621bd88602c0cec9c6a22d8c770ed390f23f9362f905fc0f9"
+
+[[driver]]
+id = "firestore"
+name = "firestore"
+engine = "firestore"
+version = "0.5.0"
+license = "Apache-2.0"
+repository = "https://codeberg.org/NewtTheWolf/firestore-tabularis"
+bundle = true
+linux_arm64_url = "https://codeberg.org/NewtTheWolf/firestore-tabularis/releases/download/v0.5.0/firestore-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "a8190fb1b5c720f62d409ed22e8f581298ee80538c090c9cbdf35f9fddfddd48"
+linux_x64_url = "https://codeberg.org/NewtTheWolf/firestore-tabularis/releases/download/v0.5.0/firestore-plugin-linux-x64.zip"
+linux_x64_sha256 = "98bb44eab6203d5c937ed3504b6be7a63244b0829c2aa538887d9b1af4f57806"
+
+[[driver]]
+id = "google-sheets"
+name = "Google Sheets"
+engine = "google-sheets"
+version = "0.3.1"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-google-sheets-plugin"
+bundle = false
+reason = "its newest release has no Linux build that can be downloaded"
+
+[[driver]]
+id = "hackernews"
+name = "Hacker News"
+engine = "hackernews"
+version = "0.1.3"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-hackernews-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-hackernews-plugin/releases/download/v0.1.3/hackernews-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "f3cd24ea67f36c54a8ba6adf48cbe6b8aeeda015b8f7e1e1b20004eed59202aa"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-hackernews-plugin/releases/download/v0.1.3/hackernews-plugin-linux-x64.zip"
+linux_x64_sha256 = "07e227b77bbb583bc0a16739296776f756b54e9543c5e6ecf8e1e1630a1144b4"
+
+[[driver]]
+id = "harper"
+name = "Harper"
+engine = "harper"
+version = "0.1.3"
+license = "Apache-2.0"
+repository = "https://github.com/HarperFast/tabularis-harper-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/HarperFast/tabularis-harper-plugin/releases/download/v0.1.3/harper-linux-arm64.zip"
+linux_arm64_sha256 = "ee810a45858bebf06a7c82964dbece4c99b5e7197799726f37f62b8bd7481206"
+linux_x64_url = "https://github.com/HarperFast/tabularis-harper-plugin/releases/download/v0.1.3/harper-linux-x64.zip"
+linux_x64_sha256 = "a2c75e77637d0c0ea7f427dba2fdbf42b5e4ebbb1bba35574ce80a950a83f3ce"
+
+[[driver]]
+id = "informix"
+name = "IBM Informix"
+engine = "informix"
+version = "0.1.4"
+license = "Apache-2.0"
+repository = "https://github.com/danielnuld/tabularis-informix-plugin"
+bundle = true
+linux_x64_url = "https://github.com/danielnuld/tabularis-informix-plugin/releases/download/v0.1.4/tabularis-informix-plugin-linux-x64-v0.1.4.zip"
+linux_x64_sha256 = "9af1d7dd5f5e6fae966c849eeae26fb1488cd608823dc65cf5c0b691dfab0be0"
+linux_arm64_url = "https://github.com/danielnuld/tabularis-informix-plugin/releases/download/v0.1.4/tabularis-informix-plugin-linux-arm64-v0.1.4.zip"
+linux_arm64_sha256 = "2ecb62a92e5a91846f71d065f12474c865e4b21edd72ec824d39c0f80f143350"
+
+[[driver]]
+id = "libsql"
+name = "libSQL"
+engine = "libsql"
+version = "1.0.3"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-libsql-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-libsql-plugin/releases/download/v1.0.3/libsql-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "64c63226911c21cc59eb8a22c38af4e2fac18779b3eb668b57f93277bb8add64"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-libsql-plugin/releases/download/v1.0.3/libsql-plugin-linux-x64.zip"
+linux_x64_sha256 = "6133b5ee026cf48ae28cd09caa0f646654f37c580df86da2343f8ec8feeaebfa"
+
+[[driver]]
+id = "meilisearch"
+name = "meilisearch"
+engine = "meilisearch"
+version = "0.1.2"
+license = "Apache-2.0"
+repository = "https://github.com/NewtTheWolf/meilisearch-tabularis"
+bundle = true
+linux_arm64_url = "https://github.com/NewtTheWolf/meilisearch-tabularis/releases/download/v0.1.2/meilisearch-linux-arm64.zip"
+linux_arm64_sha256 = "f4773e00da20c46b34a8026c5e44a2070ff12f0d25cceece7de8bd2a1a829de2"
+linux_x64_url = "https://github.com/NewtTheWolf/meilisearch-tabularis/releases/download/v0.1.2/meilisearch-linux-x64.zip"
+linux_x64_sha256 = "4edcaf24b95638b3168695c666008301e8fe3a5299101fd6da11d110349bec42"
+
+[[driver]]
+id = "mongodb"
+name = "mongodb"
+engine = "mongodb"
+version = "0.1.1"
+license = "Apache-2.0"
+repository = "https://github.com/danielnuld/tabularis-mongodb-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/danielnuld/tabularis-mongodb-plugin/releases/download/v0.1.1/tabularis-mongodb-plugin-linux-arm64-v0.1.1.zip"
+linux_arm64_sha256 = "900ced8827f94a5309ccfa044b4e2e8400ca70167d8bdce5c06f73f2b2fef26d"
+linux_x64_url = "https://github.com/danielnuld/tabularis-mongodb-plugin/releases/download/v0.1.1/tabularis-mongodb-plugin-linux-x64-v0.1.1.zip"
+linux_x64_sha256 = "7689afea5e34b29e8bae41ff3aa9a25988b29517d476d377bb76875e368b8282"
+
+[[driver]]
+id = "mongodb-atlas"
+name = "MongoDB Atlas"
+engine = "mongodb"
+version = "0.2.1"
+license = ""
+repository = "https://github.com/TabularisDB/tabularis-mongodb-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-mongodb-plugin/releases/download/v0.2.1/mongodb-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "72142397072d8a153335e7168ee58bae0b4295d2268e1efc2e63049d9f067b9f"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-mongodb-plugin/releases/download/v0.2.1/mongodb-plugin-linux-x64.zip"
+linux_x64_sha256 = "41458c3c9e5a96efb54c43baed703a5b5a3a956b97ff1e5eb6d7923263224f8a"
+
+[[driver]]
+id = "opensearch"
+name = "OpenSearch"
+engine = "opensearch"
+version = "0.1.1"
+license = "Apache-2.0"
+repository = "https://github.com/Xrondev/tabularis-opensearch-plugin-go"
+bundle = true
+linux_arm64_url = "https://github.com/Xrondev/tabularis-opensearch-plugin-go/releases/download/v0.1.1/opensearch-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "b6273e02cd14ef9ae9861fb4c1eadb98d2a74d5995799882f2e009f5a57973f4"
+linux_x64_url = "https://github.com/Xrondev/tabularis-opensearch-plugin-go/releases/download/v0.1.1/opensearch-plugin-linux-x64.zip"
+linux_x64_sha256 = "a704653a1167384dc6276c85411afa6627b72997780589b26f27f7fe21e265a7"
+
+[[driver]]
+id = "oracle"
+name = "Oracle"
+engine = "oracle"
+version = "0.1.3"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-oracle-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-oracle-plugin/releases/download/v0.1.3/oracle-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "41c1e169faba84f2009cf66534959cb6b2ed5447cbc154943986f5be48ed768d"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-oracle-plugin/releases/download/v0.1.3/oracle-plugin-linux-x64.zip"
+linux_x64_sha256 = "065bef45f7ca39f1c88a46bfd47b98bfa195b3fafda696e6c0bdf650e7bc323b"
+
+[[driver]]
+id = "postgresql"
+name = "PostgreSQL"
+engine = "postgresql"
+version = "1.0.0-rc.14"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-postgresql-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/v1.0.0-rc.14/postgresql-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "20875cc62fd5ff4e5c5c4eaf846cede6586da4bee791a09f7f821b5574a253d4"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/v1.0.0-rc.14/postgresql-plugin-linux-x64.zip"
+linux_x64_sha256 = "d7223e4b6ffcd303de21127efb215df20b8d821bd3849837542b3485e3712e30"
+
+[[driver]]
+id = "redis"
+name = "Redis (Go)"
+engine = "redis"
+version = "0.4.1"
+license = "MIT"
+repository = "https://github.com/gzamboni/tabularis-redis-plugin-go"
+bundle = true
+linux_x64_url = "https://github.com/gzamboni/tabularis-redis-plugin-go/releases/download/v0.4.1/tabularis-redis-plugin-go-linux-amd64.zip"
+linux_x64_sha256 = "d43d93ad44069d5c25094b53b96fc4d13af7ee2c0e0c209b5d467446e0d88d08"
+linux_arm64_url = "https://github.com/gzamboni/tabularis-redis-plugin-go/releases/download/v0.4.1/tabularis-redis-plugin-go-linux-arm64.zip"
+linux_arm64_sha256 = "bcf2d043a813283a04a72f51345194e7917465d7de171ae9bbb62593ada1cfac"
+
+[[driver]]
+id = "redis-rust"
+name = "Redis (Rust)"
+engine = "redis"
+version = "0.2.0"
+license = ""
+repository = "https://github.com/nicholas-papachriston/tabularis-redis-plugin"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"
+linux_x64_url = "https://github.com/nicholas-papachriston/tabularis-redis-plugin/releases/download/v0.2.0/redis-plugin-rust-linux-x64.zip"
+linux_x64_sha256 = "3b8ddfb58b5af3bbee6c9ecc3fb6426116316e0cd4fc34b96b127bfa26ab86c6"
+linux_arm64_url = "https://github.com/nicholas-papachriston/tabularis-redis-plugin/releases/download/v0.2.0/redis-plugin-rust-linux-arm64.zip"
+linux_arm64_sha256 = "892dba1175538ef59f893ce02dc1aa9187f1cdbecb414bce8cdc50b8b1de6f2f"
+
+[[driver]]
+id = "sqlserver"
+name = "SQL Server"
+engine = "sqlserver"
+version = "1.0.2"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-sqlserver-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-sqlserver-plugin/releases/download/v1.0.2/sqlserver-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "4cccd8f00cdfd3220322545f1e2ae0e967af1c1c83cfc4537a11259eca06ca34"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-sqlserver-plugin/releases/download/v1.0.2/sqlserver-plugin-linux-x64.zip"
+linux_x64_sha256 = "a7e7989c61db2d2222290d34af2be1b073132696a1580b40ed11e327a5fa4b6a"
+
+[[driver]]
+id = "surrealdb"
+name = "SurrealDB"
+engine = "surrealdb"
+version = "0.1.3"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-surrealdb-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-surrealdb-plugin/releases/download/v0.1.3/surrealdb-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "10c1a49a725d85118bbcfd0281f09dd8e38ac1a3e86f9d915ed7d7d2586f0eb7"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-surrealdb-plugin/releases/download/v0.1.3/surrealdb-plugin-linux-x64.zip"
+linux_x64_sha256 = "d18e990ffe74a23b020b201665a4a315ee46cc7be315e4da14d8962c91b3602d"
+
+[[driver]]
+id = "trino"
+name = "Trino"
+engine = "trino"
+version = "0.1.15"
+license = "Apache-2.0"
+repository = "https://github.com/TabularisDB/tabularis-trino-plugin"
+bundle = true
+linux_arm64_url = "https://github.com/TabularisDB/tabularis-trino-plugin/releases/download/v0.1.15/trino-plugin-linux-arm64.zip"
+linux_arm64_sha256 = "2c67825c7e408a7ec9f48b681a362fa153c22c50cd4391b452cfe96b7a3e75ac"
+linux_x64_url = "https://github.com/TabularisDB/tabularis-trino-plugin/releases/download/v0.1.15/trino-plugin-linux-x64.zip"
+linux_x64_sha256 = "e08cc930bd21a40bea886c18139907a86192658b5ec07303bd42bffaf08b4b7d"
+
+[[driver]]
+id = "tubularis-d1"
+name = "Cloudflare D1 (HTTP API)"
+engine = "d1"
+version = "0.4.0"
+license = ""
+repository = "https://github.com/GabrielMalava/cloudflare-tabularis"
+bundle = false
+reason = "the plugin has no license, so we may not ship it; the node fetches it from the Tabularis registry itself"

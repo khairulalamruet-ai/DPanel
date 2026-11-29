@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        role: [web, db, pma, sftp]
+        role: [web, db, pma, sftp, studio]
     steps:
       - uses: actions/checkout@v7
       - name: The official image this role is built from
@@ -112,6 +112,19 @@ jobs:
       - name: Digest to pin
         run: |
           echo "${{ matrix.role }} ghcr.io/${{ github.repository_owner }}/builtpanel-${{ matrix.role }}@${{ steps.push.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  # The database studio follows the newest Tabularis and the newest release of every driver:
+  # this fails (and so shows up) when refresh.py would pin something newer than what is in
+  # deploy/images/studio/plugins.toml and deploy/stack/images.toml.
+  studio-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Newer Tabularis or drivers
+        run: |
+          python3 deploy/images/studio/refresh.py --check | tee /tmp/refresh.txt
+          pinned=$(python3 -c "import tomllib;print(next(i['reference'] for i in tomllib.load(open('deploy/stack/images.toml','rb'))['image'] if i['role']=='studio'))")
+          grep -q "= ${pinned}$" /tmp/refresh.txt || { echo "a newer Tabularis image: run refresh.py and pin it" >&2; exit 1; }
 
   caddy-waf:
     runs-on: ubuntu-latest
