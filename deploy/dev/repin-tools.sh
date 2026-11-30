@@ -12,14 +12,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 - "${1:-}" <<'PY'
-import hashlib, json, re, sys, urllib.request
+import hashlib, json, os, re, sys, urllib.request
 check = sys.argv[1] == "--check"
 path = "deploy/install.sh"
 text = open(path).read()
 behind = False
 
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "builtpanel-repin"})
+    headers = {"User-Agent": "builtpanel-repin"}
+    # Without a token the GitHub API allows 60 calls an hour per address, which shared CI runners
+    # use up; the workflow's own token (GITHUB_TOKEN) lifts that. It goes to api.github.com only.
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    req = urllib.request.Request(url, headers=headers)
+    if token and url.startswith("https://api.github.com/"):
+        # Not passed on when the answer redirects elsewhere.
+        req.add_unredirected_header("Authorization", "Bearer " + token)
     return urllib.request.urlopen(req, timeout=120)
 
 def sha256(url):

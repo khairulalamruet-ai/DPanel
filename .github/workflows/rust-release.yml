@@ -38,6 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: deploy/dev/repin-tools.sh
+        env:
+          # The GitHub API's limit for calls without a token is shared by every job on the runner's address.
+          GITHUB_TOKEN: ${{ github.token }}
       - run: bash -n deploy/install.sh && git diff --stat -- deploy/install.sh
       - uses: actions/upload-artifact@v7
         with:
