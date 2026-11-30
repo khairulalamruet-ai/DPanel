@@ -329,6 +329,13 @@ fn run_command(state_dir: PathBuf, stream_url: Option<String>) -> ExitCode {
             tokio::spawn(builtpanel_node_agent::ops::pma::sweep_forever(
                 context.clone(),
             ));
+            // The database studio: its temporary accounts and links, and its sign-in gate.
+            tokio::spawn(builtpanel_node_agent::ops::tabularis::sweep_forever(
+                context.clone(),
+            ));
+            tokio::spawn(builtpanel_node_agent::studiogate::serve_forever(
+                context.vhosts_root.clone(),
+            ));
             // The accounts' cron jobs (T10.02).
             tokio::spawn(builtpanel_node_agent::ops::cron::run_forever(context));
         }

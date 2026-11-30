@@ -50,6 +50,37 @@
         "bn": "একটি phpMyAdmin sign-in কত মিনিট চলবে; তারপর এর অস্থায়ী ডাটাবেস অ্যাকাউন্ট মুছে যায়।"
       }
     },
+    "studio_host": {
+      "type": "string",
+      "title": "Database studio address",
+      "default": "",
+      "maxLength": 253,
+      "x-scope": "global",
+      "x-title": {
+        "en": "Database studio address",
+        "bn": "ডাটাবেস স্টুডিওর ঠিকানা"
+      },
+      "x-description": {
+        "en": "The host name the database studio (Tabularis) is served under on every node (studio.example.com); each account's studio is at https://<this name>/<account>/. Its DNS record must point at the nodes' web servers. Empty turns the studio off.",
+        "bn": "প্রতিটি নোডে যে host name-এ ডাটাবেস স্টুডিও (Tabularis) চলবে (studio.example.com); প্রতিটি অ্যাকাউন্টের স্টুডিও https://<এই নাম>/<অ্যাকাউন্ট>/-এ। এর DNS record নোডের web server-এ যেতে হবে। ফাঁকা থাকলে স্টুডিও বন্ধ।"
+      }
+    },
+    "studio_session_minutes": {
+      "type": "integer",
+      "title": "Database studio session (minutes)",
+      "default": 120,
+      "minimum": 5,
+      "maximum": 720,
+      "x-scope": "global",
+      "x-title": {
+        "en": "Database studio session (minutes)",
+        "bn": "ডাটাবেস স্টুডিও session (মিনিট)"
+      },
+      "x-description": {
+        "en": "How long a database studio sign-in lasts; then its temporary database accounts are removed.",
+        "bn": "ডাটাবেস স্টুডিওর একটি sign-in কতক্ষণ থাকবে; তারপর এর সাময়িক database account মুছে যায়।"
+      }
+    },
     "max_export_mb": {
       "type": "integer",
       "title": "Biggest SQL export (MB)",

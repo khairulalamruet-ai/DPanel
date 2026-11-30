@@ -4,7 +4,7 @@ import { Badge, Button, Input, Table, TableBody, TableCell, TableHead, TableHead
 import { apiFetch } from "@builtpanel/api";
 import { useTranslation } from "@builtpanel/i18n";
 import { formatBytes } from "./api";
-import { DatabaseStudio } from "./studio";
+import { DatabaseStudio, adminStudioLink, openTabularis } from "./studio";
 
 /** `AdminDatabase`. */
 export interface AdminDatabase {
@@ -169,6 +169,18 @@ function SqlTab({ engine, onOpen }: { engine: "mysql" | "postgres"; onOpen: (db:
     </TableHead>
   );
 
+  const [opening, setOpening] = useState<string | null>(null);
+  const studio = async (d: AdminDatabase) => {
+    setOpening(d.id);
+    try {
+      await openTabularis(adminStudioLink(d.id));
+    } catch (err: any) {
+      toast({ title: err?.message || t("adminDatabases.studioFailed", "The studio could not be opened."), variant: "destructive" });
+    } finally {
+      setOpening(null);
+    }
+  };
+
   const copy = async (name: string) => {
     setMenu(null);
     try {
@@ -257,12 +269,12 @@ function SqlTab({ engine, onOpen }: { engine: "mysql" | "postgres"; onOpen: (db:
                       variant="ghost"
                       size="sm"
                       className="h-8 text-primary"
-                      disabled={d.status !== "ready"}
-                      onClick={() => onOpen(d)}
+                      disabled={d.status !== "ready" || opening === d.id}
+                      onClick={() => void studio(d)}
                       data-testid={`db-studio-${d.name}`}
-                      title={t("adminDatabases.studioHint", "Browse tables, edit rows and run SQL in the browser")}
+                      title={t("adminDatabases.studioHint", "Open the account's database studio (Tabularis) in a new tab, signed in")}
                     >
-                      <Table2 className="mr-1.5 h-4 w-4" />
+                      {opening === d.id ? <RefreshCw className="mr-1.5 h-4 w-4 animate-spin" /> : <Table2 className="mr-1.5 h-4 w-4" />}
                       {t("adminDatabases.studio", "Studio")}
                     </Button>
                     <Button
@@ -278,6 +290,20 @@ function SqlTab({ engine, onOpen }: { engine: "mysql" | "postgres"; onOpen: (db:
                     </Button>
                     {menu === d.id && (
                       <div role="menu" className="absolute right-0 top-9 z-20 w-48 rounded-md border bg-popover p-1 text-left text-sm shadow-md">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 hover:bg-muted disabled:opacity-50"
+                          disabled={d.status !== "ready"}
+                          onClick={() => {
+                            setMenu(null);
+                            onOpen(d);
+                          }}
+                          data-testid={`db-quick-${d.name}`}
+                        >
+                          <Table2 className="h-3.5 w-3.5" />
+                          {t("adminDatabases.quickEditor", "Quick table editor")}
+                        </button>
                         <button
                           type="button"
                           role="menuitem"

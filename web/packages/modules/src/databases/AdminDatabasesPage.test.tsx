@@ -30,6 +30,7 @@ vi.mock("@builtpanel/api", () => ({
         ],
       };
     if (url.endsWith("/studio")) return { type: "tables", tables: [{ name: "posts", kind: "table", rows: 3, size_bytes: 16384 }] };
+    if (url.endsWith("/studio-link")) return { url: "https://studio.example.com/alice/?bpsignon=t0k", expires_at: "2026-12-01T00:00:00Z" };
     throw new Error(`unexpected ${url}`);
   }),
 }));
@@ -71,10 +72,24 @@ describe("Databases (administrator)", () => {
     expect(names[0]).toBe("db-row-bob_shop");
   });
 
-  it("opens a database in the studio through the administrator's endpoint", async () => {
+  it("opens the account's Tabularis studio in a new tab through a one-time link", async () => {
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as any);
     renderPage();
     await waitFor(() => expect(screen.getByTestId("db-studio-alice_blog")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("db-studio-alice_blog"));
+    await waitFor(() => expect(tab.location.href).toBe("https://studio.example.com/alice/?bpsignon=t0k"));
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(calls).toContainEqual({ url: "/api/v1/admin/databases/db_1/studio-link", method: "POST" });
+    open.mockRestore();
+  });
+
+  it("opens a database in the quick table editor through the administrator's endpoint", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("db-more-alice_blog")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("db-more-alice_blog"));
+    fireEvent.click(screen.getByTestId("db-quick-alice_blog"));
     await waitFor(() => expect(screen.getByTestId("database-studio")).toBeInTheDocument());
     await waitFor(() => expect(calls.some((c) => c.url === "/api/v1/admin/databases/db_1/studio" && c.method === "POST")).toBe(true));
   });

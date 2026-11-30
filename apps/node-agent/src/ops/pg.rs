@@ -1188,9 +1188,20 @@ pub async fn drop_db_user(
     let Operation::DropDbUser { name: user, .. } = op else {
         return Err(super::wrong_operation());
     };
-    let who = identifier(&user)?;
-    let conn = connect(&context, "postgres").await?;
-    let existed = role_exists(&conn, &user).await?;
+    let existed = drop_role(&context, &user).await?;
+    Ok(Output::DbUserDropped { existed })
+}
+
+/// Drops a role: what it made in each database goes to that database's `all` role, what it was
+/// given is taken back, its connections end, and it may no longer connect from anywhere.
+/// Returns whether it existed.
+///
+/// # Errors
+/// The server failing.
+pub(super) async fn drop_role(context: &TenantContext, user: &str) -> Result<bool, AgentError> {
+    let who = identifier(user)?;
+    let conn = connect(context, "postgres").await?;
+    let existed = role_exists(&conn, user).await?;
     if existed {
         // What it made in each database goes to that database's `all` role, and what it was
         // given is taken back, or the server will not drop it.
@@ -1206,7 +1217,7 @@ pub async fn drop_db_user(
             .collect();
         conn.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1",
-            &[&user],
+            &[&user.to_owned()],
         )
         .await
         .map_err(|e| sql_error(&e))?;
@@ -1215,7 +1226,7 @@ pub async fn drop_db_user(
                 continue;
             }
             let heir = format!("\"{database}__all\"");
-            let inside = connect(&context, &database).await?;
+            let inside = connect(context, &database).await?;
             if role_exists(&conn, &format!("{database}__all")).await? {
                 run(&inside, &format!("REASSIGN OWNED BY {who} TO {heir}")).await?;
             }
@@ -1223,11 +1234,39 @@ pub async fn drop_db_user(
         }
         run(&conn, &format!("DROP ROLE {who}")).await?;
     }
-    change_hosts(&context, |h| {
-        h.users.remove(&user);
+    change_hosts(context, |h| {
+        h.users.remove(user);
     })
     .await?;
-    Ok(Output::DbUserDropped { existed })
+    Ok(existed)
+}
+
+/// A temporary role for the database studio: it may connect from the tenant's network and has
+/// all rights on these databases of the tenant (through each database's `all` role).
+///
+/// # Errors
+/// The server failing, a database that is not here, or the tenant's network not found.
+pub(super) async fn studio_role(
+    context: &TenantContext,
+    tenant: &TenantUsername,
+    name: &str,
+    password: &str,
+    databases: &[String],
+) -> Result<(), AgentError> {
+    set_user_verifier(context, tenant, name, &verifier(password)?).await?;
+    let who = identifier(name)?;
+    let conn = connect(context, "postgres").await?;
+    for database in databases {
+        if !database_exists(&conn, database).await? {
+            return Err(invalid("a database of the tenant does not exist here"));
+        }
+        run(
+            &conn,
+            &format!("GRANT {} TO {who}", group(database, LEVELS[2])?),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// `set_db_remote_hosts` for PostgreSQL.

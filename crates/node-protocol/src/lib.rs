@@ -2209,6 +2209,42 @@ pub enum Operation {
         /// How long the session lasts, in minutes (5..=720).
         session_minutes: u32,
     },
+    /// Sets (or, with no host, removes) the name the database studio (Tabularis web) is served
+    /// under: the web server routes `https://<host>/<tenant>/` to that tenant's studio, behind
+    /// the agent's sign-in gate. Answered with [`Output::StudioHostSet`].
+    #[serde(rename = "set_studio_host")]
+    SetStudioHost {
+        /// The host name, or none to switch it off.
+        host: Option<String>,
+    },
+    /// Lets one sign-in to a tenant's database studio happen: makes sure the tenant's studio
+    /// container runs, makes temporary database accounts with all rights on the tenant's
+    /// databases, gives the studio those databases as connections it manages (the tenant
+    /// cannot change them) and keeps the sign-in under the SHA-256 of the token the browser
+    /// holds. The accounts are removed when the session's time is up. Answered with
+    /// [`Output::StudioOpened`].
+    #[serde(rename = "open_studio")]
+    OpenStudio {
+        /// The tenant's system name.
+        username: String,
+        /// The studio's host name (the setting `studio_host`): its public address.
+        host: String,
+        /// This sign-in's id.
+        session_id: Uuid,
+        /// SHA-256 of the sign-in token, 64 lower-case hex digits.
+        token_hash: String,
+        /// How long the session lasts, in minutes (5..=720).
+        session_minutes: u32,
+        /// Who signs in (shown in the studio and its audit log): the tenant's name, or
+        /// `admin:<name>` for an administrator.
+        user: String,
+        /// The tenant's MariaDB databases (whole names).
+        #[serde(default)]
+        mysql: Vec<String>,
+        /// The tenant's PostgreSQL databases (whole names).
+        #[serde(default)]
+        postgres: Vec<String>,
+    },
     /// Sets (or, with no host, removes) the name webmail is served under: the web server routes
     /// that name to the node's webmail container. Answered with [`Output::WebmailHostSet`].
     #[serde(rename = "set_webmail_host")]
@@ -3214,6 +3250,8 @@ impl Operation {
         "open_phpmyadmin",
         "set_webmail_host",
         "open_webmail",
+        "set_studio_host",
+        "open_studio",
         "report_import_progress",
         "report_db_sizes",
         "migrate_tenant_databases",
@@ -3366,6 +3404,8 @@ impl Operation {
             Self::SetPhpMyAdminHost { .. } => "set_phpmyadmin_host",
             Self::OpenPhpMyAdmin { .. } => "open_phpmyadmin",
             Self::SetWebmailHost { .. } => "set_webmail_host",
+            Self::SetStudioHost { .. } => "set_studio_host",
+            Self::OpenStudio { .. } => "open_studio",
             Self::OpenWebmail { .. } => "open_webmail",
             Self::ReportImportProgress { .. } => "report_import_progress",
             Self::ReportDbSizes => "report_db_sizes",
@@ -3736,6 +3776,20 @@ pub enum Output {
     PhpMyAdminOpened {
         /// Until when the sign-in link works (Unix seconds).
         link_expires_at: i64,
+    },
+    /// Answer to [`Operation::SetStudioHost`].
+    #[serde(rename = "studio_host_set")]
+    StudioHostSet {
+        /// Whether the web server has the route now.
+        applied: bool,
+    },
+    /// Answer to [`Operation::OpenStudio`].
+    #[serde(rename = "studio_opened")]
+    StudioOpened {
+        /// Until when the sign-in link works (Unix seconds).
+        link_expires_at: i64,
+        /// The path of the tenant's studio under the studio's host (`/alice/`).
+        path: String,
     },
     /// Answer to [`Operation::SetWebmailHost`].
     #[serde(rename = "webmail_host_set")]
@@ -5149,6 +5203,19 @@ mod tests {
                 pid: 2,
                 signal: HostSignal::Terminate,
             },
+            Operation::SetStudioHost {
+                host: Some("studio.example.com".into()),
+            },
+            Operation::OpenStudio {
+                username: "alice".into(),
+                host: "studio.example.com".into(),
+                session_id: Uuid::nil(),
+                token_hash: "a".repeat(64),
+                session_minutes: 60,
+                user: "alice".into(),
+                mysql: vec!["alice_shop".into()],
+                postgres: vec![],
+            },
         ] {
             let wire = serde_json::to_value(&op).unwrap();
             assert_eq!(wire["type"], op.type_name());
@@ -5156,7 +5223,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            108,
+            110,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

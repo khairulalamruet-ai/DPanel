@@ -52,6 +52,7 @@ pub mod sqlimport;
 pub mod sqlsplit;
 pub mod studio;
 mod studio_pg;
+pub mod tabularis;
 pub mod tenant;
 pub mod traffic;
 pub mod transfer;
@@ -374,6 +375,10 @@ impl Registry {
                 let context = context.clone();
                 move |op| studio::studio_op(context.clone(), op)
             });
+            registry.register("open_studio", {
+                let context = context.clone();
+                move |op| tabularis::open_studio(context.clone(), op)
+            });
             registry.register("open_phpmyadmin", {
                 let context = context.clone();
                 move |op| pma::open_phpmyadmin(context.clone(), op)
@@ -530,6 +535,10 @@ impl Registry {
             self.register("set_phpmyadmin_host", {
                 let context = context.clone();
                 move |op| crate::web::set_phpmyadmin_host(context.clone(), op)
+            });
+            self.register("set_studio_host", {
+                let context = context.clone();
+                move |op| crate::web::set_studio_host(context.clone(), op)
             });
             self.register("set_webmail_host", {
                 let context = context.clone();

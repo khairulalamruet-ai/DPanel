@@ -1787,6 +1787,103 @@
         ]
       }
     },
+    "/api/v1/admin/databases/{id}/studio-link": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Open the database studio of the account a database belongs to.",
+        "operationId": "adminOpenStudio",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "A database of the account",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.databases.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such database",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`studio_unavailable` or `tenant_not_running`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ins in a short time",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`studio_failed` or `node_busy`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/dns/nameservers": {
       "get": {
         "tags": [
@@ -17560,6 +17657,83 @@
           },
           "422": {
             "description": "`invalid_db_name`, `db_name_too_long` or `reserved_db_name`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/client/databases/studio-link": {
+      "post": {
+        "tags": [
+          "databases"
+        ],
+        "summary": "Open the account's database studio.",
+        "operationId": "clientOpenStudio",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioLink"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`studio_unavailable` or `tenant_not_running`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ins in a short time",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`studio_failed` (the node could not start it) or `node_busy` (it is not ready yet; try again)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39193,6 +39367,26 @@
           "not_found",
           "too_large"
         ]
+      },
+      "StudioLink": {
+        "type": "object",
+        "description": "A link into the database studio.",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when the link can be opened (RFC 3339, UTC)."
+          },
+          "url": {
+            "type": "string",
+            "description": "Open this address (it works once).",
+            "example": "https://studio.example.com/alice/?bpsignon=..."
+          }
+        }
       },
       "StudioRequest": {
         "oneOf": [

@@ -47,7 +47,7 @@ import { CreateDatabaseUserDialog } from "./CreateDatabaseUserDialog";
 import { ManageGrantsDialog } from "./ManageGrantsDialog";
 import { SqlImportDialog } from "./SqlImportDialog";
 import { RemoteAccessDialog } from "./RemoteAccessDialog";
-import { DatabaseStudio } from "./studio";
+import { CLIENT_STUDIO_LINK, DatabaseStudio, openTabularis } from "./studio";
 import { useTranslation } from "@builtpanel/i18n";
 
 export function ClientDatabasesPage() {
@@ -64,6 +64,7 @@ export function ClientDatabasesPage() {
   const [createUserOpen, setCreateUserOpen] = useState(false);
   const [importDb, setImportDb] = useState<DatabaseItem | null>(null);
   const [studioDb, setStudioDb] = useState<DatabaseItem | null>(null);
+  const [isStudioOpening, setIsStudioOpening] = useState(false);
   const [manageGrantsUser, setManageGrantsUser] = useState<DatabaseUserItem | null>(null);
   const [remoteAccessOpen, setRemoteAccessOpen] = useState(false);
 
@@ -234,6 +235,26 @@ export function ClientDatabasesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* The database studio (Tabularis), signed in, every database of the account in it. */}
+          <Button
+            size="sm"
+            onClick={async () => {
+              setIsStudioOpening(true);
+              try {
+                await openTabularis(CLIENT_STUDIO_LINK);
+              } catch (err: any) {
+                toast({ title: err?.message || t("databases.studioFailed", "The studio could not be opened."), variant: "destructive" });
+              } finally {
+                setIsStudioOpening(false);
+              }
+            }}
+            disabled={isStudioOpening || !databases.some((d) => d.status === "ready")}
+            className="text-xs"
+            data-testid="btn-open-studio"
+          >
+            <Table2 className="h-3.5 w-3.5 mr-1.5" />
+            {isStudioOpening ? t("common.loading") : t("databases.openStudio", "Open Studio")}
+          </Button>
           {/* phpMyAdmin SSO (T07.09) */}
           <Button
             variant="outline"

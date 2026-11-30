@@ -1786,7 +1786,9 @@
       "deleteDbFailed": "Failed to delete database",
       "deleteUserFailed": "Failed to delete database user",
       "ssoFailed": "Failed to launch phpMyAdmin SSO"
-    }
+    },
+    "openStudio": "Open Studio",
+    "studioFailed": "The studio could not be opened."
   },
   "files": {
     "nav": "File Manager",
@@ -3716,7 +3718,7 @@
     "noMatch": "No database matches.",
     "none": "No databases yet.",
     "studio": "Studio",
-    "studioHint": "Browse tables, edit rows and run SQL in the browser",
+    "studioHint": "Open the account's database studio (Tabularis) in a new tab, signed in",
     "more": "More",
     "copied": "Copied {{name}}.",
     "copyName": "Copy name",
@@ -3730,6 +3732,8 @@
     "serverNotInstalled": "Not installed any more: no new customer can install it; these keep running.",
     "serverSearch": "Search by name/owner…",
     "serverNone": "No customer runs {{name}} yet.",
-    "onServer": "Server: {{node}}"
+    "onServer": "Server: {{node}}",
+    "studioFailed": "The studio could not be opened.",
+    "quickEditor": "Quick table editor"
   }
 }

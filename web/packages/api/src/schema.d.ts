@@ -327,6 +327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/databases/{id}/studio-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the database studio of the account a database belongs to. */
+        post: operations["adminOpenStudio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/dns/nameservers": {
         parameters: {
             query?: never;
@@ -3711,6 +3728,23 @@ export interface paths {
         put?: never;
         /** Make a database. */
         post: operations["clientCreateDatabase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/databases/studio-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the account's database studio. */
+        post: operations["clientOpenStudio"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11533,6 +11567,19 @@ export interface components {
          * @enum {string}
          */
         StudioErrorCode: "invalid" | "sql" | "not_found" | "too_large";
+        /** @description A link into the database studio. */
+        StudioLink: {
+            /**
+             * Format: date-time
+             * @description Until when the link can be opened (RFC 3339, UTC).
+             */
+            expires_at: string;
+            /**
+             * @description Open this address (it works once).
+             * @example https://studio.example.com/alice/?bpsignon=...
+             */
+            url: string;
+        };
         /** @description What a studio asks for. */
         StudioRequest: {
             /** @enum {string} */
@@ -13899,6 +13946,77 @@ export interface operations {
                 };
             };
             /** @description `node_unavailable` or `node_busy` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminOpenStudio: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description A database of the account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioLink"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.databases.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such database */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `studio_unavailable` or `tenant_not_running` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many sign-ins in a short time */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `studio_failed` or `node_busy` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -24852,6 +24970,65 @@ export interface operations {
             };
             /** @description `invalid_db_name`, `db_name_too_long` or `reserved_db_name` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientOpenStudio: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioLink"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `studio_unavailable` or `tenant_not_running` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too many sign-ins in a short time */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `studio_failed` (the node could not start it) or `node_busy` (it is not ready yet; try again) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

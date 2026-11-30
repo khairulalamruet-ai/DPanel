@@ -5530,6 +5530,10 @@ Subsystem sftp /usr/lib/openssh/sftp-server
     }),
   ),
   http.post(/\/api\/v1\/admin\/databases\/[^/]+\/studio$/, () => HttpResponse.json({ type: "tables", tables: [] })),
+  // The database studio (Tabularis) sign-in links.
+  http.post(/\/api\/v1\/(admin\/databases\/[^/]+|client\/databases)\/studio-link$/, () =>
+    HttpResponse.json({ url: "https://studio.example.com/demo/?bpsignon=mock", expires_at: new Date(Date.now() + 300000).toISOString() }),
+  ),
 
   // Admin Databases Overview (GET /api/v1/admin/databases/overview)
   // TODO(api:T07.11): Replace with real backend admin databases overview endpoint

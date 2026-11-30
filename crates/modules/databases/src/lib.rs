@@ -11,6 +11,7 @@
 //! | GET | `/api/v1/admin/databases/overview`, `/api/v1/admin/databases/biggest` | `admin.databases.read` |
 //! | GET | `/api/v1/admin/databases`, `/api/v1/admin/databases/servers` | `admin.databases.read` |
 //! | POST | `/api/v1/admin/databases/{id}/studio` | `admin.databases.manage` (see [`studio`]) |
+//! | POST | `/api/v1/client/databases/studio-link`, `/api/v1/admin/databases/{id}/studio-link` | see [`tabularis`] |
 //! | GET, PUT | `/api/v1/client/db-users/{id}/remote-hosts` | the owner; the `db_remote` feature to change |
 //! | POST, GET, PUT | `.../databases/{id}/imports`, `/api/v1/client/imports...` | SQL imports, see [`imports`] |
 //! | POST, GET, DELETE | `.../databases/{id}/exports`, `/api/v1/client/exports...` | SQL exports, see [`exports`] |
@@ -27,6 +28,7 @@ pub mod exports;
 pub mod imports;
 pub mod phpmyadmin;
 pub mod studio;
+pub mod tabularis;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -121,6 +123,7 @@ pub fn client_router() -> Router<DatabasesState> {
         .merge(exports::client_router())
         .merge(phpmyadmin::client_router())
         .merge(studio::client_router())
+        .merge(tabularis::client_router())
 }
 
 /// Routes without a session (the node fetching an SQL dump with its token).
@@ -136,6 +139,7 @@ pub fn admin_router() -> Router<DatabasesState> {
         .route("/api/v1/admin/databases", get(admin_list))
         .route("/api/v1/admin/databases/servers", get(admin_servers))
         .merge(studio::admin_router())
+        .merge(tabularis::admin_router())
 }
 
 fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> AppError {
@@ -1736,7 +1740,7 @@ pub async fn set_remote(
         imports::put_chunk, imports::complete_import, imports::cancel_import,
         exports::start_export, exports::list_exports, exports::get_export,
         exports::make_link, exports::delete_export,
-        phpmyadmin::open_phpmyadmin, studio::studio, studio::admin_studio
+        phpmyadmin::open_phpmyadmin, studio::studio, studio::admin_studio, tabularis::client_link, tabularis::admin_link
     ),
     components(schemas(
         GrantView, DatabaseView, DatabaseList, UserGrantView, DbUserView, DbUserList,
@@ -1744,7 +1748,7 @@ pub async fn set_remote(
         NodeDatabases, DatabaseOverview, BigDatabase, BigDatabaseList, AdminDatabase, AdminDatabaseList,
         AdminDbInstall, AdminDbServer, AdminDbServerList, imports::ImportView, imports::ImportList, imports::StartImport,
         exports::ExportView, exports::ExportList, exports::DownloadLink,
-        phpmyadmin::PhpMyAdminLink,
+        phpmyadmin::PhpMyAdminLink, tabularis::StudioLink,
         builtpanel_node_protocol::studio::StudioRequest, builtpanel_node_protocol::studio::StudioResult,
         builtpanel_node_protocol::studio::Filter, builtpanel_node_protocol::studio::FilterOp,
         builtpanel_node_protocol::studio::Assignment, builtpanel_node_protocol::studio::KeyPart,

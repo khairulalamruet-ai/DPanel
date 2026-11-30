@@ -165,6 +165,10 @@ pub struct WebContext {
     pma_file: PathBuf,
     /// The name webmail is served under (one line), if any.
     webmail_file: PathBuf,
+    /// The name the database studio is served under (one line), if any.
+    studio_file: PathBuf,
+    /// The agent's state folder (where the studio keeps which tenants have one).
+    state_dir: PathBuf,
     agent: ureq::Agent,
     /// Docker, to learn on which loopback port a site's web container is published.
     docker: std::sync::OnceLock<builtpanel_docker_manager::DockerManager>,
@@ -196,6 +200,8 @@ impl WebContext {
             agents_file: state_dir.join("user-agent-blocklist.json"),
             pma_file: state_dir.join("phpmyadmin-host"),
             webmail_file: state_dir.join("webmail-host"),
+            studio_file: state_dir.join("studio-host"),
+            state_dir: state_dir.to_path_buf(),
             agent,
             docker: std::sync::OnceLock::new(),
             busy: Mutex::new(()),
@@ -462,6 +468,92 @@ fn panel_route(site: &PanelSite, upstream: &str) -> Value {
         "handle": [{"handler": "subroute", "routes": routes}],
         "terminal": true
     })
+}
+
+/// The database studio's name as Caddy routes: `https://<host>/<tenant>/…` goes, through the
+/// agent's sign-in gate (a forward-auth check that answers with the user and the tenant's proxy
+/// secret, or turns the visitor away), to that tenant's studio container with the prefix taken
+/// off. Headers a visitor sends that only the gate may set are dropped first. Anything else on
+/// the name is a plain 404. The routes go right after the refused User-Agents (or first), before
+/// every site, so no site can take the name over.
+fn add_studio_routes(config: &mut Value, host: &str, tenants: &[String], gate_port: u16) {
+    let Some(Value::Array(routes)) =
+        config.pointer_mut(&format!("/apps/http/servers/{SERVER}/routes"))
+    else {
+        return;
+    };
+    let mut inner: Vec<Value> = vec![json!({
+        "match": [{"protocol": "http"}],
+        "handle": [{
+            "handler": "static_response",
+            "status_code": 308,
+            "headers": {"Location": ["https://{http.request.host}{http.request.uri}"]}
+        }],
+        "terminal": true
+    })];
+    for tenant in tenants {
+        if builtpanel_domain::TenantUsername::parse(tenant).is_err() {
+            continue;
+        }
+        inner.push(json!({
+            "match": [{"path": [format!("/{tenant}")]}],
+            "handle": [{
+                "handler": "static_response",
+                "status_code": 308,
+                "headers": {"Location": [format!("/{tenant}/")]}
+            }],
+            "terminal": true
+        }));
+        inner.push(json!({
+            "match": [{"path": [format!("/{tenant}/*")]}],
+            "handle": [
+                {"handler": "headers", "request": {"delete": ["X-Tabularis-User", "X-Tabularis-Proxy-Secret"]}},
+                {
+                    "handler": "reverse_proxy",
+                    "upstreams": [{"dial": format!("127.0.0.1:{gate_port}")}],
+                    "rewrite": {"method": "GET", "uri": "/check"},
+                    "headers": {"request": {"set": {
+                        "X-Forwarded-Uri": ["{http.request.uri}"],
+                        "X-Forwarded-Method": ["{http.request.method}"]
+                    }}},
+                    "handle_response": [{
+                        "match": {"status_code": [2]},
+                        "routes": [{"handle": [{
+                            "handler": "headers",
+                            "request": {"set": {
+                                "X-Tabularis-User": ["{http.reverse_proxy.header.X-Tabularis-User}"],
+                                "X-Tabularis-Proxy-Secret": ["{http.reverse_proxy.header.X-Tabularis-Proxy-Secret}"]
+                            }}
+                        }]}]
+                    }]
+                },
+                {"handler": "rewrite", "strip_path_prefix": format!("/{tenant}")},
+                {"handler": "headers", "response": {"set": {
+                    "Strict-Transport-Security": ["max-age=31536000"],
+                    "Referrer-Policy": ["no-referrer"]
+                }}},
+                {"handler": "reverse_proxy", "upstreams": [{"dial": format!("bp-{tenant}-studio:{}", crate::ops::tabularis::PORT)}]}
+            ],
+            "terminal": true
+        }));
+    }
+    inner.push(json!({"handle": [{
+        "handler": "static_response",
+        "status_code": 404,
+        "headers": {"Content-Type": ["text/plain; charset=utf-8"], "Cache-Control": ["no-store"]},
+        "body": "Open the database studio from the panel.\n"
+    }]}));
+    let route = json!({
+        "match": [{"host": [host]}],
+        "handle": [{"handler": "subroute", "routes": inner}],
+        "terminal": true
+    });
+    let at = usize::from(
+        routes
+            .first()
+            .is_some_and(|r| r.pointer("/match/0/header_regexp").is_some()),
+    );
+    routes.insert(at, route);
 }
 
 fn pma_route(host: &str) -> Value {
@@ -1014,6 +1106,10 @@ impl WebContext {
             load_pma_host(&self.pma_file).as_deref(),
             load_pma_host(&self.webmail_file).as_deref(),
         );
+        if let Some(host) = load_pma_host(&self.studio_file) {
+            let tenants = crate::ops::tabularis::tenants(&self.state_dir.join("vhosts"));
+            add_studio_routes(&mut config, &host, &tenants, crate::studiogate::port());
+        }
         self.resolve_upstreams(&mut config).await;
         let wanted = config
             .pointer(&format!("/apps/http/servers/{SERVER}"))
@@ -1111,6 +1207,50 @@ pub async fn set_site_routes(
             hosts,
             applied: false,
         }),
+    }
+}
+
+/// `set_studio_host`: the name the database studio is served under (or none). Sent again after a
+/// tenant's studio was opened the first time, so its route is there.
+///
+/// # Errors
+/// As [`set_phpmyadmin_host`].
+pub async fn set_studio_host(
+    context: Arc<WebContext>,
+    op: Operation,
+) -> Result<Output, AgentError> {
+    let Operation::SetStudioHost { host } = op else {
+        return Err(crate::ops::wrong_operation());
+    };
+    let _guard = context.busy.lock().await;
+    match host {
+        Some(host) => {
+            let host = Fqdn::parse(&host)
+                .map_err(|e| invalid(e.to_string()))?
+                .as_str()
+                .to_owned();
+            if load_all(&context.dir)
+                .values()
+                .flatten()
+                .any(|s| s.hosts.contains(&host))
+            {
+                return Err(invalid("a tenant's site already has this name"));
+            }
+            std::fs::write(&context.studio_file, format!("{host}\n")).map_err(|e| {
+                AgentError::new(ErrorCode::Internal, format!("cannot keep the name: {e}"))
+                    .retryable()
+            })?;
+        }
+        None => {
+            let _ = std::fs::remove_file(&context.studio_file);
+        }
+    }
+    match context.reconcile_locked().await {
+        Ok(_) => Ok(Output::StudioHostSet { applied: true }),
+        Err(message) if message.starts_with("Caddy refused") => {
+            Err(AgentError::new(ErrorCode::Internal, message))
+        }
+        Err(_) => Ok(Output::StudioHostSet { applied: false }),
     }
 }
 
