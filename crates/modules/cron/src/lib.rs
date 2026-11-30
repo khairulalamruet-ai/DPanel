@@ -4,6 +4,13 @@
 //! |---|---|---|
 //! | GET, POST | `/api/v1/client/cron-jobs` | the owner; the `cron` feature |
 //! | GET, PUT, DELETE | `/api/v1/client/cron-jobs/{id}` | the owner |
+//! | GET, POST | `/api/v1/admin/tenants/{tenant}/cron-jobs` | `admin.users.read`, `admin.users.manage` |
+//! | PUT, DELETE | `/api/v1/admin/tenants/{tenant}/cron-jobs/{id}` | `admin.users.manage` |
+//! | POST | `/api/v1/admin/tenants/{tenant}/cron-jobs/{id}/run` | `admin.users.manage` |
+//!
+//! An administrator (Server utilities, Cron job) manages the jobs of any hosting account with the
+//! same rules, without the plan's `cron` feature being needed. The machine's own (root) crontab is
+//! not managed here: the panel never runs a command of its choosing as root.
 //!
 //! A job is a name, a five-field schedule (UTC), a command line, a timeout and an on/off
 //! switch. The rules are settings of the module (`min_interval_minutes`,
@@ -30,7 +37,10 @@ use builtpanel_database::{
 };
 use builtpanel_http_kit::{AppError, FieldError, ProblemDetails};
 use builtpanel_node_protocol::{CronJobSpec, Operation};
-use builtpanel_rbac::Principal;
+use builtpanel_rbac::{
+    Principal, Require,
+    permissions::{UsersManage, UsersRead},
+};
 use builtpanel_session::{SessionStore, rfc3339};
 use builtpanel_settings::{Scope, SettingsRegistry};
 use serde::{Deserialize, Serialize};
@@ -118,6 +128,19 @@ async fn hosting(state: &CronState, who: &Principal) -> Result<Hosting, AppError
             "Cron jobs are not included in this plan.",
         ));
     }
+    Ok(Hosting { tenant, plan })
+}
+
+/// Any hosting account, for an administrator (no plan feature needed).
+async fn admin_hosting(state: &CronState, tenant_id: Uuid) -> Result<Hosting, AppError> {
+    let tenant = tenants::get(&state.db, tenant_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| AppError::not_found("tenant"))?;
+    let plan = plans::get(&state.db, tenant.plan_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| internal(std::io::Error::other("the plan of a tenant vanished")))?;
     Ok(Hosting { tenant, plan })
 }
 
@@ -416,16 +439,20 @@ pub async fn list_jobs(
     who: Principal,
 ) -> Result<Json<JobList>, AppError> {
     let h = hosting(&state, &who).await?;
+    list_of(&state, &h).await.map(Json)
+}
+
+async fn list_of(state: &CronState, h: &Hosting) -> Result<JobList, AppError> {
     let items = store::list(&state.db, h.tenant.id)
         .await
         .map_err(internal)?
         .into_iter()
         .map(view)
         .collect();
-    Ok(Json(JobList {
+    Ok(JobList {
         items,
         limit: plan_limit(&h.plan, "max_cron_jobs", 10),
-    }))
+    })
 }
 
 /// One job.
@@ -476,7 +503,16 @@ pub async fn create_job(
     Json(req): Json<JobRequest>,
 ) -> Result<(StatusCode, Json<JobView>), AppError> {
     let h = hosting(&state, &who).await?;
-    let checked = check(&req, &rules(&state).await?)?;
+    create_in(&state, &h, &who, &req).await
+}
+
+async fn create_in(
+    state: &CronState,
+    h: &Hosting,
+    who: &Principal,
+    req: &JobRequest,
+) -> Result<(StatusCode, Json<JobView>), AppError> {
+    let checked = check(req, &rules(state).await?)?;
     if let Some(limit) = plan_limit(&h.plan, "max_cron_jobs", 10)
         && store::count(&state.db, h.tenant.id)
             .await
@@ -501,8 +537,8 @@ pub async fn create_job(
     )
     .await
     .map_err(save_error)?;
-    sync(&state, &h).await?;
-    audit(&state, "cron_job.created", &who, &h, id).await?;
+    sync(state, h).await?;
+    audit(state, "cron_job.created", who, h, id).await?;
     let made = store::get(&state.db, h.tenant.id, id)
         .await
         .map_err(internal)?
@@ -536,7 +572,17 @@ pub async fn change_job(
     Json(req): Json<JobRequest>,
 ) -> Result<Json<JobView>, AppError> {
     let h = hosting(&state, &who).await?;
-    let checked = check(&req, &rules(&state).await?)?;
+    change_in(&state, &h, &who, id, &req).await
+}
+
+async fn change_in(
+    state: &CronState,
+    h: &Hosting,
+    who: &Principal,
+    id: Uuid,
+    req: &JobRequest,
+) -> Result<Json<JobView>, AppError> {
+    let checked = check(req, &rules(state).await?)?;
     if !store::update(
         &state.db,
         h.tenant.id,
@@ -554,8 +600,8 @@ pub async fn change_job(
     {
         return Err(AppError::not_found("cron_job"));
     }
-    sync(&state, &h).await?;
-    audit(&state, "cron_job.changed", &who, &h, id).await?;
+    sync(state, h).await?;
+    audit(state, "cron_job.changed", who, h, id).await?;
     let now = store::get(&state.db, h.tenant.id, id)
         .await
         .map_err(internal)?
@@ -585,14 +631,23 @@ pub async fn delete_job(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
     let h = hosting(&state, &who).await?;
+    delete_in(&state, &h, &who, id).await
+}
+
+async fn delete_in(
+    state: &CronState,
+    h: &Hosting,
+    who: &Principal,
+    id: Uuid,
+) -> Result<StatusCode, AppError> {
     if !store::delete(&state.db, h.tenant.id, id)
         .await
         .map_err(internal)?
     {
         return Err(AppError::not_found("cron_job"));
     }
-    sync(&state, &h).await?;
-    audit(&state, "cron_job.removed", &who, &h, id).await?;
+    sync(state, h).await?;
+    audit(state, "cron_job.removed", who, h, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -620,6 +675,15 @@ pub async fn run_job(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
     let h = hosting(&state, &who).await?;
+    run_in(&state, &h, &who, id).await
+}
+
+async fn run_in(
+    state: &CronState,
+    h: &Hosting,
+    who: &Principal,
+    id: Uuid,
+) -> Result<StatusCode, AppError> {
     if h.tenant.status.as_str() != "active" {
         return Err(AppError::conflict(
             "tenant_not_running",
@@ -634,8 +698,8 @@ pub async fn run_job(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_micros());
     queue(
-        &state,
-        &h,
+        state,
+        h,
         &Operation::RunCronJob {
             tenant_id: h.tenant.id,
             username: h.tenant.username.clone(),
@@ -644,14 +708,175 @@ pub async fn run_job(
         &format!("cronrun:{id}:{stamp}"),
     )
     .await?;
-    audit(&state, "cron_job.run_requested", &who, &h, id).await?;
+    audit(state, "cron_job.run_requested", who, h, id).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+// ------------------------------------------------------------------- administrators
+
+/// The cron jobs of a hosting account.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/tenants/{tenant}/cron-jobs",
+    tag = "cron",
+    operation_id = "adminListCronJobs",
+    security(("session" = [])),
+    params(("tenant" = Uuid, Path, description = "Hosting account id")),
+    responses(
+        (status = 200, description = "The jobs", body = JobList),
+        (status = 403, description = "`permission_denied` (needs admin.users.read)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such account", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_list_jobs(
+    State(state): State<CronState>,
+    _who: Require<UsersRead>,
+    Path(tenant): Path<Uuid>,
+) -> Result<Json<JobList>, AppError> {
+    let h = admin_hosting(&state, tenant).await?;
+    list_of(&state, &h).await.map(Json)
+}
+
+/// Make a cron job for a hosting account.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/tenants/{tenant}/cron-jobs",
+    tag = "cron",
+    operation_id = "adminCreateCronJob",
+    security(("session" = [])),
+    params(
+        ("tenant" = Uuid, Path, description = "Hosting account id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = JobRequest,
+    responses(
+        (status = 201, description = "Made", body = JobView),
+        (status = 403, description = "`permission_denied` (needs admin.users.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such account", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`name_taken` or `limit_reached`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The schedule, command or timeout break the rules", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_create_job(
+    State(state): State<CronState>,
+    Require(who, _): Require<UsersManage>,
+    Path(tenant): Path<Uuid>,
+    Json(req): Json<JobRequest>,
+) -> Result<(StatusCode, Json<JobView>), AppError> {
+    let h = admin_hosting(&state, tenant).await?;
+    create_in(&state, &h, &who, &req).await
+}
+
+/// Change a cron job of a hosting account.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}",
+    tag = "cron",
+    operation_id = "adminChangeCronJob",
+    security(("session" = [])),
+    params(
+        ("tenant" = Uuid, Path, description = "Hosting account id"),
+        ("id" = Uuid, Path, description = "Job id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = JobRequest,
+    responses(
+        (status = 200, description = "Changed", body = JobView),
+        (status = 403, description = "`permission_denied` (needs admin.users.manage)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or job", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`name_taken`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The schedule, command or timeout break the rules", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_change_job(
+    State(state): State<CronState>,
+    Require(who, _): Require<UsersManage>,
+    Path((tenant, id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<JobRequest>,
+) -> Result<Json<JobView>, AppError> {
+    let h = admin_hosting(&state, tenant).await?;
+    change_in(&state, &h, &who, id, &req).await
+}
+
+/// Remove a cron job of a hosting account.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}",
+    tag = "cron",
+    operation_id = "adminDeleteCronJob",
+    security(("session" = [])),
+    params(
+        ("tenant" = Uuid, Path, description = "Hosting account id"),
+        ("id" = Uuid, Path, description = "Job id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 403, description = "`permission_denied` (needs admin.users.manage)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or job", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_delete_job(
+    State(state): State<CronState>,
+    Require(who, _): Require<UsersManage>,
+    Path((tenant, id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    let h = admin_hosting(&state, tenant).await?;
+    delete_in(&state, &h, &who, id).await
+}
+
+/// Run a cron job of a hosting account now.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}/run",
+    tag = "cron",
+    operation_id = "adminRunCronJob",
+    security(("session" = [])),
+    params(
+        ("tenant" = Uuid, Path, description = "Hosting account id"),
+        ("id" = Uuid, Path, description = "Job id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    responses(
+        (status = 202, description = "Asked for"),
+        (status = 403, description = "`permission_denied` (needs admin.users.manage)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or job", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`tenant_not_running`", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_run_job(
+    State(state): State<CronState>,
+    Require(who, _): Require<UsersManage>,
+    Path((tenant, id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    let h = admin_hosting(&state, tenant).await?;
+    run_in(&state, &h, &who, id).await
+}
+
+/// Routes for administrators.
+pub fn admin_router() -> Router<CronState> {
+    Router::new()
+        .route(
+            "/api/v1/admin/tenants/{tenant}/cron-jobs",
+            get(admin_list_jobs).post(admin_create_job),
+        )
+        .route(
+            "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}",
+            axum::routing::put(admin_change_job).delete(admin_delete_job),
+        )
+        .route(
+            "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}/run",
+            axum::routing::post(admin_run_job),
+        )
 }
 
 /// The module's OpenAPI document.
 #[derive(OpenApi)]
 #[openapi(
-    paths(list_jobs, get_job, create_job, change_job, delete_job, run_job),
+    paths(
+        list_jobs, get_job, create_job, change_job, delete_job, run_job, admin_list_jobs,
+        admin_create_job, admin_change_job, admin_delete_job, admin_run_job
+    ),
     components(schemas(JobRequest, JobView, JobList)),
     tags((name = "cron", description = "Cron jobs"))
 )]

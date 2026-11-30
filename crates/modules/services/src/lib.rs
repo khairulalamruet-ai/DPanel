@@ -9,6 +9,7 @@
 //! | GET | `/api/v1/admin/nodes/{id}/server` | `admin.server.read` |
 //! | POST | `/api/v1/admin/nodes/{id}/server/{timezone,swap,drop-caches,reboot}` | `admin.server.manage`, sudo mode |
 //! | GET | `/api/v1/admin/nodes/{id}/server/stats` | `admin.server.read` |
+//! | GET | `/api/v1/admin/nodes/{id}/server/hardware` | `admin.server.read` |
 //! | GET | `/api/v1/admin/nodes/{id}/server/processes`, `.../processes/{pid}` | `admin.server.read` |
 //! | POST | `/api/v1/admin/nodes/{id}/server/processes/{pid}/signal` | `admin.server.manage`, sudo mode |
 //! | GET | `/api/v1/admin/nodes/{id}/services` | `admin.nodes.read` |
@@ -105,6 +106,10 @@ pub fn admin_router() -> Router<ServicesState> {
         )
         .route("/api/v1/admin/nodes/{id}/terminal", get(terminal::terminal))
         .route("/api/v1/admin/nodes/{id}/server/stats", get(server_stats))
+        .route(
+            "/api/v1/admin/nodes/{id}/server/hardware",
+            get(server_hardware),
+        )
         .route(
             "/api/v1/admin/nodes/{id}/server/processes",
             get(host_processes),
@@ -818,6 +823,156 @@ pub struct NetIoView {
     pub errors_out: u64,
 }
 
+/// The node's processors, memory, file systems and disks.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ServerHardwareView {
+    /// What `uname -a` says.
+    pub uname: String,
+    /// Every processor.
+    pub processors: Vec<ProcessorView>,
+    /// The highest speed a processor can run at, in MHz (0 when not known).
+    pub max_mhz: f64,
+    /// Memory as `free` shows it.
+    pub memory: MemoryUseView,
+    /// Every mounted file system with a size (like `df`).
+    pub filesystems: Vec<FileSystemView>,
+    /// Disks, their partitions and optical drives.
+    pub disks: Vec<BlockDeviceView>,
+}
+
+/// One processor.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProcessorView {
+    /// Its number.
+    pub index: u32,
+    /// The maker (`AuthenticAMD`, `GenuineIntel`, or empty).
+    pub vendor: String,
+    /// The model name (or empty).
+    pub model: String,
+    /// Its speed now, in MHz (0 when not known).
+    pub mhz: f64,
+    /// Its cache, in KiB (0 when not known).
+    pub cache_kib: u64,
+}
+
+/// Memory in bytes, in the columns of `free`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MemoryUseView {
+    /// Memory in all.
+    pub total: u64,
+    /// In use (not free, not buffers or cache).
+    pub used: u64,
+    /// Not used at all.
+    pub free: u64,
+    /// Shared memory.
+    pub shared: u64,
+    /// Buffers and the page cache.
+    pub buff_cache: u64,
+    /// What programs could still use.
+    pub available: u64,
+    /// Swap in all.
+    pub swap_total: u64,
+    /// Swap in use.
+    pub swap_used: u64,
+}
+
+/// One mounted file system (bytes).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FileSystemView {
+    /// The device or source (`/dev/sda2`, `tmpfs`).
+    pub source: String,
+    /// The type (`ext4`, `tmpfs`).
+    pub fstype: String,
+    /// Where it is mounted.
+    pub mount: String,
+    /// Size.
+    pub size: u64,
+    /// Used.
+    pub used: u64,
+    /// Free for programs.
+    pub available: u64,
+    /// Inodes in all (0 for a file system without them).
+    pub inodes_total: u64,
+    /// Inodes in use.
+    pub inodes_used: u64,
+}
+
+/// A disk, a partition or an optical drive.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BlockDeviceView {
+    /// The kernel's name (`sda`, `sda2`, `sr0`).
+    pub name: String,
+    /// `disk`, `part` or `rom`.
+    pub kind: String,
+    /// The disk a partition belongs to.
+    pub parent: Option<String>,
+    /// Size in bytes.
+    pub size: u64,
+    /// The model the disk reports (or empty).
+    pub model: String,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn khz_to_mhz(khz: u64) -> f64 {
+    (khz as f64 / 10.0).round() / 100.0
+}
+
+impl From<builtpanel_node_protocol::ServerHardware> for ServerHardwareView {
+    fn from(h: builtpanel_node_protocol::ServerHardware) -> Self {
+        let m = h.memory;
+        Self {
+            uname: h.uname,
+            max_mhz: khz_to_mhz(h.max_khz),
+            processors: h
+                .processors
+                .into_iter()
+                .map(|p| ProcessorView {
+                    index: p.index,
+                    vendor: p.vendor,
+                    model: p.model,
+                    mhz: khz_to_mhz(p.khz),
+                    cache_kib: p.cache_kib,
+                })
+                .collect(),
+            memory: MemoryUseView {
+                total: m.total,
+                used: m.used,
+                free: m.free,
+                shared: m.shared,
+                buff_cache: m.buff_cache,
+                available: m.available,
+                swap_total: m.swap_total,
+                swap_used: m.swap_used,
+            },
+            filesystems: h
+                .filesystems
+                .into_iter()
+                .map(|f| FileSystemView {
+                    source: f.source,
+                    fstype: f.fstype,
+                    mount: f.mount,
+                    size: f.size,
+                    used: f.used,
+                    available: f.available,
+                    inodes_total: f.inodes_total,
+                    inodes_used: f.inodes_used,
+                })
+                .collect(),
+            disks: h
+                .disks
+                .into_iter()
+                .map(|d| BlockDeviceView {
+                    name: d.name,
+                    kind: d.kind,
+                    parent: d.parent,
+                    size: d.size,
+                    model: d.model,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// One process of the node.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostProcessView {
@@ -977,6 +1132,39 @@ pub async fn server_stats(
                     .collect(),
             })
             .into_response(),
+            Err(operation_id) => pending(operation_id),
+        },
+    )
+}
+
+/// The node's processors, memory, file systems and disks (Server utilities: CPU, RAM, disk, server
+/// information).
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/nodes/{id}/server/hardware",
+    tag = "services",
+    operation_id = "adminServerHardware",
+    security(("session" = [])),
+    params(("id" = Uuid, Path, description = "Node id")),
+    responses(
+        (status = 200, description = "What the node has", body = ServerHardwareView),
+        (status = 202, description = "The node is slow; ask again", body = Pending),
+        (status = 403, description = "`permission_denied` (needs admin.server.read)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such node", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn server_hardware(
+    State(state): State<ServicesState>,
+    who: Require<ServerRead>,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let got = ask_node(&state, id, &who.0, &Operation::ReportServerHardware).await?;
+    Ok(
+        match answer(got, |o| match o {
+            Output::ServerHardware { hardware } => Some(hardware),
+            _ => None,
+        })? {
+            Ok(h) => Json(ServerHardwareView::from(*h)).into_response(),
             Err(operation_id) => pending(operation_id),
         },
     )
@@ -1949,7 +2137,7 @@ pub async fn node_service_log(
 #[openapi(
     paths(
         list_services, restart_service, list_processes, signal_process, server_info,
-        set_timezone, set_swap, drop_caches, drop_swap, server_stats, host_processes, host_process, signal_host_process, reboot_node, node_services, restart_node_service, node_service_log,
+        set_timezone, set_swap, drop_caches, drop_swap, server_stats, server_hardware, host_processes, host_process, signal_host_process, reboot_node, node_services, restart_node_service, node_service_log,
         ssh_access, set_ssh_settings, add_ssh_key, remove_ssh_key, write_sshd_config,
         terminal::host_key, terminal::terminal
     ),
@@ -1958,7 +2146,7 @@ pub async fn node_service_log(
         Signalled, ServerInfoView, SshSetting, TimezoneRequest, SwapRequest, RebootRequest,
         ServerActionView, NodeServiceView, NodeServiceList,
         ServiceLogLine, ServiceLog, SshKeyView, SshAccessView, SshSettingsRequest, SshKeyRequest,
-        SshKeyRemoveRequest, SshConfigRequest, ServerStatsView, DiskUsageView, DiskIoView, NetIoView,
+        SshKeyRemoveRequest, SshConfigRequest, ServerStatsView, DiskUsageView, DiskIoView, NetIoView, ServerHardwareView, ProcessorView, MemoryUseView, FileSystemView, BlockDeviceView,
         HostProcessView, HostProcessDetailView, HostSignalRequest, HostSignalled, terminal::TerminalTarget
     )),
     tags((name = "services", description = "An account's own services"))

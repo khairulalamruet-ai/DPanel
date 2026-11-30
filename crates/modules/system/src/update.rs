@@ -534,6 +534,89 @@ fn fetch_offer(
     }))
 }
 
+/// The newest release on offer from the last check, if it is newer than this panel (for the
+/// notices).
+#[must_use]
+pub fn cached_offer_version() -> Option<String> {
+    cached().and_then(|c| c.offer.map(|o| o.version))
+}
+
+/// A published release (the News page).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NewsItem {
+    /// The version, `X.Y.Z`.
+    pub version: String,
+    /// The release's title.
+    pub title: String,
+    /// When it was published (RFC 3339, UTC).
+    #[schema(format = DateTime)]
+    pub published_at: String,
+    /// Its notes (Markdown, at most 8000 characters).
+    pub notes: String,
+    /// The release's page.
+    pub url: String,
+    /// Whether it is the version this panel runs.
+    pub installed: bool,
+}
+
+/// The newest releases, newest first (at most 15), from the release site; through the GitHub API
+/// with the token of a private repository when there is one.
+///
+/// # Errors
+/// A sentence when the release site cannot be read.
+pub fn fetch_news(
+    repo: &str,
+    token_file: Option<&std::path::Path>,
+) -> Result<Vec<NewsItem>, String> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+        name: Option<String>,
+        body: Option<String>,
+        published_at: Option<String>,
+        html_url: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .user_agent(format!("builtpanel/{CURRENT_VERSION}"))
+        .build()
+        .into();
+    let mut request = agent
+        .get(&format!(
+            "https://api.github.com/repos/{repo}/releases?per_page=15"
+        ))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(token) = token_file.and_then(read_token) {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let releases: Vec<Release> = serde_json::from_str(&fetch_text(request, 4 * 1024 * 1024)?)
+        .map_err(|_| "The release site's list could not be read.".to_owned())?;
+    Ok(releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter_map(|r| {
+            let version = r.tag_name.trim_start_matches('v').to_owned();
+            parse_version(&version)?;
+            Some(NewsItem {
+                installed: version == CURRENT_VERSION,
+                title: r
+                    .name
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| format!("Built Panel {version}")),
+                published_at: r.published_at.unwrap_or_default(),
+                notes: r.body.unwrap_or_default().chars().take(8000).collect(),
+                url: r.html_url,
+                version,
+            })
+        })
+        .collect())
+}
+
 /// The last check's answer, kept for the page (one panel per process).
 #[derive(Clone)]
 struct Checked {

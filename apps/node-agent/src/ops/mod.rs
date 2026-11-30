@@ -33,6 +33,7 @@ pub mod dbserver;
 pub mod files;
 pub mod ftp;
 pub mod gitdeploy;
+pub mod hardware;
 pub mod hoststats;
 pub mod imagescan;
 pub mod logs;
@@ -221,6 +222,7 @@ impl Registry {
             });
             registry.register("report_server_info", server::report_server_info);
             registry.register("report_server_stats", hoststats::report_server_stats);
+            registry.register("report_server_hardware", hardware::report_server_hardware);
             registry.register("list_host_processes", hoststats::list_host_processes);
             registry.register("inspect_host_process", hoststats::inspect_host_process);
             registry.register("signal_host_process", {

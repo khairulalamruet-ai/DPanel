@@ -640,3 +640,76 @@ pub async fn prune(pool: &PgPool, keep_days: i32) -> Result<u64, sqlx::Error> {
     .rows_affected();
     Ok(a + b)
 }
+
+// ------------------------------------------------------------------- mail preferences
+
+/// Whether the panel may mail an event: `(event_type, to_clients, to_admins)` of every event that
+/// was changed from the default (both on).
+///
+/// # Errors
+/// Database errors.
+pub async fn mail_preferences(pool: &PgPool) -> Result<Vec<(String, bool, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT event_type, to_clients, to_admins FROM notification_mail_preferences ORDER BY event_type",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Sets whether an event may be mailed to customers and to administrators.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_mail_preference(
+    conn: &mut PgConnection,
+    event_type: &str,
+    to_clients: bool,
+    to_admins: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO notification_mail_preferences (event_type, to_clients, to_admins)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (event_type) DO UPDATE
+         SET to_clients = EXCLUDED.to_clients, to_admins = EXCLUDED.to_admins",
+    )
+    .bind(event_type)
+    .bind(to_clients)
+    .bind(to_admins)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether the event may be mailed to an administrator (`admin`) or a customer.
+///
+/// # Errors
+/// Database errors.
+pub async fn may_mail(
+    conn: &mut PgConnection,
+    event_type: &str,
+    admin: bool,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT to_clients, to_admins FROM notification_mail_preferences WHERE event_type = $1",
+    )
+    .bind(event_type)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_none_or(|(clients, admins)| if admin { admins } else { clients }))
+}
+
+/// Of the given channels, those that are not email.
+///
+/// # Errors
+/// Database errors.
+pub async fn without_email(
+    conn: &mut PgConnection,
+    channels: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM notification_channels WHERE id = ANY($1) AND kind <> 'email' ORDER BY id",
+    )
+    .bind(channels)
+    .fetch_all(conn)
+    .await
+}

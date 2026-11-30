@@ -519,6 +519,29 @@ async fn main() -> ExitCode {
             }
         },
     );
+    // Server utilities, Bandwidth: tells the administrators once a month when a node's traffic
+    // reaches the alert level set for it.
+    builtpanel_mod_system::jobs::spawn(
+        db.clone(),
+        builtpanel_mod_system::jobs::Spec {
+            key: "bandwidth_alerts",
+            title: "Bandwidth alerts",
+            description: "Tells the administrators when a node's traffic this month reaches its alert level.",
+            default_interval: std::time::Duration::from_secs(3600),
+            min_interval: std::time::Duration::from_secs(300),
+        },
+        {
+            let db = db.clone();
+            move || {
+                let db = db.clone();
+                async move {
+                    builtpanel_mod_usage::check_bandwidth_alerts(&db)
+                        .await
+                        .map(|_| ())
+                }
+            }
+        },
+    );
     // The panel's own update: looks for a new release now and then, tells the administrators about
     // it, and installs it by itself when the settings (system module) say so.
     tokio::spawn(builtpanel_mod_system::update::run_auto(

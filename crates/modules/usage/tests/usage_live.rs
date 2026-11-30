@@ -136,6 +136,20 @@ impl Env {
     }
 }
 
+impl Env {
+    async fn put(&self, who: &Browser, path: &str, body: Value) -> StatusCode {
+        let req = Request::builder()
+            .method("PUT")
+            .uri(path)
+            .header(header::COOKIE, &who.cookie)
+            .header(CSRF_HEADER, &who.csrf)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        self.app.clone().oneshot(req).await.unwrap().status()
+    }
+}
+
 async fn client(pool: &PgPool, name: &str, uid: i32) -> (Uuid, Uuid) {
     let account: Uuid = sqlx::query_scalar(
         "INSERT INTO accounts (kind, username, email, password_hash)
@@ -300,5 +314,149 @@ async fn accounts_see_their_own_usage_and_administrators_the_ranking_and_the_nod
             && pts
                 .iter()
                 .all(|p| p["cpu_busy_millis"] == 250 && p["containers"] == 7)
+    );
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_nodes_bandwidth_is_counted_by_day_with_limits_and_one_alert_a_month(pool: PgPool) {
+    let e = env(&pool).await;
+    let (_, alice) = client(&pool, "alice", 10_000).await;
+    let (_, bob) = client(&pool, "bob", 10_001).await;
+    let node: Uuid = sqlx::query_scalar("SELECT node_id FROM tenants WHERE id = $1")
+        .bind(alice)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let root = e
+        .sign_in(admin(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let plain = e.sign_in(admin(&pool, "plain", &[]).await).await;
+    // An old month from the hour table: two accounts, two hours on 5 October.
+    for (tenant, hour) in [(alice, 1), (bob, 2)] {
+        sqlx::query(
+            "INSERT INTO usage_hour (tenant_id, at, cpu_millis, memory_bytes, pids, net_rx_bytes, net_tx_bytes, io_read_bytes, io_write_bytes)
+             VALUES ($1, timestamptz '2026-10-05 00:00:00+00' + make_interval(hours => $2), 0, 0, 0, 1000000000, 2000000000, 0, 0)",
+        )
+        .bind(tenant)
+        .bind(hour)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let path = format!("/api/v1/admin/usage/nodes/{node}/bandwidth");
+    let (status, oct) = e.get(&root, &format!("{path}?month=2026-10")).await;
+    assert_eq!(status, StatusCode::OK, "{oct}");
+    let days = oct["days"].as_array().unwrap();
+    assert_eq!(days.len(), 31);
+    assert_eq!(days[4]["day"], 5);
+    assert_eq!(days[4]["received_bytes"], 2_000_000_000i64);
+    assert_eq!(days[4]["sent_bytes"], 4_000_000_000i64);
+    assert_eq!(days[3]["received_bytes"], 0);
+    assert_eq!(oct["received_bytes"], 2_000_000_000i64);
+    assert!(oct["total_gb"].is_null() && oct["alert_gb"].is_null());
+    let (_, nov) = e.get(&root, &format!("{path}?month=2026-11")).await;
+    assert_eq!(nov["days"].as_array().unwrap().len(), 30);
+    assert_eq!(nov["sent_bytes"], 0);
+    for bad in ["2026-13", "x"] {
+        assert_eq!(
+            e.get(&root, &format!("{path}?month={bad}")).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(e.get(&plain, &path).await.0, StatusCode::FORBIDDEN);
+
+    // This month from the minute readings: 1.5 GB in all.
+    sqlx::query(
+        "INSERT INTO usage_minute (tenant_id, at, cpu_millis, memory_bytes, pids, net_rx_bytes, net_tx_bytes, io_read_bytes, io_write_bytes)
+         VALUES ($1, date_trunc('minute', now()), 0, 0, 0, 1000000000, 500000000, 0, 0)",
+    )
+    .bind(alice)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, now) = e.get(&root, &path).await;
+    assert_eq!(now["received_bytes"], 1_000_000_000i64, "{now}");
+
+    // The limits, and the alert said once.
+    assert_eq!(
+        e.put(&root, &path, serde_json::json!({"total_gb": 0}))
+            .await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        e.put(&plain, &path, serde_json::json!({"alert_gb": 1}))
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.put(
+            &root,
+            &format!("/api/v1/admin/usage/nodes/{}/bandwidth", Uuid::nil()),
+            serde_json::json!({})
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        builtpanel_mod_usage::check_bandwidth_alerts(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        e.put(
+            &root,
+            &path,
+            serde_json::json!({"total_gb": 500, "alert_gb": 1})
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    let (_, set) = e.get(&root, &path).await;
+    assert_eq!(
+        (set["total_gb"].clone(), set["alert_gb"].clone()),
+        (500.into(), 1.into())
+    );
+    assert_eq!(
+        builtpanel_mod_usage::check_bandwidth_alerts(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        builtpanel_mod_usage::check_bandwidth_alerts(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    let told: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE event_type = 'node_bandwidth_alert'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(told, 1);
+    // A new alert level may be said again.
+    assert_eq!(
+        e.put(&root, &path, serde_json::json!({"alert_gb": 1}))
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        builtpanel_mod_usage::check_bandwidth_alerts(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        e.put(&root, &path, serde_json::json!({"alert_gb": 2}))
+            .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        builtpanel_mod_usage::check_bandwidth_alerts(&pool)
+            .await
+            .unwrap(),
+        0
     );
 }

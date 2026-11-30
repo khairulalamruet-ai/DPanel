@@ -12,7 +12,7 @@ use axum::{
 use builtpanel_cache::RedisHandle;
 use builtpanel_database::modules as db;
 use builtpanel_kernel::{Manifest, Module, ModuleMount, ModuleRoutes, Registry};
-use builtpanel_mod_cron::{CronState, SETTINGS_SCHEMA, client_router};
+use builtpanel_mod_cron::{CronState, SETTINGS_SCHEMA, admin_router, client_router};
 use builtpanel_session::{CSRF_HEADER, NewSession, SessionConfig, SessionStore, set_cookie};
 use builtpanel_settings::{Scope, SettingsRegistry};
 use secrecy::SecretString;
@@ -70,6 +70,11 @@ async fn env(pool: &PgPool) -> Env {
             let (pool, sessions, settings) = (pool.clone(), sessions.clone(), settings.clone());
             move || ModuleRoutes {
                 client: Some(client_router().with_state(CronState {
+                    db: pool.clone(),
+                    sessions: sessions.clone(),
+                    settings: settings.clone(),
+                })),
+                admin: Some(admin_router().with_state(CronState {
                     db: pool.clone(),
                     sessions: sessions.clone(),
                     settings: settings.clone(),
@@ -467,4 +472,96 @@ async fn jobs_are_checked_against_the_rules_and_kept_per_account(pool: PgPool) {
         (status, code(&got)),
         (StatusCode::FORBIDDEN, "feature_disabled")
     );
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn an_administrator_manages_any_accounts_jobs_with_the_same_rules(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice_account, alice_tenant) = client(&pool, "alice", 10_000).await;
+    let alice = e.sign_in(alice_account).await;
+    let root = e
+        .sign_in(admin(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let plain = e.sign_in(admin(&pool, "plain", &[]).await).await;
+    let base = format!("/api/v1/admin/tenants/{alice_tenant}/cron-jobs");
+    let job = json!({"name": "Backup", "schedule": "30 2 * * *", "command": "php backup.php"});
+
+    assert_eq!(
+        e.call(&plain, "GET", &base, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.call(&alice, "GET", &base, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.call(
+            &root,
+            "GET",
+            &format!("/api/v1/admin/tenants/{}/cron-jobs", Uuid::nil()),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, made) = e.call(&root, "POST", &base, Some(job.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    // The rules hold for administrators too.
+    let (status, too_often) = e
+        .call(
+            &root,
+            "POST",
+            &base,
+            Some(json!({"name": "x", "schedule": "* * * * *", "command": "true"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{too_often}");
+    // The account sees the job, and the administrator sees it in the list.
+    let (_, mine) = e
+        .call(&alice, "GET", "/api/v1/client/cron-jobs", None)
+        .await;
+    assert_eq!(mine["items"][0]["name"], "Backup");
+    let (status, list) = e.call(&root, "GET", &base, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let (status, changed) = e
+        .call(&root, "PUT", &format!("{base}/{id}"), Some(json!({"name": "Backup", "schedule": "0 3 * * *", "command": "php backup.php", "enabled": false})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["schedule"], "0 3 * * *");
+    assert_eq!(
+        e.call(&root, "POST", &format!("{base}/{id}/run"), None)
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        e.call(&plain, "DELETE", &format!("{base}/{id}"), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.call(&root, "DELETE", &format!("{base}/{id}"), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        e.call(&root, "DELETE", &format!("{base}/{id}"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action LIKE 'cron_job.%' AND tenant_id = $1",
+    )
+    .bind(alice_tenant)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 4);
 }

@@ -1478,6 +1478,101 @@ pub struct ServerStats {
     pub net_io: Vec<NetIo>,
 }
 
+/// The machine's processors, memory, file systems and disks (Server utilities: CPU, RAM, disk,
+/// server information). Read from `/proc` and `/sys`; sizes in bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHardware {
+    /// What `uname -a` says (system, name, release, version, machine).
+    pub uname: String,
+    /// Every processor the system sees.
+    pub processors: Vec<Processor>,
+    /// The highest speed a processor can run at, in kHz (0 when the system does not say).
+    pub max_khz: u64,
+    /// Memory as `free` shows it.
+    pub memory: MemoryUse,
+    /// Every mounted file system with a size (like `df`).
+    pub filesystems: Vec<FileSystemUse>,
+    /// Disks, their partitions and optical drives.
+    pub disks: Vec<BlockDevice>,
+}
+
+/// One processor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Processor {
+    /// Its number.
+    pub index: u32,
+    /// The maker (`AuthenticAMD`, `GenuineIntel`, or empty).
+    pub vendor: String,
+    /// The model name (or empty).
+    pub model: String,
+    /// Its speed now, in kHz (0 when not known).
+    pub khz: u64,
+    /// Its cache, in KiB (0 when not known).
+    pub cache_kib: u64,
+}
+
+/// Memory, in bytes, in the columns of `free`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryUse {
+    /// Memory in all.
+    pub total: u64,
+    /// In use (not free, not buffers or cache).
+    pub used: u64,
+    /// Not used at all.
+    pub free: u64,
+    /// Shared memory (mostly tmpfs).
+    pub shared: u64,
+    /// Buffers and the page cache.
+    pub buff_cache: u64,
+    /// What programs could still use.
+    pub available: u64,
+    /// Swap in all.
+    pub swap_total: u64,
+    /// Swap in use.
+    pub swap_used: u64,
+}
+
+/// One mounted file system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSystemUse {
+    /// The device or source (`/dev/sda2`, `tmpfs`).
+    pub source: String,
+    /// The type (`ext4`, `tmpfs`).
+    pub fstype: String,
+    /// Where it is mounted.
+    pub mount: String,
+    /// Size.
+    pub size: u64,
+    /// Used.
+    pub used: u64,
+    /// Free for programs.
+    pub available: u64,
+    /// Inodes in all (0 for a file system without them).
+    pub inodes_total: u64,
+    /// Inodes in use.
+    pub inodes_used: u64,
+}
+
+/// A disk, a partition or an optical drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockDevice {
+    /// The kernel's name (`sda`, `sda2`, `nvme0n1p1`, `sr0`).
+    pub name: String,
+    /// `disk`, `part` or `rom`.
+    pub kind: String,
+    /// The disk a partition belongs to.
+    pub parent: Option<String>,
+    /// Size.
+    pub size: u64,
+    /// The model the disk reports (or empty).
+    pub model: String,
+}
+
 /// Space on the root file system.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2555,6 +2650,9 @@ pub enum Operation {
     /// A live reading of load, processors, memory, disk, disk and network counters. Answered with
     /// [`Output::ServerStats`].
     ReportServerStats,
+    /// The machine's processors, memory, file systems and disks. Answered with
+    /// [`Output::ServerHardware`].
+    ReportServerHardware,
     /// Every process of the machine with its processor and memory use. Answered with
     /// [`Output::HostProcesses`].
     ListHostProcesses,
@@ -3213,6 +3311,7 @@ impl Operation {
         "set_user_agent_blocklist",
         "report_server_info",
         "report_server_stats",
+        "report_server_hardware",
         "list_host_processes",
         "inspect_host_process",
         "signal_host_process",
@@ -3368,6 +3467,7 @@ impl Operation {
             Self::SetUserAgentBlocklist { .. } => "set_user_agent_blocklist",
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
+            Self::ReportServerHardware => "report_server_hardware",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
             Self::SignalHostProcess { .. } => "signal_host_process",
@@ -3913,6 +4013,11 @@ pub enum Output {
     ServerStats {
         /// The reading (boxed: it is large).
         stats: Box<ServerStats>,
+    },
+    /// Answer to [`Operation::ReportServerHardware`].
+    ServerHardware {
+        /// What the node has (boxed: it is large).
+        hardware: Box<ServerHardware>,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -5197,6 +5302,7 @@ mod tests {
                 limit: 50,
             },
             Operation::ReportServerStats,
+            Operation::ReportServerHardware,
             Operation::ListHostProcesses,
             Operation::InspectHostProcess { pid: 2 },
             Operation::SignalHostProcess {
@@ -5223,7 +5329,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            110,
+            111,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

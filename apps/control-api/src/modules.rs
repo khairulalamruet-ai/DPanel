@@ -241,7 +241,9 @@ pub fn mount(
                                     builtpanel_mod_system::router()
                                         .with_state(state.clone())
                                         .merge(
-                                            builtpanel_mod_system::update::router().with_state(
+                                            builtpanel_mod_system::update::router()
+                                                .merge(builtpanel_mod_system::notices::router())
+                                                .with_state(
                                                 builtpanel_mod_system::update::UpdateState {
                                                     db: db.clone(),
                                                     sessions: sessions.clone(),
@@ -485,6 +487,13 @@ pub fn mount(
                     Box::new(move || match late_settings.get() {
                         Some(settings) => ModuleRoutes {
                             client: Some(builtpanel_mod_cron::client_router().with_state(
+                                builtpanel_mod_cron::CronState {
+                                    db: db.clone(),
+                                    sessions: sessions.clone(),
+                                    settings: settings.clone(),
+                                },
+                            )),
+                            admin: Some(builtpanel_mod_cron::admin_router().with_state(
                                 builtpanel_mod_cron::CronState {
                                     db: db.clone(),
                                     sessions: sessions.clone(),

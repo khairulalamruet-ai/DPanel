@@ -387,6 +387,32 @@ async fn a_channel_gets_its_events_by_mail_and_a_pause_or_snooze_stops_it(pool: 
     handle_event(&st, &backup_failed("back on")).await.unwrap();
     assert_eq!(deliver_due(&st).await, 1);
     assert_eq!(mails.lock().await.len(), 2);
+
+    // The mail preferences: not mailed to customers, still in the inbox; administrators unaffected.
+    let mut conn = pool.acquire().await.unwrap();
+    store::set_mail_preference(&mut conn, "backup_failed", false, true)
+        .await
+        .unwrap();
+    assert!(
+        !store::may_mail(&mut conn, "backup_failed", false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        store::may_mail(&mut conn, "backup_failed", true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        store::may_mail(&mut conn, "node_offline", false)
+            .await
+            .unwrap()
+    );
+    drop(conn);
+    handle_event(&st, &backup_failed("no mail")).await.unwrap();
+    assert_eq!(inbox(&pool, owner).await.len(), 6);
+    assert_eq!(deliver_due(&st).await, 0);
+    assert_eq!(mails.lock().await.len(), 2);
 }
 
 #[sqlx::test(migrations = "../../../migrations")]

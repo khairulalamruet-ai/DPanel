@@ -156,6 +156,18 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// The traffic of a node's accounts this month (UTC) reached the alert level an administrator
+    /// set (Server utilities, Bandwidth). Sent once a month per node.
+    NodeBandwidthAlert {
+        /// The node.
+        node_id: Uuid,
+        /// The month, `YYYY-MM`.
+        month: String,
+        /// Traffic so far this month, in bytes.
+        used_bytes: i64,
+        /// The alert level, in GB.
+        alert_gb: i32,
+    },
     /// The panel's own update: a newer release is on offer (`available`), the automatic update has
     /// begun (`started`), or an automatic update did not work (`failed`). For the administrators.
     PanelUpdate {
@@ -194,6 +206,7 @@ impl Event {
             Self::NodeServiceDown { .. } => "node_service_down",
             Self::NodeServiceRecovered { .. } => "node_service_recovered",
             Self::NodeOffline { .. } => "node_offline",
+            Self::NodeBandwidthAlert { .. } => "node_bandwidth_alert",
             Self::PanelUpdate { .. } => "panel_update",
             Self::BackupFailed { .. } => "backup_failed",
         }

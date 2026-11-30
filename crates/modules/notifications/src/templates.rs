@@ -47,6 +47,7 @@ pub const ADMIN_EVENTS: &[&str] = &[
     "node_offline",
     "node_service_down",
     "node_service_recovered",
+    "node_bandwidth_alert",
     "panel_update",
 ];
 
@@ -156,6 +157,40 @@ pub fn render(event: &Event, ctx: &Context<'_>) -> Option<(Audience, String, Ren
                     subject,
                     body,
                     data: json!({"node_id": node_id, "name": name}),
+                },
+            ))
+        }
+        Event::NodeBandwidthAlert {
+            node_id,
+            month,
+            used_bytes,
+            alert_gb,
+        } => {
+            #[allow(clippy::cast_precision_loss)]
+            let used = format!("{:.2}", *used_bytes as f64 / 1e9);
+            let (subject, body) = if bn {
+                (
+                    format!("[{panel}] {node}-এর ব্যান্ডউইথ সতর্কসীমা ছাড়িয়েছে"),
+                    format!(
+                        "নোড {node}-এর অ্যাকাউন্টগুলো {month} মাসে এ পর্যন্ত {used} GB আদান-প্রদান করেছে; সতর্কসীমা {alert_gb} GB। Server Utilities > Bandwidth পাতায় দেখুন।"
+                    ),
+                )
+            } else {
+                (
+                    format!("[{panel}] Bandwidth alert on {node}"),
+                    format!(
+                        "The accounts of node {node} have used {used} GB of traffic in {month} so far; the alert level is {alert_gb} GB. See Server utilities > Bandwidth."
+                    ),
+                )
+            };
+            Some((
+                Audience::Admins,
+                format!("bandwidth:{node_id}:{month}"),
+                Rendered {
+                    severity: "warning",
+                    subject,
+                    body,
+                    data: json!({"node_id": node_id, "month": month, "used_bytes": used_bytes, "alert_gb": alert_gb}),
                 },
             ))
         }
@@ -357,6 +392,12 @@ mod tests {
             Event::NodeOffline {
                 node_id: Uuid::from_u128(4),
                 name: "node1".into(),
+            },
+            Event::NodeBandwidthAlert {
+                node_id: Uuid::from_u128(4),
+                month: "2026-12".into(),
+                used_bytes: 1_500_000_000,
+                alert_gb: 1,
             },
             Event::NodeServiceDown {
                 node_id: Uuid::from_u128(4),

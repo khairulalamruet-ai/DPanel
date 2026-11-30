@@ -935,3 +935,183 @@ mod shares_tests {
         assert_eq!(percent(Some(10_000), Some(10)), Some(999));
     }
 }
+
+// ------------------------------------------------------------------- a node's bandwidth
+
+/// One day of a node's traffic (UTC), in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BandwidthDay {
+    /// The first second of the day (Unix seconds).
+    pub day: i64,
+    /// What the node's accounts received.
+    pub received: i64,
+    /// What they sent.
+    pub sent: i64,
+}
+
+/// The traffic of a node's accounts for each day in `[from, to)` (Unix seconds, whole UTC days)
+/// that had any. The hours older than the minute readings come from `usage_hour`; the rest from
+/// `usage_minute` (kept for [`KEEP_MINUTES_HOURS`], so the two never count a minute twice).
+///
+/// # Errors
+/// Database errors.
+pub async fn node_bandwidth_days(
+    pool: &PgPool,
+    node_id: Uuid,
+    from: i64,
+    to: i64,
+) -> Result<Vec<BandwidthDay>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "WITH cut AS (
+             SELECT date_trunc('hour', now()) - make_interval(hours => $4 - 1) AS at
+         ), traffic AS (
+             SELECT h.at, h.net_rx_bytes AS rx, h.net_tx_bytes AS tx
+             FROM usage_hour h JOIN tenants t ON t.id = h.tenant_id, cut
+             WHERE t.node_id = $1 AND h.at < cut.at
+               AND h.at >= to_timestamp($2::bigint) AND h.at < to_timestamp($3::bigint)
+             UNION ALL
+             SELECT m.at, m.net_rx_bytes, m.net_tx_bytes
+             FROM usage_minute m JOIN tenants t ON t.id = m.tenant_id, cut
+             WHERE t.node_id = $1 AND m.at >= cut.at
+               AND m.at >= to_timestamp($2::bigint) AND m.at < to_timestamp($3::bigint)
+         )
+         SELECT extract(epoch FROM date_trunc('day', at AT TIME ZONE 'UTC'))::bigint,
+                sum(rx)::bigint, sum(tx)::bigint
+         FROM traffic
+         GROUP BY 1
+         ORDER BY 1",
+    )
+    .bind(node_id)
+    .bind(from)
+    .bind(to)
+    .bind(KEEP_MINUTES_HOURS)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(day, received, sent)| BandwidthDay {
+            day,
+            received,
+            sent,
+        })
+        .collect())
+}
+
+/// A node's monthly allowance and alert level, in GB; `None` is no limit / no alert.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BandwidthLimits {
+    /// The allowance.
+    pub total_gb: Option<i32>,
+    /// When the administrators are told.
+    pub alert_gb: Option<i32>,
+}
+
+/// The limits of a node (none set: both `None`).
+///
+/// # Errors
+/// Database errors.
+pub async fn bandwidth_limits(
+    pool: &PgPool,
+    node_id: Uuid,
+) -> Result<BandwidthLimits, sqlx::Error> {
+    let row: Option<(Option<i32>, Option<i32>)> =
+        sqlx::query_as("SELECT total_gb, alert_gb FROM node_bandwidth WHERE node_id = $1")
+            .bind(node_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(
+        row.map_or_else(BandwidthLimits::default, |(total_gb, alert_gb)| {
+            BandwidthLimits { total_gb, alert_gb }
+        }),
+    )
+}
+
+/// Sets the limits of a node. A changed alert level may be told again this month.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_bandwidth_limits(
+    pool: &PgPool,
+    node_id: Uuid,
+    limits: BandwidthLimits,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO node_bandwidth (node_id, total_gb, alert_gb) VALUES ($1, $2, $3)
+         ON CONFLICT (node_id) DO UPDATE
+         SET total_gb = EXCLUDED.total_gb, alert_gb = EXCLUDED.alert_gb,
+             alerted_month = CASE WHEN node_bandwidth.alert_gb IS DISTINCT FROM EXCLUDED.alert_gb
+                                  THEN NULL ELSE node_bandwidth.alerted_month END",
+    )
+    .bind(node_id)
+    .bind(limits.total_gb)
+    .bind(limits.alert_gb)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A node whose traffic this month reached its alert level and that has not been told about yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BandwidthAlert {
+    /// The node.
+    pub node_id: Uuid,
+    /// The month (`YYYY-MM`, UTC).
+    pub month: String,
+    /// Traffic so far this month, in bytes.
+    pub used_bytes: i64,
+    /// The alert level, in GB.
+    pub alert_gb: i32,
+}
+
+/// Nodes over their alert level this month (UTC) that were not told yet.
+///
+/// # Errors
+/// Database errors.
+pub async fn bandwidth_alerts_due(pool: &PgPool) -> Result<Vec<BandwidthAlert>, sqlx::Error> {
+    let nodes: Vec<(Uuid, i32, i64, i64, String)> = sqlx::query_as(
+        "SELECT node_id, alert_gb,
+                extract(epoch FROM date_trunc('month', now() AT TIME ZONE 'UTC'))::bigint,
+                extract(epoch FROM date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month')::bigint,
+                to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM')
+         FROM node_bandwidth
+         WHERE alert_gb IS NOT NULL
+           AND alerted_month IS DISTINCT FROM date_trunc('month', now() AT TIME ZONE 'UTC')::date",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut due = Vec::new();
+    for (node_id, alert_gb, month_start, month_end, month) in nodes {
+        let used: i64 = node_bandwidth_days(pool, node_id, month_start, month_end)
+            .await?
+            .iter()
+            .map(|d| d.received.saturating_add(d.sent))
+            .sum();
+        if used >= i64::from(alert_gb).saturating_mul(1_000_000_000) {
+            due.push(BandwidthAlert {
+                node_id,
+                month,
+                used_bytes: used,
+                alert_gb,
+            });
+        }
+    }
+    Ok(due)
+}
+
+/// Notes that the administrators were told about this month's alert of a node.
+///
+/// # Errors
+/// Database errors.
+pub async fn bandwidth_alerted(
+    conn: &mut sqlx::PgConnection,
+    node_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE node_bandwidth SET alerted_month = date_trunc('month', now() AT TIME ZONE 'UTC')::date
+         WHERE node_id = $1",
+    )
+    .bind(node_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}

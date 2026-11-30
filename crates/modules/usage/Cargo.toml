@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 builtpanel-database.workspace = true
+builtpanel-events.workspace = true
+builtpanel-kernel.workspace = true
 builtpanel-http-kit.workspace = true
 builtpanel-rbac.workspace = true
 builtpanel-session.workspace = true
@@ -23,7 +25,6 @@ uuid = { version = "1", features = ["serde", "v4"] }
 
 [dev-dependencies]
 secrecy = "0.10"
-builtpanel-kernel.workspace = true
 builtpanel-cache.workspace = true
 builtpanel-settings.workspace = true
 builtpanel-mod-auth.workspace = true

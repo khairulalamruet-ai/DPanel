@@ -17,6 +17,11 @@
 //! | PATCH, DELETE | `/api/v1/{client,admin}/notifications/channels/{id}` | the signed-in account |
 //! | GET, PUT | `/api/v1/admin/notifications/smtp` | `admin.settings.read`, `admin.settings.manage` |
 //! | POST | `/api/v1/admin/notifications/smtp/test` | `admin.settings.manage` |
+//! | GET, PUT | `/api/v1/admin/notifications/mail-preferences` | `admin.settings.read`, `admin.settings.manage` |
+//!
+//! The mail preferences (Server utilities, System mail preferences) say which events the panel may
+//! mail to customers and to administrators; an event that may not be mailed still lands in the inbox
+//! and on webhooks.
 
 pub mod send;
 pub mod templates;
@@ -126,7 +131,9 @@ pub async fn handle_event(state: &NotificationsState, event: &Event) -> Result<(
     let fail = |e: builtpanel_database::sqlx::Error| EventError(e.to_string());
     let panel = panel_name(state).await;
     let node_name = match event {
-        Event::NodeServiceDown { node_id, .. } | Event::NodeServiceRecovered { node_id, .. } => {
+        Event::NodeServiceDown { node_id, .. }
+        | Event::NodeServiceRecovered { node_id, .. }
+        | Event::NodeBandwidthAlert { node_id, .. } => {
             store::node_name(&state.db, *node_id).await.map_err(fail)?
         }
         Event::NodeOffline { name, .. } => Some(name.clone()),
@@ -142,6 +149,7 @@ pub async fn handle_event(state: &NotificationsState, event: &Event) -> Result<(
     let Some((audience, _, _)) = templates::render(event, &probe) else {
         return Ok(());
     };
+    let to_admins = matches!(audience, templates::Audience::Admins);
     let recipients = match audience {
         templates::Audience::Admins => store::admins(&state.db).await.map_err(fail)?,
         templates::Audience::TenantOwner(tenant) => store::tenant_owner(&state.db, tenant)
@@ -179,10 +187,18 @@ pub async fn handle_event(state: &NotificationsState, event: &Event) -> Result<(
                 .await
                 .map_err(fail)?
         {
-            for channel in store::channels_for(&mut tx, recipient.account_id, event_type)
+            let mut channels = store::channels_for(&mut tx, recipient.account_id, event_type)
+                .await
+                .map_err(fail)?;
+            if !store::may_mail(&mut tx, event_type, to_admins)
                 .await
                 .map_err(fail)?
             {
+                channels = store::without_email(&mut tx, &channels)
+                    .await
+                    .map_err(fail)?;
+            }
+            for channel in channels {
                 store::enqueue(&mut tx, id, channel).await.map_err(fail)?;
             }
         }
@@ -321,6 +337,10 @@ pub fn admin_router() -> Router<NotificationsState> {
             get(get_smtp).put(put_smtp),
         )
         .route("/api/v1/admin/notifications/smtp/test", post(test_smtp))
+        .route(
+            "/api/v1/admin/notifications/mail-preferences",
+            get(get_mail_preferences).put(put_mail_preferences),
+        )
 }
 
 fn inbox_routes(prefix: &str) -> Router<NotificationsState> {
@@ -887,6 +907,122 @@ pub struct SmtpRequest {
     pub enabled: bool,
 }
 
+/// Whether one event may be mailed.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MailPreference {
+    /// The event (`backup_failed`, `node_offline`, ...).
+    pub event_type: String,
+    /// Whether customers can be told about it at all (read only).
+    #[serde(default)]
+    pub for_clients: bool,
+    /// Whether administrators can be told about it at all (read only).
+    #[serde(default)]
+    pub for_admins: bool,
+    /// Whether it is mailed to customers.
+    pub to_clients: bool,
+    /// Whether it is mailed to administrators.
+    pub to_admins: bool,
+}
+
+/// Every event that can be mailed.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MailPreferences {
+    /// The events.
+    pub items: Vec<MailPreference>,
+}
+
+/// Which events the panel may mail, to customers and to administrators.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/notifications/mail-preferences",
+    tag = "notifications",
+    operation_id = "getMailPreferences",
+    security(("session" = [])),
+    responses(
+        (status = 200, description = "The events", body = MailPreferences),
+        (status = 403, description = "`permission_denied` (needs admin.settings.read)", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn get_mail_preferences(
+    State(state): State<NotificationsState>,
+    _who: Require<SettingsRead>,
+) -> Result<Json<MailPreferences>, AppError> {
+    let set = store::mail_preferences(&state.db)
+        .await
+        .map_err(AppError::internal)?;
+    let mut names: Vec<&str> = templates::CLIENT_EVENTS
+        .iter()
+        .chain(templates::ADMIN_EVENTS)
+        .copied()
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    Ok(Json(MailPreferences {
+        items: names
+            .into_iter()
+            .map(|name| {
+                let (to_clients, to_admins) = set
+                    .iter()
+                    .find(|(e, _, _)| e == name)
+                    .map_or((true, true), |(_, c, a)| (*c, *a));
+                MailPreference {
+                    event_type: name.to_owned(),
+                    for_clients: templates::CLIENT_EVENTS.contains(&name),
+                    for_admins: templates::ADMIN_EVENTS.contains(&name),
+                    to_clients,
+                    to_admins,
+                }
+            })
+            .collect(),
+    }))
+}
+
+/// Set which events the panel may mail (only the events given change).
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/notifications/mail-preferences",
+    tag = "notifications",
+    operation_id = "putMailPreferences",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = MailPreferences,
+    responses(
+        (status = 204, description = "Set"),
+        (status = 403, description = "`permission_denied` (needs admin.settings.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "An event that does not exist", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn put_mail_preferences(
+    State(state): State<NotificationsState>,
+    _who: Require<SettingsManage>,
+    Json(body): Json<MailPreferences>,
+) -> Result<StatusCode, AppError> {
+    let known =
+        |e: &str| templates::CLIENT_EVENTS.contains(&e) || templates::ADMIN_EVENTS.contains(&e);
+    let errors: Vec<FieldError> = body
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !known(&p.event_type))
+        .map(|(i, _)| FieldError {
+            field: format!("items[{i}].event_type"),
+            code: "unknown_event".into(),
+            message: "There is no such event.".into(),
+        })
+        .collect();
+    if !errors.is_empty() {
+        return Err(AppError::validation(errors));
+    }
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    for p in &body.items {
+        store::set_mail_preference(&mut tx, &p.event_type, p.to_clients, p.to_admins)
+            .await
+            .map_err(AppError::internal)?;
+    }
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The panel's mail server.
 #[utoipa::path(
     get,
@@ -1055,11 +1191,12 @@ pub async fn test_smtp(
 #[openapi(
     paths(
         list, mark_read, get_quiet, put_quiet, events, channels, add_channel, update_channel,
-        delete_channel, get_smtp, put_smtp, test_smtp
+        delete_channel, get_smtp, put_smtp, test_smtp, get_mail_preferences, put_mail_preferences
     ),
     components(schemas(
         NotificationView, NotificationList, ReadRequest, Updated, QuietView, QuietRequest, EventList,
-        ChannelView, NewChannel, CreatedChannel, ChannelChange, SmtpView, SmtpRequest, SmtpTest
+        ChannelView, NewChannel, CreatedChannel, ChannelChange, SmtpView, SmtpRequest, SmtpTest,
+        MailPreference, MailPreferences
     )),
     tags((name = "notifications", description = "Notifications"))
 )]

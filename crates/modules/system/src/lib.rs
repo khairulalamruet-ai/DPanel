@@ -26,6 +26,7 @@
 
 pub mod bootstrap;
 pub mod jobs;
+pub mod notices;
 pub mod search;
 pub mod update;
 
@@ -717,7 +718,7 @@ pub async fn put_settings(
     paths(
         bootstrap::admin_bootstrap, bootstrap::client_bootstrap, bootstrap::public_branding, search::search, system_logs, list_modules, set_module, list_settings, get_settings,
         put_settings, update::status, update::check, update::apply, jobs::list, jobs::update, jobs::run_now,
-        jobs::runs, jobs::tasks
+        jobs::runs, jobs::tasks, notices::list, notices::dismiss, notices::news
     ),
     components(schemas(
         ModuleView, ModuleList, SetModule, ModuleChange, SettingsView, SettingsList, PutSettings,
@@ -725,7 +726,8 @@ pub async fn put_settings(
         bootstrap::BootstrapNav, bootstrap::BootstrapModule, bootstrap::Branding, search::SearchHit,
         update::UpdateStatus, update::UpdateOffer, update::UpdateRun, update::UpdateHistoryItem,
         update::CheckResult, update::ApplyUpdate, update::ApplyStarted, jobs::JobView, jobs::RunView,
-        jobs::JobUpdate, jobs::TaskView
+        jobs::JobUpdate, jobs::TaskView, notices::Notice, notices::NoticeList,
+        notices::DismissRequest, notices::NewsList, update::NewsItem
     )),
     tags((name = "system", description = "Modules and settings"))
 )]

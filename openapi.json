@@ -6439,6 +6439,66 @@
         ]
       }
     },
+    "/api/v1/admin/news": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "The newest releases of Built Panel with their notes.",
+        "operationId": "adminNews",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "path",
+            "description": "`true` reads the release site again instead of the copy of the last six hours.",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The releases",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.settings.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`release_site_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/node-transfers": {
       "get": {
         "tags": [
@@ -7549,6 +7609,74 @@
           },
           "422": {
             "description": "There is not enough free memory for what is in swap",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/nodes/{id}/server/hardware": {
+      "get": {
+        "tags": [
+          "services"
+        ],
+        "summary": "The node's processors, memory, file systems and disks (Server utilities: CPU, RAM, disk, server\ninformation).",
+        "operationId": "adminServerHardware",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Node id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the node has",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerHardwareView"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node is slow; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.server.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8975,6 +9103,196 @@
           },
           "409": {
             "description": "`node_address_unknown` or `ssh_unreachable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notices": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "What an administrator should know now: nodes, disks, services, bandwidth, updates, mail.",
+        "operationId": "adminNotices",
+        "responses": {
+          "200": {
+            "description": "The notices (without the ones put away)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.settings.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notices/dismiss": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Put a notice away for some days (only for the administrator who asks).",
+        "operationId": "adminDismissNotice",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Put away"
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.settings.read) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A key or a number of days out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/notifications/mail-preferences": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Which events the panel may mail, to customers and to administrators.",
+        "operationId": "getMailPreferences",
+        "responses": {
+          "200": {
+            "description": "The events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailPreferences"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.settings.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Set which events the panel may mail (only the events given change).",
+        "operationId": "putMailPreferences",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Set"
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.settings.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An event that does not exist",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12090,6 +12408,414 @@
         ]
       }
     },
+    "/api/v1/admin/tenants/{tenant}/cron-jobs": {
+      "get": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "The cron jobs of a hosting account.",
+        "operationId": "adminListCronJobs",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "Hosting account id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.users.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Make a cron job for a hosting account.",
+        "operationId": "adminCreateCronJob",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "Hosting account id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.users.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`name_taken` or `limit_reached`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The schedule, command or timeout break the rules",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}": {
+      "put": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Change a cron job of a hosting account.",
+        "operationId": "adminChangeCronJob",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "Hosting account id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.users.manage)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account or job",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`name_taken`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The schedule, command or timeout break the rules",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Remove a cron job of a hosting account.",
+        "operationId": "adminDeleteCronJob",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "Hosting account id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.users.manage)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account or job",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}/run": {
+      "post": {
+        "tags": [
+          "cron"
+        ],
+        "summary": "Run a cron job of a hosting account now.",
+        "operationId": "adminRunCronJob",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "Hosting account id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Asked for"
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.users.manage)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account or job",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`tenant_not_running`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/update/apply": {
       "post": {
         "tags": [
@@ -12314,6 +13040,154 @@
           },
           "422": {
             "description": "A range that is not one of the four",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/usage/nodes/{id}/bandwidth": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "A node's traffic day by day in a month (UTC), with its allowance and alert level.",
+        "operationId": "adminNodeBandwidth",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Node id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "description": "`YYYY-MM` (UTC); this month when left out.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The month",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BandwidthView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A month that is not `YYYY-MM`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Set a node's monthly allowance and alert level (GB; leave one out for none).",
+        "operationId": "adminSetNodeBandwidth",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Node id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BandwidthLimitsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Set"
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A number out of range",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29279,6 +30153,104 @@
           }
         }
       },
+      "BandwidthDayView": {
+        "type": "object",
+        "description": "One day.",
+        "required": [
+          "day",
+          "received_bytes",
+          "sent_bytes"
+        ],
+        "properties": {
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The day of the month.",
+            "minimum": 0
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Received, in bytes."
+          },
+          "sent_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sent, in bytes."
+          }
+        }
+      },
+      "BandwidthLimitsRequest": {
+        "type": "object",
+        "description": "The allowance and the alert level.",
+        "properties": {
+          "alert_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The alert level in GB, 1 to 100000000; none for no alert."
+          },
+          "total_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The monthly allowance in GB, 1 to 100000000; none (or null) for unlimited."
+          }
+        }
+      },
+      "BandwidthView": {
+        "type": "object",
+        "description": "A node's traffic in one month.",
+        "required": [
+          "month",
+          "days",
+          "received_bytes",
+          "sent_bytes"
+        ],
+        "properties": {
+          "alert_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The alert level in GB (none: no alert)."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BandwidthDayView"
+            },
+            "description": "One entry per day of the month (1 to 28..31), days without traffic included."
+          },
+          "month": {
+            "type": "string",
+            "description": "`YYYY-MM`."
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the accounts received in the month, in bytes."
+          },
+          "sent_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they sent, in bytes."
+          },
+          "total_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The monthly allowance in GB (none: unlimited)."
+          }
+        }
+      },
       "BigDatabase": {
         "type": "object",
         "description": "A database, with whose it is.",
@@ -29347,6 +30319,43 @@
               "$ref": "#/components/schemas/BigDatabase"
             },
             "description": "Biggest first."
+          }
+        }
+      },
+      "BlockDeviceView": {
+        "type": "object",
+        "description": "A disk, a partition or an optical drive.",
+        "required": [
+          "name",
+          "kind",
+          "size",
+          "model"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`disk`, `part` or `rom`."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the disk reports (or empty)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The kernel's name (`sda`, `sda2`, `sr0`)."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The disk a partition belongs to."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size in bytes.",
+            "minimum": 0
           }
         }
       },
@@ -31468,6 +32477,27 @@
           }
         }
       },
+      "DismissRequest": {
+        "type": "object",
+        "description": "Put a notice away.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For how many days, 1 to 90 (7 when left out)."
+          },
+          "key": {
+            "type": "string",
+            "description": "The notice's key."
+          }
+        }
+      },
       "DnsTemplateInput": {
         "type": "object",
         "description": "A template to write.",
@@ -32358,6 +33388,64 @@
           "url": {
             "type": "string",
             "description": "Where to download from (a path on this panel)."
+          }
+        }
+      },
+      "FileSystemView": {
+        "type": "object",
+        "description": "One mounted file system (bytes).",
+        "required": [
+          "source",
+          "fstype",
+          "mount",
+          "size",
+          "used",
+          "available",
+          "inodes_total",
+          "inodes_used"
+        ],
+        "properties": {
+          "available": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Free for programs.",
+            "minimum": 0
+          },
+          "fstype": {
+            "type": "string",
+            "description": "The type (`ext4`, `tmpfs`)."
+          },
+          "inodes_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Inodes in all (0 for a file system without them).",
+            "minimum": 0
+          },
+          "inodes_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Inodes in use.",
+            "minimum": 0
+          },
+          "mount": {
+            "type": "string",
+            "description": "Where it is mounted."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "The device or source (`/dev/sda2`, `tmpfs`)."
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Used.",
+            "minimum": 0
           }
         }
       },
@@ -34147,6 +35235,53 @@
           }
         }
       },
+      "MailPreference": {
+        "type": "object",
+        "description": "Whether one event may be mailed.",
+        "required": [
+          "event_type",
+          "to_clients",
+          "to_admins"
+        ],
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "description": "The event (`backup_failed`, `node_offline`, ...)."
+          },
+          "for_admins": {
+            "type": "boolean",
+            "description": "Whether administrators can be told about it at all (read only)."
+          },
+          "for_clients": {
+            "type": "boolean",
+            "description": "Whether customers can be told about it at all (read only)."
+          },
+          "to_admins": {
+            "type": "boolean",
+            "description": "Whether it is mailed to administrators."
+          },
+          "to_clients": {
+            "type": "boolean",
+            "description": "Whether it is mailed to customers."
+          }
+        }
+      },
+      "MailPreferences": {
+        "type": "object",
+        "description": "Every event that can be mailed.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MailPreference"
+            },
+            "description": "The events."
+          }
+        }
+      },
       "MailboxRequest": {
         "type": "object",
         "description": "A mailbox to make.",
@@ -34323,6 +35458,70 @@
           "username": {
             "type": "string",
             "description": "Username."
+          }
+        }
+      },
+      "MemoryUseView": {
+        "type": "object",
+        "description": "Memory in bytes, in the columns of `free`.",
+        "required": [
+          "total",
+          "used",
+          "free",
+          "shared",
+          "buff_cache",
+          "available",
+          "swap_total",
+          "swap_used"
+        ],
+        "properties": {
+          "available": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What programs could still use.",
+            "minimum": 0
+          },
+          "buff_cache": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Buffers and the page cache.",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Not used at all.",
+            "minimum": 0
+          },
+          "shared": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shared memory.",
+            "minimum": 0
+          },
+          "swap_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Swap in all.",
+            "minimum": 0
+          },
+          "swap_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Swap in use.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in all.",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In use (not free, not buffers or cache).",
+            "minimum": 0
           }
         }
       },
@@ -34779,6 +35978,66 @@
         },
         "additionalProperties": false
       },
+      "NewsItem": {
+        "type": "object",
+        "description": "A published release (the News page).",
+        "required": [
+          "version",
+          "title",
+          "published_at",
+          "notes",
+          "url",
+          "installed"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean",
+            "description": "Whether it is the version this panel runs."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Its notes (Markdown, at most 8000 characters)."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was published (RFC 3339, UTC)."
+          },
+          "title": {
+            "type": "string",
+            "description": "The release's title."
+          },
+          "url": {
+            "type": "string",
+            "description": "The release's page."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version, `X.Y.Z`."
+          }
+        }
+      },
+      "NewsList": {
+        "type": "object",
+        "description": "The news: the newest releases and their notes.",
+        "required": [
+          "items",
+          "current_version"
+        ],
+        "properties": {
+          "current_version": {
+            "type": "string",
+            "description": "The version this panel runs."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsItem"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
       "NodeDatabases": {
         "type": "object",
         "description": "One node's databases.",
@@ -35131,6 +36390,86 @@
             "type": "string",
             "description": "`online`, `offline`, `draining` or `revoked`. `online` means the agent\nanswered a heartbeat within the last 45 seconds.",
             "example": "online"
+          }
+        }
+      },
+      "Notice": {
+        "type": "object",
+        "description": "Something an administrator should know.",
+        "required": [
+          "key",
+          "kind",
+          "severity",
+          "text"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service (`service_down`) or the version (`update_available`)."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable for the same situation (`disk_high:<node id>`): what a dismissal is about."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`node_offline`, `node_draining`, `disk_high`, `memory_high`, `service_down`,\n`bandwidth_alert`, `bandwidth_over`, `update_available` or `smtp_missing`."
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The node it is about."
+          },
+          "node_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name."
+          },
+          "severity": {
+            "type": "string",
+            "description": "`info`, `warning` or `critical`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The same in English, for logs and tools."
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A share in percent (`disk_high`, `memory_high`), GB (`bandwidth_*`), or none."
+          }
+        }
+      },
+      "NoticeList": {
+        "type": "object",
+        "description": "The notices.",
+        "required": [
+          "items",
+          "dismissed"
+        ],
+        "properties": {
+          "dismissed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are put away by this administrator right now."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "description": "The most serious first."
           }
         }
       },
@@ -36249,6 +37588,44 @@
             "format": "int32",
             "description": "The user id it runs as.",
             "minimum": 0
+          }
+        }
+      },
+      "ProcessorView": {
+        "type": "object",
+        "description": "One processor.",
+        "required": [
+          "index",
+          "vendor",
+          "model",
+          "mhz",
+          "cache_kib"
+        ],
+        "properties": {
+          "cache_kib": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its cache, in KiB (0 when not known).",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its number.",
+            "minimum": 0
+          },
+          "mhz": {
+            "type": "number",
+            "format": "double",
+            "description": "Its speed now, in MHz (0 when not known)."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model name (or empty)."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "The maker (`AuthenticAMD`, `GenuineIntel`, or empty)."
           }
         }
       },
@@ -37720,6 +39097,54 @@
           "root": {
             "type": "boolean",
             "description": "Whether the login is root."
+          }
+        }
+      },
+      "ServerHardwareView": {
+        "type": "object",
+        "description": "The node's processors, memory, file systems and disks.",
+        "required": [
+          "uname",
+          "processors",
+          "max_mhz",
+          "memory",
+          "filesystems",
+          "disks"
+        ],
+        "properties": {
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockDeviceView"
+            },
+            "description": "Disks, their partitions and optical drives."
+          },
+          "filesystems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileSystemView"
+            },
+            "description": "Every mounted file system with a size (like `df`)."
+          },
+          "max_mhz": {
+            "type": "number",
+            "format": "double",
+            "description": "The highest speed a processor can run at, in MHz (0 when not known)."
+          },
+          "memory": {
+            "$ref": "#/components/schemas/MemoryUseView",
+            "description": "Memory as `free` shows it."
+          },
+          "processors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProcessorView"
+            },
+            "description": "Every processor."
+          },
+          "uname": {
+            "type": "string",
+            "description": "What `uname -a` says."
           }
         }
       },

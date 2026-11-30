@@ -467,3 +467,71 @@ async fn only_an_administrator_with_the_right_sets_the_mail_server_and_the_passw
         "{events}"
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL and Redis"]
+async fn an_administrator_chooses_which_events_are_mailed(pool: PgPool) {
+    let e = env(&pool);
+    let root = e
+        .sign_in(account(&pool, "root1", "admin", &["super_admin"]).await)
+        .await;
+    let plain = e.sign_in(account(&pool, "plain", "admin", &[]).await).await;
+    let path = "/api/v1/admin/notifications/mail-preferences";
+    assert_eq!(
+        e.call(&plain, "GET", path, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, all) = e.call(&root, "GET", path, None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    let items = all["items"].as_array().unwrap();
+    let backup = items
+        .iter()
+        .find(|i| i["event_type"] == "backup_failed")
+        .unwrap();
+    assert_eq!(
+        (
+            backup["for_clients"].clone(),
+            backup["for_admins"].clone(),
+            backup["to_clients"].clone()
+        ),
+        (json!(true), json!(true), json!(true))
+    );
+    let offline = items
+        .iter()
+        .find(|i| i["event_type"] == "node_offline")
+        .unwrap();
+    assert_eq!(offline["for_clients"], json!(false));
+    assert!(
+        items
+            .iter()
+            .any(|i| i["event_type"] == "node_bandwidth_alert")
+    );
+
+    let change =
+        json!({"items": [{"event_type": "backup_failed", "to_clients": false, "to_admins": true}]});
+    assert_eq!(
+        e.call(&plain, "PUT", path, Some(change.clone())).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.call(&root, "PUT", path, Some(change)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, now) = e.call(&root, "GET", path, None).await;
+    let backup = now["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["event_type"] == "backup_failed")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (backup["to_clients"].clone(), backup["to_admins"].clone()),
+        (json!(false), json!(true))
+    );
+    let bad = json!({"items": [{"event_type": "no_such", "to_clients": true, "to_admins": true}]});
+    assert_eq!(
+        e.call(&root, "PUT", path, Some(bad)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
