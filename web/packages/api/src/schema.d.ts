@@ -1199,6 +1199,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest releases of Built Panel with their notes. */
+        get: operations["adminNews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/node-transfers": {
         parameters: {
             query?: never;
@@ -1451,6 +1468,26 @@ export interface paths {
          *     enough free memory for it.
          */
         post: operations["adminDropSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/server/hardware": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The node's processors, memory, file systems and disks (Server utilities: CPU, RAM, disk, server
+         *     information).
+         */
+        get: operations["adminServerHardware"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1749,6 +1786,58 @@ export interface paths {
         put?: never;
         /** Shows the host key of the node's SSH server (nothing is sent to it, no password). */
         post: operations["adminTerminalHostKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an administrator should know now: nodes, disks, services, bandwidth, updates, mail. */
+        get: operations["adminNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/notices/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a notice away for some days (only for the administrator who asks). */
+        post: operations["adminDismissNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/notifications/mail-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which events the panel may mail, to customers and to administrators. */
+        get: operations["getMailPreferences"];
+        /** Set which events the panel may mail (only the events given change). */
+        put: operations["putMailPreferences"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2497,6 +2586,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/tenants/{tenant}/cron-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cron jobs of a hosting account. */
+        get: operations["adminListCronJobs"];
+        put?: never;
+        /** Make a cron job for a hosting account. */
+        post: operations["adminCreateCronJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a cron job of a hosting account. */
+        put: operations["adminChangeCronJob"];
+        post?: never;
+        /** Remove a cron job of a hosting account. */
+        delete: operations["adminDeleteCronJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/tenants/{tenant}/cron-jobs/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a cron job of a hosting account now. */
+        post: operations["adminRunCronJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/update/apply": {
         parameters: {
             query?: never;
@@ -2561,6 +2703,24 @@ export interface paths {
         /** A node's CPU, memory, load and disk over time (the last 30 days at most). */
         get: operations["adminNodeUsage"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/usage/nodes/{id}/bandwidth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A node's traffic day by day in a month (UTC), with its allowance and alert level. */
+        get: operations["adminNodeBandwidth"];
+        /** Set a node's monthly allowance and alert level (GB; leave one out for none). */
+        put: operations["adminSetNodeBandwidth"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6591,6 +6751,64 @@ export interface components {
             /** @description `manual` or `schedule`. */
             trigger: string;
         };
+        /** @description One day. */
+        BandwidthDayView: {
+            /**
+             * Format: int32
+             * @description The day of the month.
+             */
+            day: number;
+            /**
+             * Format: int64
+             * @description Received, in bytes.
+             */
+            received_bytes: number;
+            /**
+             * Format: int64
+             * @description Sent, in bytes.
+             */
+            sent_bytes: number;
+        };
+        /** @description The allowance and the alert level. */
+        BandwidthLimitsRequest: {
+            /**
+             * Format: int32
+             * @description The alert level in GB, 1 to 100000000; none for no alert.
+             */
+            alert_gb?: number | null;
+            /**
+             * Format: int32
+             * @description The monthly allowance in GB, 1 to 100000000; none (or null) for unlimited.
+             */
+            total_gb?: number | null;
+        };
+        /** @description A node's traffic in one month. */
+        BandwidthView: {
+            /**
+             * Format: int32
+             * @description The alert level in GB (none: no alert).
+             */
+            alert_gb?: number | null;
+            /** @description One entry per day of the month (1 to 28..31), days without traffic included. */
+            days: components["schemas"]["BandwidthDayView"][];
+            /** @description `YYYY-MM`. */
+            month: string;
+            /**
+             * Format: int64
+             * @description What the accounts received in the month, in bytes.
+             */
+            received_bytes: number;
+            /**
+             * Format: int64
+             * @description What they sent, in bytes.
+             */
+            sent_bytes: number;
+            /**
+             * Format: int32
+             * @description The monthly allowance in GB (none: unlimited).
+             */
+            total_gb?: number | null;
+        };
         /** @description A database, with whose it is. */
         BigDatabase: {
             /** @description The hosting account's system name. */
@@ -6629,6 +6847,22 @@ export interface components {
         BigDatabaseList: {
             /** @description Biggest first. */
             items: components["schemas"]["BigDatabase"][];
+        };
+        /** @description A disk, a partition or an optical drive. */
+        BlockDeviceView: {
+            /** @description `disk`, `part` or `rom`. */
+            kind: string;
+            /** @description The model the disk reports (or empty). */
+            model: string;
+            /** @description The kernel's name (`sda`, `sda2`, `sr0`). */
+            name: string;
+            /** @description The disk a partition belongs to. */
+            parent?: string | null;
+            /**
+             * Format: int64
+             * @description Size in bytes.
+             */
+            size: number;
         };
         /** @description What the admin interface needs to start. */
         Bootstrap: {
@@ -7661,6 +7895,16 @@ export interface components {
              */
             total_bytes: number;
         };
+        /** @description Put a notice away. */
+        DismissRequest: {
+            /**
+             * Format: int32
+             * @description For how many days, 1 to 90 (7 when left out).
+             */
+            days?: number | null;
+            /** @description The notice's key. */
+            key: string;
+        };
         /** @description A template to write. */
         DnsTemplateInput: {
             /** @description What it is for. */
@@ -8128,6 +8372,40 @@ export interface components {
             expires_at: string;
             /** @description Where to download from (a path on this panel). */
             url: string;
+        };
+        /** @description One mounted file system (bytes). */
+        FileSystemView: {
+            /**
+             * Format: int64
+             * @description Free for programs.
+             */
+            available: number;
+            /** @description The type (`ext4`, `tmpfs`). */
+            fstype: string;
+            /**
+             * Format: int64
+             * @description Inodes in all (0 for a file system without them).
+             */
+            inodes_total: number;
+            /**
+             * Format: int64
+             * @description Inodes in use.
+             */
+            inodes_used: number;
+            /** @description Where it is mounted. */
+            mount: string;
+            /**
+             * Format: int64
+             * @description Size.
+             */
+            size: number;
+            /** @description The device or source (`/dev/sda2`, `tmpfs`). */
+            source: string;
+            /**
+             * Format: int64
+             * @description Used.
+             */
+            used: number;
         };
         /** @description One condition of a table view. */
         Filter: {
@@ -8994,6 +9272,24 @@ export interface components {
              */
             tenant_id?: string | null;
         };
+        /** @description Whether one event may be mailed. */
+        MailPreference: {
+            /** @description The event (`backup_failed`, `node_offline`, ...). */
+            event_type: string;
+            /** @description Whether administrators can be told about it at all (read only). */
+            for_admins?: boolean;
+            /** @description Whether customers can be told about it at all (read only). */
+            for_clients?: boolean;
+            /** @description Whether it is mailed to administrators. */
+            to_admins: boolean;
+            /** @description Whether it is mailed to customers. */
+            to_clients: boolean;
+        };
+        /** @description Every event that can be mailed. */
+        MailPreferences: {
+            /** @description The events. */
+            items: components["schemas"]["MailPreference"][];
+        };
         /** @description A mailbox to make. */
         MailboxRequest: {
             /**
@@ -9085,6 +9381,49 @@ export interface components {
             roles: string[];
             /** @description Username. */
             username: string;
+        };
+        /** @description Memory in bytes, in the columns of `free`. */
+        MemoryUseView: {
+            /**
+             * Format: int64
+             * @description What programs could still use.
+             */
+            available: number;
+            /**
+             * Format: int64
+             * @description Buffers and the page cache.
+             */
+            buff_cache: number;
+            /**
+             * Format: int64
+             * @description Not used at all.
+             */
+            free: number;
+            /**
+             * Format: int64
+             * @description Shared memory.
+             */
+            shared: number;
+            /**
+             * Format: int64
+             * @description Swap in all.
+             */
+            swap_total: number;
+            /**
+             * Format: int64
+             * @description Swap in use.
+             */
+            swap_used: number;
+            /**
+             * Format: int64
+             * @description Memory in all.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description In use (not free, not buffers or cache).
+             */
+            used: number;
         };
         /** @description Body of the 202 answer to a password login when 2FA is enabled. */
         MfaChallenge: {
@@ -9295,6 +9634,31 @@ export interface components {
         NewPassword: {
             /** @description The password; a strong one is made (and shown once) when it is left out. */
             password?: string | null;
+        };
+        /** @description A published release (the News page). */
+        NewsItem: {
+            /** @description Whether it is the version this panel runs. */
+            installed: boolean;
+            /** @description Its notes (Markdown, at most 8000 characters). */
+            notes: string;
+            /**
+             * Format: date-time
+             * @description When it was published (RFC 3339, UTC).
+             */
+            published_at: string;
+            /** @description The release's title. */
+            title: string;
+            /** @description The release's page. */
+            url: string;
+            /** @description The version, `X.Y.Z`. */
+            version: string;
+        };
+        /** @description The news: the newest releases and their notes. */
+        NewsList: {
+            /** @description The version this panel runs. */
+            current_version: string;
+            /** @description Newest first. */
+            items: components["schemas"]["NewsItem"][];
         };
         /** @description One node's databases. */
         NodeDatabases: {
@@ -9511,6 +9875,44 @@ export interface components {
              * @example online
              */
             status: string;
+        };
+        /** @description Something an administrator should know. */
+        Notice: {
+            /** @description The service (`service_down`) or the version (`update_available`). */
+            detail?: string | null;
+            /** @description Stable for the same situation (`disk_high:<node id>`): what a dismissal is about. */
+            key: string;
+            /**
+             * @description `node_offline`, `node_draining`, `disk_high`, `memory_high`, `service_down`,
+             *     `bandwidth_alert`, `bandwidth_over`, `update_available` or `smtp_missing`.
+             */
+            kind: string;
+            /**
+             * Format: uuid
+             * @description The node it is about.
+             */
+            node_id?: string | null;
+            /** @description Its name. */
+            node_name?: string | null;
+            /** @description `info`, `warning` or `critical`. */
+            severity: string;
+            /** @description The same in English, for logs and tools. */
+            text: string;
+            /**
+             * Format: int64
+             * @description A share in percent (`disk_high`, `memory_high`), GB (`bandwidth_*`), or none.
+             */
+            value?: number | null;
+        };
+        /** @description The notices. */
+        NoticeList: {
+            /**
+             * Format: int64
+             * @description How many are put away by this administrator right now.
+             */
+            dismissed: number;
+            /** @description The most serious first. */
+            items: components["schemas"]["Notice"][];
         };
         /** @description The inbox. */
         NotificationList: {
@@ -10075,6 +10477,28 @@ export interface components {
              * @description The user id it runs as.
              */
             uid: number;
+        };
+        /** @description One processor. */
+        ProcessorView: {
+            /**
+             * Format: int64
+             * @description Its cache, in KiB (0 when not known).
+             */
+            cache_kib: number;
+            /**
+             * Format: int32
+             * @description Its number.
+             */
+            index: number;
+            /**
+             * Format: double
+             * @description Its speed now, in MHz (0 when not known).
+             */
+            mhz: number;
+            /** @description The model name (or empty). */
+            model: string;
+            /** @description The maker (`AuthenticAMD`, `GenuineIntel`, or empty). */
+            vendor: string;
         };
         /** @description This installation's signature of the authority's challenge for its domain. */
         ProofView: {
@@ -10803,6 +11227,24 @@ export interface components {
             problems: string[];
             /** @description Whether the login is root. */
             root: boolean;
+        };
+        /** @description The node's processors, memory, file systems and disks. */
+        ServerHardwareView: {
+            /** @description Disks, their partitions and optical drives. */
+            disks: components["schemas"]["BlockDeviceView"][];
+            /** @description Every mounted file system with a size (like `df`). */
+            filesystems: components["schemas"]["FileSystemView"][];
+            /**
+             * Format: double
+             * @description The highest speed a processor can run at, in MHz (0 when not known).
+             */
+            max_mhz: number;
+            /** @description Memory as `free` shows it. */
+            memory: components["schemas"]["MemoryUseView"];
+            /** @description Every processor. */
+            processors: components["schemas"]["ProcessorView"][];
+            /** @description What `uname -a` says. */
+            uname: string;
         };
         /** @description What a node says about itself. */
         ServerInfoView: {
@@ -17184,6 +17626,47 @@ export interface operations {
             };
         };
     };
+    adminNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `true` reads the release site again instead of the copy of the last six hours. */
+                refresh: boolean | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The releases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.settings.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `release_site_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminListNodeTransfers: {
         parameters: {
             query?: never;
@@ -17946,6 +18429,56 @@ export interface operations {
             };
             /** @description There is not enough free memory for what is in swap */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminServerHardware: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the node has */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerHardwareView"];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.server.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18911,6 +19444,150 @@ export interface operations {
             };
             /** @description `node_address_unknown` or `ssh_unreachable` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notices (without the ones put away) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.settings.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDismissNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissRequest"];
+            };
+        };
+        responses: {
+            /** @description Put away */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied` (needs admin.settings.read) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A key or a number of days out of range */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getMailPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailPreferences"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.settings.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putMailPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailPreferences"];
+            };
+        };
+        responses: {
+            /** @description Set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied` (needs admin.settings.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An event that does not exist */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21116,6 +21793,278 @@ export interface operations {
             };
         };
     };
+    adminListCronJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Hosting account id */
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The jobs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.users.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminCreateCronJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Hosting account id */
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRequest"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.users.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `name_taken` or `limit_reached` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The schedule, command or timeout break the rules */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminChangeCronJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Hosting account id */
+                tenant: string;
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRequest"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.users.manage) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such account or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `name_taken` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The schedule, command or timeout break the rules */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteCronJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Hosting account id */
+                tenant: string;
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied` (needs admin.users.manage) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such account or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRunCronJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Hosting account id */
+                tenant: string;
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked for */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied` (needs admin.users.manage) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such account or job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `tenant_not_running` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     updateApply: {
         parameters: {
             query?: never;
@@ -21273,6 +22222,104 @@ export interface operations {
                 };
             };
             /** @description A range that is not one of the four */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminNodeBandwidth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node id */
+                id: string;
+                /** @description `YYYY-MM` (UTC); this month when left out. */
+                month: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BandwidthView"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A month that is not `YYYY-MM` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetNodeBandwidth: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Node id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BandwidthLimitsRequest"];
+            };
+        };
+        responses: {
+            /** @description Set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A number out of range */
             422: {
                 headers: {
                     [name: string]: unknown;

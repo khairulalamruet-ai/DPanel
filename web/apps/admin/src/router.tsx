@@ -76,6 +76,7 @@ import {
   AdminSystemToolsPage,
   filterNavItems,
   registeredFrontendModules,
+  ServerUtilitiesPage,
 } from "@builtpanel/modules";
 import { useTranslation } from "@builtpanel/i18n";
 
@@ -510,6 +511,19 @@ const systemRoute = createRoute({
   component: AdminSystemPage,
 });
 
+// Server utilities: CPU, RAM, disk, bandwidth, reboot, cron, notices, information, news, mail.
+const serverUtilitiesIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/server-utilities",
+  component: () => <ServerUtilitiesPage tool="cpu" />,
+});
+
+const serverUtilitiesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/server-utilities/$tool",
+  component: ServerUtilitiesPage,
+});
+
 const adminServerToolsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/server-tools",
@@ -800,6 +814,8 @@ const routeTree = rootRoute.addChildren([
   clientProcessesRoute,
   processesRoute,
   adminProcessesRoute,
+  serverUtilitiesIndexRoute,
+  serverUtilitiesRoute,
   adminSystemRoute,
   systemRoute,
   adminServerToolsRoute,

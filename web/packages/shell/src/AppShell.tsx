@@ -11,6 +11,7 @@ import {
   Users,
   Settings,
   LogOut,
+  ChevronDown,
 } from "lucide-react";
 
 export interface NavItem {
@@ -20,6 +21,53 @@ export interface NavItem {
   href: string;
   permission?: string;
   feature?: string;
+  /** A submenu, opened and closed by the item. */
+  children?: NavItem[];
+}
+
+const linkClass =
+  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors";
+
+function currentPath(): string {
+  return typeof window !== "undefined" ? window.location.pathname : "";
+}
+
+/** A menu item with a submenu: open while one of its pages is shown, or when clicked. */
+function NavGroup({ item, label }: { item: NavItem; label: (key: string) => string }) {
+  const path = currentPath();
+  const here = (item.children ?? []).some((c) => path === c.href || path.startsWith(`${c.href}/`));
+  const [open, setOpen] = useState(here);
+  return (
+    <div data-testid={`nav-group-${item.id}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`${linkClass} w-full justify-between ${here ? "text-foreground" : ""}`}
+        aria-expanded={open}
+      >
+        <span className="flex items-center gap-3">
+          {item.icon}
+          <span>{label(item.labelKey)}</span>
+        </span>
+        <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="ml-4 mt-1 space-y-0.5 border-l pl-2">
+          {(item.children ?? []).map((c) => (
+            <a
+              key={c.id}
+              href={c.href}
+              className={`${linkClass} py-1.5 ${path === c.href ? "bg-accent text-accent-foreground" : ""}`}
+              aria-current={path === c.href ? "page" : undefined}
+            >
+              {c.icon}
+              <span>{label(c.labelKey)}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export interface AppShellProps {
@@ -123,16 +171,16 @@ export function AppShell({ title, navItems, headerActions, banner, children }: A
           {/* The menu scrolls on its own; the account stays below it, never on top of it. */}
           <div className="min-h-0 flex-1 overflow-y-auto py-4">
             <nav className="space-y-1">
-              {items.map((item) => (
-                <a
-                  key={item.id}
-                  href={item.href}
-                  className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                >
-                  {item.icon}
-                  <span>{t(item.labelKey)}</span>
-                </a>
-              ))}
+              {items.map((item) =>
+                item.children && item.children.length > 0 ? (
+                  <NavGroup key={item.id} item={item} label={(k) => t(k)} />
+                ) : (
+                  <a key={item.id} href={item.href} className={linkClass}>
+                    {item.icon}
+                    <span>{t(item.labelKey)}</span>
+                  </a>
+                ),
+              )}
             </nav>
           </div>
 

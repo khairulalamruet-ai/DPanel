@@ -1,5 +1,5 @@
 import React from "react";
-import { LayoutDashboard, ShieldCheck, ShieldAlert, Sparkles, Puzzle, Globe, Users, Settings, FileText, Boxes, Server, Activity, Layers, Lock, FileCode2, Cpu, Database, Folder, Archive, Clock, Terminal, Wrench, Flame, Mail, Briefcase, ArrowRightLeft, KeyRound, Palette, ArrowUpCircle, Key, Network } from "lucide-react";
+import { Gauge, Bell, Newspaper, Power, HardDrive, MemoryStick, Contact, Timer, SquareTerminal, Info, ServerCog, LayoutDashboard, ShieldCheck, ShieldAlert, Sparkles, Puzzle, Globe, Users, Settings, FileText, Boxes, Server, Activity, Layers, Lock, FileCode2, Cpu, Database, Folder, Archive, Clock, Terminal, Wrench, Flame, Mail, Briefcase, ArrowRightLeft, KeyRound, Palette, ArrowUpCircle, Key, Network } from "lucide-react";
 
 export interface ModuleManifest {
   name: string;
@@ -18,6 +18,8 @@ export interface ModuleNavItem {
   order?: number;
   permission?: string;
   feature?: string;
+  /** A submenu: the item opens and closes it (its own `href` is the first child's). */
+  children?: ModuleNavItem[];
 }
 
 export interface FrontendModule {
@@ -26,7 +28,41 @@ export interface FrontendModule {
   clientNav?: ModuleNavItem[];
 }
 
+const SU = "/admin/server-utilities";
+
 export const registeredFrontendModules: FrontendModule[] = [
+  {
+    manifest: {
+      name: "server-utilities",
+      title: { en: "Server utilities", bn: "সার্ভার ইউটিলিটি" },
+      category: "tools",
+      core: true,
+      permissions: ["admin.server.read", "admin.server.manage", "admin.nodes.read", "admin.users.read", "admin.settings.read"],
+    },
+    adminNav: [
+      {
+        id: "server-utilities",
+        labelKey: "serverUtilities.nav",
+        icon: <ServerCog className="h-4 w-4" />,
+        href: `${SU}/cpu`,
+        order: 63,
+        children: [
+          { id: "su-terminal", labelKey: "serverUtilities.menu.terminal", icon: <SquareTerminal className="h-4 w-4" />, href: `${SU}/terminal`, permission: "admin.server.manage" },
+          { id: "su-cpu", labelKey: "serverUtilities.menu.cpu", icon: <Cpu className="h-4 w-4" />, href: `${SU}/cpu`, permission: "admin.server.read" },
+          { id: "su-ram", labelKey: "serverUtilities.menu.ram", icon: <MemoryStick className="h-4 w-4" />, href: `${SU}/ram`, permission: "admin.server.read" },
+          { id: "su-disk", labelKey: "serverUtilities.menu.disk", icon: <HardDrive className="h-4 w-4" />, href: `${SU}/disk`, permission: "admin.server.read" },
+          { id: "su-bandwidth", labelKey: "serverUtilities.menu.bandwidth", icon: <Gauge className="h-4 w-4" />, href: `${SU}/bandwidth`, permission: "admin.nodes.read" },
+          { id: "su-reboot", labelKey: "serverUtilities.menu.reboot", icon: <Power className="h-4 w-4" />, href: `${SU}/reboot`, permission: "admin.server.manage" },
+          { id: "su-cron", labelKey: "serverUtilities.menu.cron", icon: <Timer className="h-4 w-4" />, href: `${SU}/cron`, permission: "admin.users.read" },
+          { id: "su-contacts", labelKey: "serverUtilities.menu.contacts", icon: <Contact className="h-4 w-4" />, href: "/admin/notifications", permission: "admin.settings.read" },
+          { id: "su-notices", labelKey: "serverUtilities.menu.notices", icon: <Bell className="h-4 w-4" />, href: `${SU}/notices`, permission: "admin.settings.read" },
+          { id: "su-info", labelKey: "serverUtilities.menu.info", icon: <Info className="h-4 w-4" />, href: `${SU}/info`, permission: "admin.server.read" },
+          { id: "su-news", labelKey: "serverUtilities.menu.news", icon: <Newspaper className="h-4 w-4" />, href: `${SU}/news`, permission: "admin.settings.read" },
+          { id: "su-mail", labelKey: "serverUtilities.menu.mail", icon: <Mail className="h-4 w-4" />, href: `${SU}/mail`, permission: "admin.settings.read" },
+        ],
+      },
+    ],
+  },
   {
     manifest: {
       name: "admin-tools",
@@ -1049,6 +1085,14 @@ export function filterNavItems(
 
       // 3. Permission Gate
       if (!hasPerm(item.permission)) continue;
+
+      // 4. A submenu keeps the children the account may see, and goes when none is left.
+      if (item.children) {
+        const children = item.children.filter((c) => hasFeat(c.feature) && hasPerm(c.permission));
+        if (children.length === 0) continue;
+        navs.push({ ...item, href: children[0].href, children });
+        continue;
+      }
 
       navs.push(item);
     }
