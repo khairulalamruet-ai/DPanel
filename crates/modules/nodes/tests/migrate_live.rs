@@ -181,6 +181,8 @@ fn env(pool: &PgPool) -> Env {
             audit: builtpanel_audit::AuditWriter::new(pool.clone()),
             migrate: MigrateSettings {
                 installer_url: "https://example.invalid/get.sh".to_owned(),
+                repo: "owner/name".to_owned(),
+                token_file: None,
                 allow_local_ssh: true,
             },
         })

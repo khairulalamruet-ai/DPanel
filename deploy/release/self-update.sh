@@ -13,6 +13,8 @@
 #      which only root writes and the panel reads.
 #
 # /etc/builtpanel/update.conf (root's file, optional) may set REPO=owner/name or BASE_URL=https://...
+# A private repository: /etc/builtpanel/secrets/release_token (a GitHub token that can read it, kept
+# by the installer) makes it read the release through the GitHub API instead (not with BASE_URL).
 set -uo pipefail
 
 REQ_DIR=/var/lib/builtpanel/update-request
@@ -89,7 +91,32 @@ mkdir "$WORK/incoming"
 
 # --- fetch ----------------------------------------------------------------------------------
 status running downloading "$VER" "$OLD" "Downloading release $VER."
-get() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 900 -o "$2" "$BASE_URL/v$VER/$1"; }
+TOKEN_FILE="${BUILTPANEL_RELEASE_TOKEN_FILE:-/etc/builtpanel/secrets/release_token}"
+TOKEN=""
+[ ! -s "$TOKEN_FILE" ] || TOKEN="$(head -c 512 "$TOKEN_FILE" | tr -d ' \t\r\n')"
+if [ -n "$TOKEN" ] && [[ "$TOKEN" =~ ^[A-Za-z0-9_]+$ ]]; then
+    # The token goes to curl in a header file, never on a command line; curl does not pass it on to
+    # the storage address GitHub redirects the download to.
+    ( umask 077; printf 'Authorization: Bearer %s\nX-GitHub-Api-Version: 2022-11-28\n' "$TOKEN" > "$WORK/gh-header" )
+    api() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 900 -H @"$WORK/gh-header" "$@"; }
+    api -H 'Accept: application/vnd.github+json' -o "$WORK/release.json" "https://api.github.com/repos/$REPO/releases/tags/v$VER" \
+        || fail downloading "Release v$VER could not be read from $REPO with the GitHub token (is it still valid?)."
+    get() {
+        local url
+        url="$(python3 - "$WORK/release.json" "$1" <<'PY2'
+import json, sys
+for a in json.load(open(sys.argv[1])).get("assets", []):
+    if a.get("name") == sys.argv[2]:
+        print(a["url"])
+        break
+PY2
+)" || return 1
+        [ -n "$url" ] || return 1
+        api -H 'Accept: application/octet-stream' -o "$2" "$url"
+    }
+else
+    get() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 900 -o "$2" "$BASE_URL/v$VER/$1"; }
+fi
 get "$NAME.tar.gz" "$WORK/incoming/$NAME.tar.gz" || fail downloading "The release archive could not be downloaded ($BASE_URL/v$VER/$NAME.tar.gz)."
 get release-manifest.json "$WORK/incoming/release-manifest.json" || fail downloading "The signed release manifest could not be downloaded; releases without it are not installed."
 

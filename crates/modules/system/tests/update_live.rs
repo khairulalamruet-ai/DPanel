@@ -57,6 +57,7 @@ async fn the_panel_tells_once_and_updates_itself_only_when_allowed(pool: PgPool)
         repo: "owner/name".to_owned(),
         request_dir: root.join("request"),
         status_dir: root.join("status"),
+        token_file: None,
     };
     std::fs::create_dir_all(&config.request_dir).unwrap();
     std::fs::create_dir_all(&config.status_dir).unwrap();

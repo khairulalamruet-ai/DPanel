@@ -437,12 +437,25 @@ pub async fn create_enrollment(
         .map(|url| format!("builtpanel-agent enroll --server {url}{pin} --token {token_text}"));
     // The same join as one command for a blank server. The token travels in the environment of the
     // installer (not on its command line), so it is not shown in the process list.
+    // A private release repository needs a GitHub token on the new server too; the page shows where it
+    // goes, never the panel's own token.
+    let private = state.migrate.github_token().is_some();
     let install_command = state.public_url.as_deref().zip(state.ca.as_deref()).map(|(url, ca)| {
-        let installer = &state.migrate.installer_url;
-        format!(
-            "curl -fsSL {installer} | sudo BUILTPANEL_ENROLL_TOKEN={token_text} bash -s -- --join-server {url} --join-fingerprint sha256:{}",
-            ca.fingerprint_sha256()
-        )
+        let fp = ca.fingerprint_sha256();
+        if private {
+            let installer = state.migrate.private_installer_url();
+            format!(
+                "export BUILTPANEL_GITHUB_TOKEN='<a GitHub token that can read {repo}>'; \
+                 curl -fsSL -H \"Authorization: Bearer $BUILTPANEL_GITHUB_TOKEN\" -H 'Accept: application/vnd.github.raw' {installer} | \
+                 sudo BUILTPANEL_ENROLL_TOKEN={token_text} BUILTPANEL_GITHUB_TOKEN=\"$BUILTPANEL_GITHUB_TOKEN\" bash -s -- --join-server {url} --join-fingerprint sha256:{fp}",
+                repo = state.migrate.repo
+            )
+        } else {
+            let installer = &state.migrate.installer_url;
+            format!(
+                "curl -fsSL {installer} | sudo BUILTPANEL_ENROLL_TOKEN={token_text} bash -s -- --join-server {url} --join-fingerprint sha256:{fp}"
+            )
+        }
     });
     let body = CreatedEnrollment {
         id: created.id,

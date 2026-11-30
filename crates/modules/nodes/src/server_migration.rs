@@ -46,6 +46,11 @@ use crate::{NodesState, internal, issue_enrollment, valid_node_name};
 pub struct MigrateSettings {
     /// The one-command installer (`get.sh`) a new server downloads.
     pub installer_url: String,
+    /// `owner/name` of the release repository. A private one is read through the GitHub API.
+    pub repo: String,
+    /// The GitHub token of a private release repository (one line; the installer keeps it). Without
+    /// the file the repository is public.
+    pub token_file: Option<std::path::PathBuf>,
     /// Whether this machine's own addresses may be connected to (tests only).
     pub allow_local_ssh: bool,
 }
@@ -54,9 +59,56 @@ impl Default for MigrateSettings {
     fn default() -> Self {
         Self {
             installer_url: DEFAULT_INSTALLER_URL.to_owned(),
+            repo: std::env::var("BUILTPANEL_UPDATE_REPO")
+                .ok()
+                .filter(|r| valid_repo(r))
+                .unwrap_or_else(|| DEFAULT_REPO.to_owned()),
+            token_file: Some(std::path::PathBuf::from(
+                std::env::var("BUILTPANEL_UPDATE_TOKEN_FILE")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| "/etc/builtpanel/secrets/release_token".to_owned()),
+            )),
             allow_local_ssh: false,
         }
     }
+}
+
+impl MigrateSettings {
+    /// The token of a private release repository, read now (a new token works at once); `None` when
+    /// the repository is public.
+    #[must_use]
+    pub fn github_token(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.token_file.as_ref()?).ok()?;
+        let token = text.trim();
+        (!token.is_empty()
+            && token.len() <= 512
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| token.to_owned())
+    }
+
+    /// Where `get.sh` is read from with a token, in a private repository (the GitHub API's raw file).
+    #[must_use]
+    pub fn private_installer_url(&self) -> String {
+        format!(
+            "https://api.github.com/repos/{}/contents/deploy/get.sh",
+            self.repo
+        )
+    }
+}
+
+/// The release repository unless `BUILTPANEL_UPDATE_REPO` says otherwise.
+pub const DEFAULT_REPO: &str = "khairulalamruet-ai/DPanel";
+
+fn valid_repo(repo: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    };
+    matches!(repo.split_once('/'), Some((a, b)) if ok(a) && ok(b))
 }
 
 /// Where the one-command installer is published (the same release channel as the panel itself).
@@ -432,18 +484,32 @@ fn parse_facts(output: &[String]) -> ServerFacts {
 
 /// The one-command join, as run on the new server (a pipeline from the installer's address). `sudo_prefix`
 /// is `sudo -n ` for a login that is not root. The token goes in the installer's environment, not on a
-/// command line.
+/// command line. With `github_token` (a private release repository, checked to be letters, digits and
+/// `_` only) the installer is read with it and the installer gets it too, for the release itself.
 fn remote_command(
     installer_url: &str,
+    github_token: Option<&str>,
     sudo_prefix: &str,
     token: &str,
     server: &str,
     fingerprint: &str,
 ) -> String {
+    let (fetch, gh_env) = match github_token {
+        Some(gh) => (
+            format!(
+                "{{ curl -fsSL -H 'Authorization: Bearer {gh}' -H 'Accept: application/vnd.github.raw' '{installer_url}' \
+                 || wget -qO- --header='Authorization: Bearer {gh}' --header='Accept: application/vnd.github.raw' '{installer_url}'; }}"
+            ),
+            format!(" BUILTPANEL_GITHUB_TOKEN='{gh}'"),
+        ),
+        None => (
+            format!("{{ curl -fsSL '{installer_url}' || wget -qO- '{installer_url}'; }}"),
+            String::new(),
+        ),
+    };
     format!(
-        "export DEBIAN_FRONTEND=noninteractive; \
-         {{ curl -fsSL '{installer_url}' || wget -qO- '{installer_url}'; }} | \
-         {sudo_prefix}env BUILTPANEL_ENROLL_TOKEN='{token}' bash -s -- --join-server '{server}' --join-fingerprint 'sha256:{fingerprint}' 2>&1"
+        "export DEBIAN_FRONTEND=noninteractive; {fetch} | \
+         {sudo_prefix}env BUILTPANEL_ENROLL_TOKEN='{token}'{gh_env} bash -s -- --join-server '{server}' --join-fingerprint 'sha256:{fingerprint}' 2>&1"
     )
 }
 
@@ -488,8 +554,15 @@ async fn run_job(
         }
     };
     let sudo = if login.user == "root" { "" } else { "sudo -n " };
+    let github_token = state.migrate.github_token();
+    let installer = if github_token.is_some() {
+        state.migrate.private_installer_url()
+    } else {
+        state.migrate.installer_url.clone()
+    };
     let command = remote_command(
-        &state.migrate.installer_url,
+        &installer,
+        github_token.as_deref(),
         sudo,
         &token,
         &server,
@@ -505,7 +578,11 @@ async fn run_job(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let writer = {
         let db = state.db.clone();
-        let secrets = [password.clone(), token.clone()];
+        let secrets = [
+            password.clone(),
+            token.clone(),
+            github_token.clone().unwrap_or_default(),
+        ];
         tokio::spawn(async move {
             let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
             let mut batch = String::new();
@@ -1003,6 +1080,7 @@ pub async fn move_accounts(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -1040,6 +1118,7 @@ mod tests {
     fn the_command_carries_the_token_in_the_environment_only() {
         let c = remote_command(
             "https://example.com/get.sh",
+            None,
             "sudo -n ",
             "dhn_tok",
             "https://panel.example.com:8443",
@@ -1050,6 +1129,37 @@ mod tests {
             "--join-server 'https://panel.example.com:8443' --join-fingerprint 'sha256:ab12'"
         ));
         assert!(c.contains("curl -fsSL 'https://example.com/get.sh' || wget -qO-"));
+        assert!(!c.contains("GITHUB"));
+    }
+
+    #[test]
+    fn a_private_repository_is_read_with_the_token() {
+        let c = remote_command(
+            "https://api.github.com/repos/o/r/contents/deploy/get.sh",
+            Some("github_pat_X1"),
+            "",
+            "dhn_tok",
+            "https://panel.example.com:8443",
+            "ab12",
+        );
+        assert!(c.contains("curl -fsSL -H 'Authorization: Bearer github_pat_X1' -H 'Accept: application/vnd.github.raw' 'https://api.github.com/repos/o/r/contents/deploy/get.sh'"));
+        assert!(c.contains("env BUILTPANEL_ENROLL_TOKEN='dhn_tok' BUILTPANEL_GITHUB_TOKEN='github_pat_X1' bash -s --"));
+        let dir = std::env::temp_dir().join(format!("bp-mig-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("release_token");
+        let settings = MigrateSettings {
+            installer_url: String::new(),
+            repo: "o/r".to_owned(),
+            token_file: Some(file.clone()),
+            allow_local_ssh: false,
+        };
+        assert_eq!(settings.github_token(), None);
+        std::fs::write(&file, "github_pat_X1\n").unwrap();
+        assert_eq!(settings.github_token().as_deref(), Some("github_pat_X1"));
+        std::fs::write(&file, "x' ; rm -rf /").unwrap();
+        assert_eq!(settings.github_token(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(valid_repo("o/r") && !valid_repo("o/r/x") && !valid_repo("o r/x"));
     }
 
     #[test]

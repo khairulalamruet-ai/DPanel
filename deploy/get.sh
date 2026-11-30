@@ -17,6 +17,15 @@
 #   --url BASE           download the archive and its .sha256 from BASE (any https address, e.g. a
 #                        private server or bucket) instead of GitHub
 #   --header 'H: V'      an HTTP header for the download (e.g. 'Authorization: Bearer TOKEN')
+#
+# A private repository: put a GitHub token that can read it (fine-grained: Contents read-only on
+# the repository) in BUILTPANEL_GITHUB_TOKEN, never on a command line. The releases are then read
+# through the GitHub API, and the token is kept for the panel's own updates
+# (/etc/builtpanel/secrets/release_token, readable by root and the panel only). get.sh itself:
+#
+#   export BUILTPANEL_GITHUB_TOKEN=github_pat_...
+#   curl -fsSL -H "Authorization: Bearer $BUILTPANEL_GITHUB_TOKEN" -H 'Accept: application/vnd.github.raw' \
+#     https://api.github.com/repos/khairulalamruet-ai/DPanel/contents/deploy/get.sh | sudo -E bash
 #   --tarball FILE       install from a release archive already on this machine (no download)
 #   --no-agent           the control plane only; nodes are added from other servers
 #   --join-server URL --join-fingerprint sha256:HEX
@@ -50,7 +59,7 @@ while [ $# -gt 0 ]; do
         --no-upgrade) UPGRADE=0; shift ;;
         --no-resume) RESUME=0; shift ;;
         --check) CHECK_ONLY=1; PASS+=("$1"); shift ;;
-        -h | --help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) PASS+=("$1"); shift ;;
     esac
 done
@@ -141,6 +150,28 @@ WORK="$(mktemp -d /var/tmp/builtpanel-get.XXXXXX)"
 # Only the script itself may run this: the spinner is a copy of it, and would delete the folder.
 trap 'if ui_is_main; then ui_cleanup; rm -rf "$WORK"; fi' EXIT
 
+# The token of a private repository (BUILTPANEL_GITHUB_TOKEN, or GH_TOKEN / GITHUB_TOKEN as gh sets them).
+GH_TOKEN="${BUILTPANEL_GITHUB_TOKEN:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
+GH_TOKEN="$(printf '%s' "$GH_TOKEN" | tr -d ' \t\r\n')"
+if [ -n "$GH_TOKEN" ]; then
+    [[ "$GH_TOKEN" =~ ^[A-Za-z0-9_]+$ ]] || die "BUILTPANEL_GITHUB_TOKEN does not look like a GitHub token"
+    ( umask 077; printf 'Authorization: Bearer %s\nX-GitHub-Api-Version: 2022-11-28\n' "$GH_TOKEN" > "$WORK/gh-header" )
+    # install.sh keeps it for the panel's own updates (from the environment, never a command line).
+    export BUILTPANEL_GITHUB_TOKEN="$GH_TOKEN"
+fi
+gh_api() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -H @"$WORK/gh-header" "$@"; }
+# gh_asset RELEASE_JSON NAME FILE: downloads the release's asset NAME. The API names every asset by
+# its address (".../releases/assets/<id>") followed by its name, in that order, in the JSON.
+gh_asset() {
+    local url
+    url=$(printf '%s' "$1" | grep -oE '"(url|name)": *"[^"]*"' | awk -v want="$2" '
+        { v = $0; sub(/^"[a-z]+": *"/, "", v); sub(/"$/, "", v) }
+        /^"url"/ { u = (v ~ /\/releases\/assets\/[0-9]+$/) ? v : ""; next }
+        /^"name"/ { if (u != "" && v == want) { print u; exit } u = "" }')
+    [ -n "$url" ] || return 1
+    gh_api -H 'Accept: application/octet-stream' -o "$3" "$url"
+}
+
 # --- the release ----------------------------------------------------------------------------
 if [ -n "$TARBALL" ]; then
     [ -f "$TARBALL" ] || die "$TARBALL is not a file"
@@ -158,20 +189,40 @@ elif [ -n "$BASE_URL" ]; then
     say "downloading Built Panel $VERSION ($ARCH) from $BASE_URL"
     curl -fsSL --retry 3 ${HEADER[@]+"${HEADER[@]}"} -o "$WORK/release.tar.gz" "$BASE_URL/$name" || die "cannot download $BASE_URL/$name"
     curl -fsSL --retry 3 ${HEADER[@]+"${HEADER[@]}"} -o "$WORK/release.sha256" "$BASE_URL/$name.sha256" || die "cannot download the checksum"
+elif [ -n "$GH_TOKEN" ]; then
+    # A private repository: the GitHub API with the token. The token goes to curl in a header file
+    # (not on its command line); curl does not send it on to the storage address GitHub redirects to.
+    say "looking for the release of $REPO (with the GitHub token)"
+    if [ -z "$VERSION" ]; then
+        rel=$(gh_api -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/releases/latest") \
+            || die "cannot read the latest release of $REPO with the token (does it have read access to the repository?)"
+    else
+        [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "--version does not look like a version number"
+        rel=$(gh_api -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/releases/tags/v$VERSION") \
+            || die "no release v$VERSION of $REPO can be read with the token"
+    fi
+    tag=$(printf '%s' "$rel" | grep -oE '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+    [ -n "$tag" ] || die "the GitHub API's answer names no release"
+    VERSION="${tag#v}"
+    [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "the release's tag does not look like a version number"
+    name="builtpanel-${VERSION}-linux-${ARCH}.tar.gz"
+    say "downloading Built Panel $VERSION ($ARCH)"
+    gh_asset "$rel" "$name" "$WORK/release.tar.gz" || die "cannot download $name from the release v$VERSION"
+    gh_asset "$rel" "$name.sha256" "$WORK/release.sha256" || die "cannot download the checksum $name.sha256"
 else
     if [ -z "$VERSION" ]; then
         say "looking for the latest release of $REPO"
         # The page /releases/latest redirects to /releases/tag/<tag>. (Not api.github.com: it
         # allows 60 requests an hour per address and then answers 403, e.g. on shared hosts.)
         tag=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's#.*/releases/tag/\([^/?]*\)$#\1#p')
-        [ -n "$tag" ] || die "no release found for $REPO (give one with --version)"
+        [ -n "$tag" ] || die "no release found for $REPO (a private repository needs BUILTPANEL_GITHUB_TOKEN; or give one with --version)"
         VERSION="${tag#v}"
     fi
     [[ "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "--version does not look like a version number"
     name="builtpanel-${VERSION}-linux-${ARCH}.tar.gz"
     base="https://github.com/$REPO/releases/download/v${VERSION}"
     say "downloading Built Panel $VERSION ($ARCH)"
-    curl -fsSL --retry 3 -o "$WORK/release.tar.gz" "$base/$name" || die "cannot download $base/$name"
+    curl -fsSL --retry 3 -o "$WORK/release.tar.gz" "$base/$name" || die "cannot download $base/$name (a private repository answers 404: set BUILTPANEL_GITHUB_TOKEN)"
     curl -fsSL --retry 3 -o "$WORK/release.sha256" "$base/$name.sha256" || die "cannot download the checksum $base/$name.sha256"
 fi
 # The checksum is published next to the archive (the signed manifest of the release covers it
@@ -231,12 +282,14 @@ resume_after_reboot() {
     local dir=/var/lib/builtpanel-resume a
     rm -rf "$dir"; mkdir -p "$dir"; chmod 700 "$dir"
     cp -a "$WORK/release" "$dir/release" || return 1
+    [ -z "$GH_TOKEN" ] || ( umask 077; printf '%s\n' "$GH_TOKEN" > "$dir/release_token" )
     {
         printf '#!/usr/bin/env bash\n'
         printf 'set -uo pipefail\n'
         # Whatever happens, it runs once: a failed installation is not retried in a loop.
         printf 'systemctl disable builtpanel-resume.service > /dev/null 2>&1\n'
         printf 'rm -f /etc/systemd/system/builtpanel-resume.service\n'
+        printf '[ ! -s %q ] || export BUILTPANEL_GITHUB_TOKEN="$(cat %q)"\n' "$dir/release_token" "$dir/release_token"
         printf 'BPINSTALL_SECRET_FILE=/root/builtpanel-first-login.txt BPINSTALL_REBOOT_NEEDED=0 BPINSTALL_BANNER=0 TERM=dumb %q --no-upgrade --bin-dir %q --hostname %q --admin-email %q' \
             "$dir/release/install.sh" "$dir/release/bin" "$HOSTNAME_FQDN" "$ADMIN_EMAIL"
         for a in ${PASS[@]+"${PASS[@]}"}; do printf ' %q' "$a"; done

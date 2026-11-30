@@ -59,11 +59,15 @@ pub struct UpdateConfig {
     pub request_dir: PathBuf,
     /// The folder the update service writes its status to (root's, read only here).
     pub status_dir: PathBuf,
+    /// A GitHub token that can read a private repository (one line; the installer keeps it). When the
+    /// file is there the releases are read through the GitHub API with it; read at every check, so a
+    /// new token works at once.
+    pub token_file: Option<PathBuf>,
 }
 
 impl UpdateConfig {
-    /// The defaults of an installed panel; `BUILTPANEL_UPDATE_REPO`, `BUILTPANEL_UPDATE_REQUEST_DIR` and
-    /// `BUILTPANEL_UPDATE_STATUS_DIR` change them.
+    /// The defaults of an installed panel; `BUILTPANEL_UPDATE_REPO`, `BUILTPANEL_UPDATE_REQUEST_DIR`,
+    /// `BUILTPANEL_UPDATE_STATUS_DIR` and `BUILTPANEL_UPDATE_TOKEN_FILE` change them.
     #[must_use]
     pub fn from_env() -> Self {
         let var = |name: &str, default: &str| {
@@ -87,6 +91,10 @@ impl UpdateConfig {
                 "BUILTPANEL_UPDATE_STATUS_DIR",
                 "/var/lib/builtpanel-update",
             )),
+            token_file: Some(PathBuf::from(var(
+                "BUILTPANEL_UPDATE_TOKEN_FILE",
+                "/etc/builtpanel/secrets/release_token",
+            ))),
         }
     }
 }
@@ -347,8 +355,14 @@ pub fn changelog_lines(text: &str) -> Vec<String> {
 }
 
 fn get_text(agent: &ureq::Agent, url: &str, limit: u64) -> Result<String, String> {
-    let mut response = agent
-        .get(url)
+    fetch_text(agent.get(url), limit)
+}
+
+fn fetch_text(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    limit: u64,
+) -> Result<String, String> {
+    let mut response = request
         .call()
         .map_err(|e| format!("The release site could not be reached ({e})."))?;
     response
@@ -359,40 +373,154 @@ fn get_text(agent: &ureq::Agent, url: &str, limit: u64) -> Result<String, String
         .map_err(|e| format!("The release site's answer could not be read ({e})."))
 }
 
+/// Reads the token of a private repository: one line of letters, digits and `_`; `None` without one.
+fn read_token(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let token = text.trim();
+    (!token.is_empty()
+        && token.len() <= 512
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    .then(|| token.to_owned())
+}
+
+/// Where a release's files are read from.
+enum Releases<'a> {
+    /// The public download addresses of a public repository.
+    Public { repo: &'a str },
+    /// The GitHub API with a token (a private repository): the newest release and its assets.
+    Api {
+        token: String,
+        assets: Vec<(String, String)>,
+    },
+}
+
+impl Releases<'_> {
+    /// The text of the newest release's file `name`.
+    fn latest(&self, agent: &ureq::Agent, name: &str, limit: u64) -> Result<String, String> {
+        match self {
+            Self::Public { repo } => get_text(
+                agent,
+                &format!("https://github.com/{repo}/releases/latest/download/{name}"),
+                limit,
+            ),
+            Self::Api { .. } => self.asset(agent, name, limit),
+        }
+    }
+
+    /// The text of the file `name` of release `v{version}` (the newest one, with the API).
+    fn file(
+        &self,
+        agent: &ureq::Agent,
+        version: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<String, String> {
+        match self {
+            Self::Public { repo } => get_text(
+                agent,
+                &format!("https://github.com/{repo}/releases/download/v{version}/{name}"),
+                limit,
+            ),
+            Self::Api { .. } => self.asset(agent, name, limit),
+        }
+    }
+
+    fn asset(&self, agent: &ureq::Agent, name: &str, limit: u64) -> Result<String, String> {
+        let Self::Api { token, assets } = self else {
+            return Err("not the API".to_owned());
+        };
+        let url = assets
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, u)| u)
+            .ok_or_else(|| format!("The release has no {name}."))?;
+        // ureq does not send the Authorization header on to the storage address GitHub redirects to.
+        fetch_text(
+            agent
+                .get(url)
+                .header("Authorization", &format!("Bearer {token}"))
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Accept", "application/octet-stream"),
+            limit,
+        )
+    }
+}
+
+/// The newest release of a private repository, through the GitHub API with `token`.
+fn api_releases(
+    agent: &ureq::Agent,
+    repo: &str,
+    token: String,
+) -> Result<Releases<'static>, String> {
+    #[derive(Deserialize)]
+    struct Asset {
+        name: String,
+        url: String,
+    }
+    #[derive(Deserialize)]
+    struct Release {
+        assets: Vec<Asset>,
+    }
+    let text = fetch_text(
+        agent
+            .get(&format!("https://api.github.com/repos/{repo}/releases/latest"))
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Accept", "application/vnd.github+json"),
+        2 * 1024 * 1024,
+    )
+    .map_err(|e| format!("{e} (the repository is read with the GitHub token in the release_token file: is it still valid?)"))?;
+    let release: Release = serde_json::from_str(&text)
+        .map_err(|_| "The GitHub API's answer about the release could not be read.".to_owned())?;
+    Ok(Releases::Api {
+        token,
+        assets: release
+            .assets
+            .into_iter()
+            .filter(|a| a.url.starts_with("https://api.github.com/"))
+            .map(|a| (a.name, a.url))
+            .collect(),
+    })
+}
+
 /// Asks the release site for its newest release; `Ok(None)` when it is not newer than `current`.
-fn fetch_offer(repo: &str, current: Version) -> Result<Option<UpdateOffer>, String> {
+fn fetch_offer(
+    repo: &str,
+    token_file: Option<&std::path::Path>,
+    current: Version,
+) -> Result<Option<UpdateOffer>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .user_agent(format!("builtpanel/{CURRENT_VERSION}"))
         .build()
         .into();
-    let base = format!("https://github.com/{repo}/releases");
-    let manifest = read_manifest(&get_text(
-        &agent,
-        &format!("{base}/latest/download/release-manifest.json"),
-        256 * 1024,
-    )?)?;
+    let releases = match token_file.and_then(read_token) {
+        Some(token) => api_releases(&agent, repo, token)?,
+        None => Releases::Public { repo },
+    };
+    let manifest = read_manifest(&releases.latest(&agent, "release-manifest.json", 256 * 1024)?)?;
     let newest = parse_version(&manifest.version).ok_or("The release manifest has no version.")?;
     if newest <= current {
         return Ok(None);
     }
     let v = &manifest.version;
-    let changelog = get_text(
-        &agent,
-        &format!("{base}/download/v{v}/CHANGELOG.md"),
-        128 * 1024,
-    )
-    .map(|t| changelog_lines(&t))
-    .unwrap_or_default();
-    let checksum = get_text(
-        &agent,
-        &format!("{base}/download/v{v}/builtpanel-{v}-linux-x86_64.tar.gz.sha256"),
-        4096,
-    )
-    .ok()
-    .and_then(|t| t.split_whitespace().next().map(str::to_owned))
-    .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-    .unwrap_or_default();
+    let changelog = releases
+        .file(&agent, v, "CHANGELOG.md", 128 * 1024)
+        .map(|t| changelog_lines(&t))
+        .unwrap_or_default();
+    let checksum = releases
+        .file(
+            &agent,
+            v,
+            &format!("builtpanel-{v}-linux-x86_64.tar.gz.sha256"),
+            4096,
+        )
+        .ok()
+        .and_then(|t| t.split_whitespace().next().map(str::to_owned))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_default();
     Ok(Some(UpdateOffer {
         version: manifest.version.clone(),
         release_date: rfc3339(manifest.created_at),
@@ -427,11 +555,13 @@ fn cached() -> Option<Checked> {
 
 async fn check_now(config: &UpdateConfig) -> Result<Checked, AppError> {
     let repo = config.repo.clone();
+    let token_file = config.token_file.clone();
     let current = parse_version(CURRENT_VERSION).unwrap_or((0, 0, 0));
-    let offer = tokio::task::spawn_blocking(move || fetch_offer(&repo, current))
-        .await
-        .map_err(AppError::internal)?
-        .map_err(|detail| AppError::unavailable("release_site_unavailable", detail))?;
+    let offer =
+        tokio::task::spawn_blocking(move || fetch_offer(&repo, token_file.as_deref(), current))
+            .await
+            .map_err(AppError::internal)?
+            .map_err(|detail| AppError::unavailable("release_site_unavailable", detail))?;
     let checked = Checked { at: now(), offer };
     if let Ok(mut slot) = LAST_CHECK.lock() {
         *slot = Some(checked.clone());
@@ -919,6 +1049,21 @@ fn updated_recently(updated_at: &str) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_file_holds_one_plain_token() {
+        let dir = std::env::temp_dir().join(format!("bp-token-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("release_token");
+        assert_eq!(read_token(&file), None);
+        std::fs::write(&file, "github_pat_ABC123_def\n").unwrap();
+        assert_eq!(read_token(&file).as_deref(), Some("github_pat_ABC123_def"));
+        for bad in ["", "  \n", "abc def", "abc\r\nX-Evil: 1", "tok;en"] {
+            std::fs::write(&file, bad).unwrap();
+            assert_eq!(read_token(&file), None, "{bad:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn versions_are_three_plain_numbers() {

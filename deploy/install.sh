@@ -401,6 +401,15 @@ secret db_password bash -c 'openssl rand -hex 24'
 secret redis_password bash -c 'openssl rand -hex 24'
 secret master_key bash -c 'openssl rand -base64 32'
 DBPW=$(cat $SECRETS/db_password); RPW=$(cat $SECRETS/redis_password)
+# A private release repository: the GitHub token get.sh was given (BUILTPANEL_GITHUB_TOKEN, from the
+# environment). The update check and "Update now" read the releases with it. A new token replaces the
+# old one; without one, a token kept from an earlier run stays.
+if [ -n "${BUILTPANEL_GITHUB_TOKEN:-}" ]; then
+    (umask 077; printf '%s\n' "$BUILTPANEL_GITHUB_TOKEN" | tr -d ' \t\r' > "$SECRETS/release_token.tmp")
+    chown builtpanel:builtpanel "$SECRETS/release_token.tmp"; chmod 0600 "$SECRETS/release_token.tmp"
+    mv -f "$SECRETS/release_token.tmp" "$SECRETS/release_token"
+fi
+unset BUILTPANEL_GITHUB_TOKEN
 
 say "the panel's database"
 runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 -v pw="$DBPW" <<'SQL' > /dev/null
