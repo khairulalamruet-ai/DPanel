@@ -108,6 +108,17 @@ elif cmd == "webmail":
                 print(json.dumps({"error": str(e)}))
                 break
             time.sleep(3)
+elif cmd == "boxes":
+    m = imap(sys.argv[2], sys.argv[3])
+    out = {}
+    st, lst = m.list()
+    for line in lst:
+        name = line.decode().rsplit(' "/" ', 1)[1].strip('"')
+        st, _ = m.select(f'"{name}"', readonly=True)
+        if st != "OK": continue
+        typ, d = m.search(None, "ALL"); typ2, seen = m.search(None, "SEEN")
+        out[name] = [len(d[0].split()), len(seen[0].split())]
+    print(json.dumps(out))
 elif cmd == "login":
     try:
         imap(sys.argv[2], sys.argv[3]); print(json.dumps("ok"))
@@ -406,6 +417,158 @@ async fn the_mail_server_is_set_up_and_takes_domains_mailboxes_forwarders_and_re
         ),
         "no"
     );
+    // A mailbox brought over from another panel keeps its password: its hash is passed on.
+    let hash = String::from_utf8(
+        Command::new("openssl")
+            .args(["passwd", "-6", "-salt", "abcdefgh", "Dave-Old-Pass-99!"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert!(hash.starts_with("$6$"));
+    assert_eq!(
+        upsert_mailbox(context.clone(), mailbox("dave", Some(&hash), 1 << 26, &[]))
+            .await
+            .unwrap(),
+        Output::MailboxSet { created: true }
+    );
+    assert_eq!(
+        probe(
+            &script,
+            &["login", "dave@clientmail.org", "Dave-Old-Pass-99!"]
+        ),
+        "ok",
+        "the old password works"
+    );
+
+    // Its old mail: a Maildir as cPanel keeps it, fetched with a token and put into the folders.
+    let maildir = {
+        let msg = |id: &str, subject: &str| {
+            format!(
+                "From: x@old.example\r\nTo: dave@clientmail.org\r\nSubject: {subject}\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nMessage-ID: <{id}@old.example>\r\n\r\nold body\r\n"
+            )
+        };
+        let mut tar = tar::Builder::new(Vec::new());
+        for (path, body) in [
+            ("cur/1700000000.M1.old:2,S", msg("m1", "read one")),
+            ("new/1700000100.M2.old", msg("m2", "new one")),
+            (".Sent/cur/1700000200.M3.old:2,S", msg("m3", "sent one")),
+            (
+                ".Work.2024/cur/1700000300.M4.old:2,FS",
+                msg("m4", "work one"),
+            ),
+            ("tmp/1700000400.M5.old", msg("m5", "half written")),
+            ("dovecot-uidlist", "3 V1 N4\n".to_owned()),
+        ] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o600);
+            h.set_entry_type(tar::EntryType::Regular);
+            tar.append_data(&mut h, path, body.as_bytes()).unwrap();
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar.into_inner().unwrap()).unwrap();
+        gz.finish().unwrap()
+    };
+    let sha = {
+        use sha2::{Digest as _, Sha256};
+        Sha256::digest(&maildir)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let served = Arc::new(maildir);
+    let app = axum::Router::new().route(
+        "/mail",
+        axum::routing::get({
+            let served = served.clone();
+            move |h: axum::http::HeaderMap| {
+                let served = served.clone();
+                async move {
+                    if h.get("authorization").and_then(|v| v.to_str().ok())
+                        == Some("Bearer mail-token-1")
+                    {
+                        (axum::http::StatusCode::OK, served.as_ref().clone())
+                    } else {
+                        (axum::http::StatusCode::UNAUTHORIZED, Vec::new())
+                    }
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let import = |token: &str, sha: &str| Operation::ImportMail {
+        domain: "clientmail.org".into(),
+        local: "dave".into(),
+        import_id: uuid::Uuid::now_v7(),
+        url: format!("http://127.0.0.1:{port}/mail"),
+        size_bytes: served.len() as u64,
+        sha256: sha.to_owned(),
+        token: Some(DbPassword(token.into())),
+    };
+    assert_eq!(
+        builtpanel_node_agent::ops::mailimport::import_mail(
+            context.clone(),
+            import("mail-token-1", &sha)
+        )
+        .await
+        .unwrap(),
+        Output::MailImported {
+            messages: 4,
+            folders: 2,
+            skipped: 0
+        }
+    );
+    let boxes = probe(
+        &script,
+        &["boxes", "dave@clientmail.org", "Dave-Old-Pass-99!"],
+    );
+    assert_eq!(boxes["INBOX"], serde_json::json!([2, 1]), "{boxes}");
+    assert_eq!(boxes["Sent Items"], serde_json::json!([1, 1]), "{boxes}");
+    assert_eq!(boxes["Work/2024"], serde_json::json!([1, 1]), "{boxes}");
+    // Again: nothing is added twice.
+    assert_eq!(
+        builtpanel_node_agent::ops::mailimport::import_mail(
+            context.clone(),
+            import("mail-token-1", &sha)
+        )
+        .await
+        .unwrap(),
+        Output::MailImported {
+            messages: 0,
+            folders: 0,
+            skipped: 0
+        }
+    );
+    // A wrong token or checksum imports nothing.
+    assert!(
+        builtpanel_node_agent::ops::mailimport::import_mail(context.clone(), import("wrong", &sha))
+            .await
+            .is_err()
+    );
+    assert!(
+        builtpanel_node_agent::ops::mailimport::import_mail(
+            context.clone(),
+            import("mail-token-1", &"0".repeat(64))
+        )
+        .await
+        .is_err()
+    );
+    let again = probe(
+        &script,
+        &["boxes", "dave@clientmail.org", "Dave-Old-Pass-99!"],
+    );
+    assert_eq!(again["INBOX"], serde_json::json!([2, 1]), "{again}");
+
     // Webmail: one link signs in as the mailbox, once.
     {
         use sha2::{Digest as _, Sha256};

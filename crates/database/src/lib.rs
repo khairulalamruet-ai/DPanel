@@ -32,6 +32,7 @@ pub mod imports;
 pub mod ip_blocks;
 pub mod license;
 pub mod mail;
+pub mod mail_imports;
 pub mod malware;
 pub mod marketplace_features;
 pub mod mfa;

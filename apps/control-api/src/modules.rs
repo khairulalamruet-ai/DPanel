@@ -512,6 +512,7 @@ pub fn mount(
                         late_settings.clone(),
                         master_key.clone(),
                     );
+                    let (spool_dir, agent_url) = (spool_dir.clone(), agent_url.clone());
                     Box::new(move || match late_settings.get() {
                         Some(settings) => {
                             let state = builtpanel_mod_mail::MailState {
@@ -519,13 +520,17 @@ pub fn mount(
                                 sessions: sessions.clone(),
                                 settings: settings.clone(),
                                 master_key: master_key.clone(),
+                                spool_dir: spool_dir.clone(),
+                                agent_url: agent_url.clone(),
                             };
                             ModuleRoutes {
                                 admin: Some(
                                     builtpanel_mod_mail::admin_router().with_state(state.clone()),
                                 ),
-                                client: Some(builtpanel_mod_mail::client_router().with_state(state)),
-                                ..ModuleRoutes::none()
+                                client: Some(
+                                    builtpanel_mod_mail::client_router().with_state(state.clone()),
+                                ),
+                                public: Some(builtpanel_mod_mail::public_router().with_state(state)),
                             }
                         }
                         None => ModuleRoutes::none(),

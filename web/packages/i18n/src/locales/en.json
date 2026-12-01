@@ -3982,7 +3982,7 @@
       "skip": "Skip it"
     },
     "importChosen": "Import {{count}} account(s)",
-    "whatComes": "Files, MySQL and PostgreSQL databases, database users, domains, DNS zones and cron jobs come over. Mailboxes are listed but not imported yet.",
+    "whatComes": "Files, MySQL and PostgreSQL databases, database users, domains, DNS zones, cron jobs, mailboxes (with their old passwords), forwarders and the old mail come over.",
     "started": "{{count}} import(s) started. Follow them in Logs.",
     "noTransfers": "No imports yet.",
     "refresh": "Refresh logs",
@@ -4012,7 +4012,7 @@
     "importIpsLater": "Not available yet.",
     "scanCpanel": "Scan cPanel server",
     "noteCpanel": "The panel logs in to the cPanel server as root over SSH, packs each chosen account with pkgacct and brings it here. Each account gets the plan here with its cPanel package's name, or the default plan.",
-    "whatComesCpanel": "Files, MySQL and PostgreSQL databases, database users, domains, DNS zones and cron jobs come over. Mailboxes are listed but not imported yet.",
+    "whatComesCpanel": "Files, MySQL and PostgreSQL databases, database users, domains, DNS zones, cron jobs, mailboxes (with their old passwords), forwarders and the old mail come over.",
     "createWith": "Create user with:",
     "planMode": {
       "backup": "The backup's plan (a plan here with the same name)",

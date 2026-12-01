@@ -5701,6 +5701,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/email/imports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where an import stands. */
+        get: operations["clientGetMailImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/imports/{id}/chunks/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** One chunk of the archive (chunk 0, 1, 2, ..., each at most 8 MiB). */
+        put: operations["clientPutMailImportChunk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/imports/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The archive is whole: it is checked and the node is asked to put the mail in. */
+        post: operations["clientCompleteMailImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/email/mailboxes": {
         parameters: {
             query?: never;
@@ -5731,6 +5782,23 @@ export interface paths {
         post?: never;
         /** Remove a mailbox with its mail. */
         delete: operations["clientDeleteMailbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/mailboxes/{id}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start bringing old mail into a mailbox: the archive is then sent in chunks. */
+        post: operations["clientStartMailImport"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9412,6 +9480,60 @@ export interface components {
              */
             tenant_id?: string | null;
         };
+        /** @description A mail import. */
+        MailImportView: {
+            /**
+             * Format: date-time
+             * @description RFC 3339, UTC.
+             */
+            created_at: string;
+            /** @description Why it failed. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description Folders made for them.
+             */
+            folders: number;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The mailbox.
+             */
+            mailbox_id: string;
+            /** @description The largest chunk accepted. */
+            max_chunk_bytes: number;
+            /**
+             * Format: int64
+             * @description Messages put into the mailbox (when `done`).
+             */
+            messages: number;
+            /**
+             * Format: int32
+             * @description The chunk to send next (while `uploading`).
+             */
+            next_chunk: number;
+            /**
+             * Format: int64
+             * @description Bytes received.
+             */
+            received_bytes: number;
+            /**
+             * Format: int64
+             * @description The archive's size.
+             */
+            size_bytes: number;
+            /**
+             * Format: int64
+             * @description Messages left out (too big, or refused).
+             */
+            skipped: number;
+            /** @description `uploading`, `queued`, `running`, `done`, `failed` or `cancelled`. */
+            status: string;
+        };
         /** @description Whether one event may be mailed. */
         MailPreference: {
             /** @description The event (`backup_failed`, `node_offline`, ...). */
@@ -9437,8 +9559,16 @@ export interface components {
              * @example example.com
              */
             domain: string;
-            /** @description The password (12 to 128 printable characters, three kinds of them). */
-            password: string;
+            /**
+             * @description The password (12 to 128 printable characters, three kinds of them). Give this or
+             *     `password_hash`.
+             */
+            password?: string;
+            /**
+             * @description Instead of a password: its hash from another panel (`$6$...`, `{SHA}...` and the other
+             *     crypt and LDAP-style kinds), so an imported mailbox keeps its password.
+             */
+            password_hash?: string | null;
             /**
              * Format: int32
              * @description Quota in megabytes (the panel's default when left out).
@@ -12141,6 +12271,16 @@ export interface components {
             /**
              * Format: int64
              * @description Size of the file in bytes (as uploaded: compressed, if it is).
+             */
+            size_bytes: number;
+        };
+        /** @description An import to start. */
+        StartMailImport: {
+            /** @description Its SHA-256, 64 hex digits. */
+            sha256: string;
+            /**
+             * Format: int64
+             * @description The archive's size in bytes.
              */
             size_bytes: number;
         };
@@ -32407,6 +32547,132 @@ export interface operations {
             };
         };
     };
+    clientGetMailImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailImportView"];
+                };
+            };
+            /** @description No such import */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientPutMailImportChunk: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Import id */
+                id: string;
+                /** @description Chunk number */
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailImportView"];
+                };
+            };
+            /** @description `not_uploading` or `wrong_chunk` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Empty, or more than announced */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientCompleteMailImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued; follow `status` */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailImportView"];
+                };
+            };
+            /** @description `not_uploading` or `incomplete` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `checksum_mismatch`: the import has ended; start again */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     clientListMailboxes: {
         parameters: {
             query?: never;
@@ -32517,6 +32783,63 @@ export interface operations {
             };
             /** @description No such mailbox */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientStartMailImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Mailbox id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMailImport"];
+            };
+        };
+        responses: {
+            /** @description Started; send the chunks */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailImportView"];
+                };
+            };
+            /** @description No such mailbox */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `mailbox_not_ready` or `imports_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A bad size or checksum */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

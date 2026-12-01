@@ -253,7 +253,7 @@ async fn dry_run(state: &MigrationState, t: &Transfer) -> Result<Planned, String
         main_domain: Some(t.target_domain.clone()),
         on_conflict: conflict_policy(&t.on_conflict),
         include: Include::default(),
-        mail_supported: false,
+        mail_supported: true,
     };
     let source_type = t.source_type.clone();
     tokio::task::spawn_blocking(move || {
@@ -285,7 +285,7 @@ async fn dry_run(state: &MigrationState, t: &Transfer) -> Result<Planned, String
 fn describe(step: &builtpanel_import::Step) -> String {
     use builtpanel_import::Action::{
         AddCronJob, AddDomain, CreateAccount, CreateDatabase, CreateDbUser, CreateDnsZone,
-        CreateForwarder, CreateMailbox, ImportDump, RestoreFiles,
+        CreateForwarder, CreateMailbox, ImportDump, ImportMail, RestoreFiles,
     };
     let what = match step.action {
         CreateAccount => "Create the account",
@@ -298,6 +298,7 @@ fn describe(step: &builtpanel_import::Step) -> String {
         AddCronJob => "Add the scheduled job",
         CreateMailbox => "Create the mailbox",
         CreateForwarder => "Create the forwarder",
+        ImportMail => "Bring the old mail into",
     };
     match &step.renamed_from {
         Some(old) => format!("{what} {} (was {old})", step.subject),

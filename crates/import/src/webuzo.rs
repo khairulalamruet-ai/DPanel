@@ -320,12 +320,15 @@ fn mail(a: &Archive, model: &mut ImportModel) -> Result<(), ImportError> {
             continue;
         }
         let maildir = format!("homedir/mail/{domain}/{local}");
-        // Webuzo's mail server reads these as `SHA` (base64 SHA-1) unless they say otherwise.
-        let password_hash = non_empty(row.password).map(|h| {
+        // Webuzo's mail server reads these as `SHA` (SHA-1) unless they say otherwise: base64, or
+        // 40 hex digits, which become base64 here (the form the mail server here reads).
+        let password_hash = non_empty(row.password).and_then(|h| {
             if h.starts_with('{') || h.starts_with('$') {
-                h
+                Some(h)
+            } else if h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                hex_to_base64(&h).map(|b| format!("{{SHA}}{b}"))
             } else {
-                format!("{{SHA}}{h}")
+                Some(format!("{{SHA}}{h}"))
             }
         });
         model.mailboxes.push(Mailbox {
@@ -345,9 +348,42 @@ fn mail(a: &Archive, model: &mut ImportModel) -> Result<(), ImportError> {
     Ok(())
 }
 
+/// Hex digits as base64.
+fn hex_to_base64(hex: &str) -> Option<String> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect::<Option<_>>()?;
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(TABLE[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_sha1_becomes_base64() {
+        // SHA-1 of "password".
+        assert_eq!(
+            hex_to_base64("5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8").as_deref(),
+            Some("W6ph5Mm5Pz8GgiULbPgzG37mj9g=")
+        );
+        assert_eq!(hex_to_base64("zz"), None);
+    }
 
     #[test]
     fn php_versions_are_read() {

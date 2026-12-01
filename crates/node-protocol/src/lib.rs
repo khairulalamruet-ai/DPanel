@@ -2145,6 +2145,29 @@ pub enum Operation {
         /// The local part.
         local: String,
     },
+    /// Fetch a mailbox's old mail from the control plane (a tar.gz of a Maildir, as cPanel and
+    /// Webuzo keep it: `cur/`, `new/` and `.Folder/cur/`...) and put every message into the
+    /// mailbox through the mail server's JMAP API, in the folder it was in (Sent, Drafts, Trash and
+    /// Junk go to the server's own ones; others are made) with its read, answered, flagged and
+    /// draft marks and its time. The file is checked (size and SHA-256) first. Answered with
+    /// [`Output::MailImported`].
+    ImportMail {
+        /// The domain.
+        domain: String,
+        /// The local part.
+        local: String,
+        /// This import's id.
+        import_id: Uuid,
+        /// Where the archive is fetched from (`https`, or `http` for loopback).
+        url: String,
+        /// Its size in bytes.
+        size_bytes: u64,
+        /// Its SHA-256, 64 hex digits.
+        sha256: String,
+        /// The credential for the download; absent in the ledger, present on the wire.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<DbPassword>,
+    },
     /// Set the domain's forwarders: the whole list (what is not in it is removed). Safe to
     /// repeat. Answered with [`Output::MailForwardersSet`].
     SetMailForwarders {
@@ -3366,6 +3389,7 @@ impl Operation {
         "set_mail_domain",
         "remove_mail_domain",
         "upsert_mailbox",
+        "import_mail",
         "drop_mailbox",
         "set_mail_forwarders",
         "set_mail_autoresponder",
@@ -3523,6 +3547,7 @@ impl Operation {
             Self::SetMailDomain { .. } => "set_mail_domain",
             Self::RemoveMailDomain { .. } => "remove_mail_domain",
             Self::UpsertMailbox { .. } => "upsert_mailbox",
+            Self::ImportMail { .. } => "import_mail",
             Self::DropMailbox { .. } => "drop_mailbox",
             Self::SetMailForwarders { .. } => "set_mail_forwarders",
             Self::SetMailAutoresponder { .. } => "set_mail_autoresponder",
@@ -3828,6 +3853,15 @@ pub enum Output {
     MailboxSet {
         /// Whether this call made the mailbox.
         created: bool,
+    },
+    /// Answer to [`Operation::ImportMail`].
+    MailImported {
+        /// Messages put into the mailbox.
+        messages: u64,
+        /// Folders made for them.
+        folders: u64,
+        /// Messages left out (too big, or refused by the server).
+        skipped: u64,
     },
     /// Answer to [`Operation::DropMailbox`].
     MailboxDropped {
@@ -5055,6 +5089,15 @@ mod tests {
                 domain: "example.com".into(),
                 local: "info".into(),
             },
+            Operation::ImportMail {
+                domain: "example.com".into(),
+                local: "info".into(),
+                import_id: Uuid::nil(),
+                url: "https://panel.example.com/x".into(),
+                size_bytes: 1,
+                sha256: "a".repeat(64),
+                token: None,
+            },
             Operation::SetMailForwarders {
                 domain: "example.com".into(),
                 forwarders: vec![],
@@ -5346,7 +5389,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            112,
+            113,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

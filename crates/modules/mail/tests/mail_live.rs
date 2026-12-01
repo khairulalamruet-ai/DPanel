@@ -14,7 +14,7 @@ use builtpanel_auth_core::secretbox::MasterKey;
 use builtpanel_cache::RedisHandle;
 use builtpanel_database::modules as db;
 use builtpanel_kernel::{Manifest, Module, ModuleMount, ModuleRoutes, Registry};
-use builtpanel_mod_mail::{MailState, SETTINGS_SCHEMA, admin_router, client_router};
+use builtpanel_mod_mail::{MailState, SETTINGS_SCHEMA, admin_router, client_router, public_router};
 use builtpanel_session::{CSRF_HEADER, NewSession, SessionConfig, SessionStore, set_cookie};
 use builtpanel_settings::SettingsRegistry;
 use secrecy::SecretString;
@@ -75,11 +75,14 @@ async fn env(pool: &PgPool) -> Env {
                 sessions: sessions.clone(),
                 settings: settings.clone(),
                 master_key: MasterKey::from_bytes(&KEY),
+                spool_dir: std::env::temp_dir()
+                    .join(format!("bp-mail-spool-{}", std::process::id())),
+                agent_url: Some("http://127.0.0.1:9".to_owned()),
             };
             move || ModuleRoutes {
                 admin: Some(admin_router().with_state(state.clone())),
                 client: Some(client_router().with_state(state.clone())),
-                ..ModuleRoutes::none()
+                public: Some(public_router().with_state(state.clone())),
             }
         }),
     });
@@ -113,6 +116,38 @@ async fn env(pool: &PgPool) -> Env {
 }
 
 impl Env {
+    /// A request with a raw body (a chunk), or a GET with a bearer token (the node).
+    async fn raw(
+        &self,
+        who: Option<&Browser>,
+        method: &str,
+        path: &str,
+        body: Vec<u8>,
+        bearer: Option<&str>,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(who) = who {
+            req = req
+                .header(header::COOKIE, &who.cookie)
+                .header(CSRF_HEADER, &who.csrf)
+                .header(header::CONTENT_TYPE, "application/octet-stream");
+        }
+        if let Some(t) = bearer {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        let res = self
+            .app
+            .clone()
+            .oneshot(req.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 24)
+            .await
+            .unwrap();
+        (status, bytes.to_vec())
+    }
+
     async fn sign_in(&self, account_id: Uuid) -> Browser {
         let (t, data) = self
             .sessions
@@ -883,4 +918,220 @@ async fn a_plan_without_email_or_with_a_small_limit_stops_mailboxes(pool: PgPool
         (status, code(&got)),
         (StatusCode::FORBIDDEN, "feature_disabled")
     );
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn an_imported_mailbox_keeps_its_password_hash_and_its_old_mail_goes_to_the_node(
+    pool: PgPool,
+) {
+    use sha2::{Digest as _, Sha256};
+    let e = env(&pool).await;
+    let (alice_account, alice_tenant) = client(&pool, "alice", 10_000).await;
+    let (bob_account, _) = client(&pool, "bob", 10_001).await;
+    let alice = e.sign_in(alice_account).await;
+    let bob = e.sign_in(bob_account).await;
+    let root = e
+        .sign_in(admin(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    domain(&pool, alice_tenant, "alice-mail.org").await;
+    let node: Uuid = sqlx::query_scalar("SELECT node_id FROM tenants WHERE id = $1")
+        .bind(alice_tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, got) = e
+        .call(
+            &root,
+            "PUT",
+            &format!("/api/v1/admin/email/servers/{node}"),
+            Some(json!({"hostname": "mail.panel-host.org"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let mailboxes = "/api/v1/email/mailboxes";
+    let sha512 = "$6$abcdefgh$5Hq7xF0h1tF6c2mQnF1rS0vEw3o1xG9Q0b3dZy8m4n5p6q7r8s9t0u1v2w3x4y5z6A7B8C9D0E1F2G3H4I5J6K7L8";
+
+    // A hash instead of a password; the dovecot form is taken back to the plain crypt form.
+    for (body, field) in [
+        (
+            json!({"username": "a", "domain": "alice-mail.org", "password_hash": "not-a-hash-at-all"}),
+            "password_hash",
+        ),
+        (
+            json!({"username": "a", "domain": "alice-mail.org", "password_hash": sha512, "password": STRONG}),
+            "password_hash",
+        ),
+    ] {
+        let (status, got) = e.call(&alice, "POST", mailboxes, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+        assert!(got.to_string().contains(field), "{got}");
+    }
+    let (status, made) = e
+        .call(
+            &alice,
+            "POST",
+            mailboxes,
+            Some(json!({"username": "old", "domain": "alice-mail.org", "password_hash": format!("{{SHA512-CRYPT}}{sha512}")})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let box_id = made["id"].as_str().unwrap().to_owned();
+    let (id, blob) = builtpanel_database::mail::sealed_password_of(&pool, "alice-mail.org", "old")
+        .await
+        .unwrap()
+        .unwrap();
+    let opened = MasterKey::from_bytes(&KEY)
+        .open(&builtpanel_database::mail::password_context(id), &blob)
+        .unwrap();
+    assert_eq!(
+        opened,
+        sha512.as_bytes(),
+        "the hash goes to the node as the server reads it"
+    );
+
+    // Old mail: only for a mailbox that is on the node.
+    let archive = b"pretend this is a tar.gz of a Maildir".repeat(1000);
+    let sha = Sha256::digest(&archive)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let start = json!({"size_bytes": archive.len(), "sha256": sha});
+    let (status, got) = e
+        .call(
+            &alice,
+            "POST",
+            &format!("{mailboxes}/{box_id}/imports"),
+            Some(start.clone()),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&got)),
+        (StatusCode::CONFLICT, "mailbox_not_ready"),
+        "{got}"
+    );
+    sqlx::query("UPDATE mailboxes SET state = 'active' WHERE id = $1::uuid")
+        .bind(&box_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, imp) = e
+        .call(
+            &alice,
+            "POST",
+            &format!("{mailboxes}/{box_id}/imports"),
+            Some(start),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{imp}");
+    let import = imp["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/email/imports/{import}");
+    // Somebody else's import is not theirs.
+    let (status, _) = e.call(&bob, "GET", &base, None).await;
+    assert_ne!(status, StatusCode::OK);
+    // Chunks in order; then the node is asked.
+    let (first, second) = archive.split_at(20_000);
+    let (status, _) = e
+        .raw(
+            Some(&alice),
+            "PUT",
+            &format!("{base}/chunks/1"),
+            second.to_vec(),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "out of order");
+    let (status, _) = e
+        .raw(
+            Some(&alice),
+            "PUT",
+            &format!("{base}/chunks/0"),
+            first.to_vec(),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, got) = e
+        .call(&alice, "POST", &format!("{base}/complete"), None)
+        .await;
+    assert_eq!(
+        (status, code(&got)),
+        (StatusCode::CONFLICT, "incomplete"),
+        "{got}"
+    );
+    let (status, _) = e
+        .raw(
+            Some(&alice),
+            "PUT",
+            &format!("{base}/chunks/1"),
+            second.to_vec(),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, got) = e
+        .call(&alice, "POST", &format!("{base}/complete"), None)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{got}");
+    assert_eq!(got["status"], "queued");
+    let payload: Value =
+        sqlx::query_scalar("SELECT payload FROM operations WHERE kind = 'import_mail'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(payload["local"], "old");
+    assert_eq!(payload["domain"], "alice-mail.org");
+    assert!(
+        payload.get("token").is_none_or(Value::is_null),
+        "no token in the ledger: {payload}"
+    );
+    // The node fetches it with the token, which is sealed until the frame goes out.
+    let sealed: Vec<u8> =
+        sqlx::query_scalar("SELECT sealed_token FROM mail_imports WHERE id = $1::uuid")
+            .bind(&import)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let token = String::from_utf8(
+        MasterKey::from_bytes(&KEY)
+            .open(
+                &builtpanel_database::mail_imports::token_context(import.parse().unwrap()),
+                &sealed,
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let data = format!("/api/v1/public/mail-imports/{import}/data");
+    let (status, _) = e.raw(None, "GET", &data, Vec::new(), Some("wrong")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = e.raw(None, "GET", &data, Vec::new(), Some(&token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, archive);
+    // The node's answer is the import's.
+    answer(
+        &pool,
+        "import_mail",
+        json!({"type": "mail_imported", "messages": 12, "folders": 2, "skipped": 1}),
+    )
+    .await;
+    let (_, done) = e.call(&alice, "GET", &base, None).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(
+        (
+            done["messages"].as_i64(),
+            done["folders"].as_i64(),
+            done["skipped"].as_i64()
+        ),
+        (Some(12), Some(2), Some(1))
+    );
+    // Then the file and the token are gone.
+    let (status, _) = e.raw(None, "GET", &data, Vec::new(), Some(&token)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let left: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT sealed_token FROM mail_imports WHERE id = $1::uuid")
+            .bind(&import)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(left.is_none());
 }

@@ -470,7 +470,7 @@ pub async fn list_recent(
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// How long an operation of a long-running kind (`import_sql`, `export_sql`) may stay
+/// How long an operation of a long-running kind (`import_sql`, `export_sql`, `import_mail`) may stay
 /// unanswered: 6.5 hours, a little over the node's own limit.
 pub const LONG_RUNNING_SECS: i32 = 6 * 3600 + 1800;
 
@@ -496,7 +496,7 @@ pub async fn time_out_dispatched(
                WHERE status = 'dispatched'
                  AND dispatched_at < now() - make_interval(
                          secs => CASE WHEN kind IN ('import_sql', 'export_sql', 'open_phpmyadmin', 'fetch_file', 'send_file',
-                                              'create_backup', 'restore_backup', 'delete_backup', 'scan_tenant', 'update_malware_signatures', 'inventory_wordpress', 'scan_image', 'install_wordpress', 'run_wp_cli', 'install_app', 'set_cache_instance', 'set_runtime_app', 'run_git_deploy', 'ensure_mail_server', 'open_webmail')
+                                              'create_backup', 'restore_backup', 'delete_backup', 'scan_tenant', 'update_malware_signatures', 'inventory_wordpress', 'scan_image', 'install_wordpress', 'run_wp_cli', 'install_app', 'set_cache_instance', 'set_runtime_app', 'run_git_deploy', 'ensure_mail_server', 'open_webmail', 'import_mail')
                                       OR (kind = 'file_op' AND payload #>> '{request,type}'
                                           IN ('archive', 'extract', 'copy', 'fix_permissions', 'chmod', 'empty_trash', 'disk_usage'))
                                   THEN $3::int ELSE $1::int END)

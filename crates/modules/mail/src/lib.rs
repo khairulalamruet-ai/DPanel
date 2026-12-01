@@ -24,7 +24,9 @@
 
 pub mod tick;
 
-use std::sync::Arc;
+pub mod imports;
+
+use std::{path::PathBuf, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -72,6 +74,10 @@ pub struct MailState {
     pub settings: Arc<SettingsRegistry>,
     /// Seals the passwords of mailboxes until the node has them.
     pub master_key: MasterKey,
+    /// Where uploaded mail archives wait (`<imports.spool_dir>/mail`).
+    pub spool_dir: PathBuf,
+    /// The address nodes fetch from (`agent.public_url`); imports need it.
+    pub agent_url: Option<String>,
 }
 
 impl FromRef<MailState> for PgPool {
@@ -113,6 +119,12 @@ pub fn client_router() -> Router<MailState> {
             delete(delete_autoresponder),
         )
         .route("/api/v1/email/config", get(client_config))
+        .merge(imports::client_router())
+}
+
+/// The route nodes fetch mail archives from (no session: a one-time token).
+pub fn public_router() -> Router<MailState> {
+    imports::public_router()
 }
 
 /// Routes for administrators.
@@ -453,8 +465,14 @@ pub struct MailboxRequest {
     /// One of the account's domains.
     #[schema(example = "example.com")]
     pub domain: String,
-    /// The password (12 to 128 printable characters, three kinds of them).
+    /// The password (12 to 128 printable characters, three kinds of them). Give this or
+    /// `password_hash`.
+    #[serde(default)]
     pub password: String,
+    /// Instead of a password: its hash from another panel (`$6$...`, `{SHA}...` and the other
+    /// crypt and LDAP-style kinds), so an imported mailbox keeps its password.
+    #[serde(default)]
+    pub password_hash: Option<String>,
     /// Quota in megabytes (the panel's default when left out).
     #[serde(default)]
     pub quota_mb: Option<i32>,
@@ -502,7 +520,30 @@ pub async fn create_mailbox(
             "Use lower-case letters, digits and . _ - (1 to 64 characters, starting and ending with a letter or digit).",
         ));
     }
-    check_password(&req.password).map_err(|e| field("password", "weak", &e.to_string()))?;
+    let secret = match req
+        .password_hash
+        .as_deref()
+        .filter(|h| !h.trim().is_empty())
+    {
+        Some(_) if !req.password.is_empty() => {
+            return Err(field(
+                "password_hash",
+                "both_given",
+                "Give a password or a password hash, not both.",
+            ));
+        }
+        Some(hash) => builtpanel_domain::mail::normalize_password_hash(hash).ok_or_else(|| {
+            field(
+                "password_hash",
+                "unknown_hash",
+                "Not a password hash the mail server can read ($6$..., {SHA}... and the like).",
+            )
+        })?,
+        None => {
+            check_password(&req.password).map_err(|e| field("password", "weak", &e.to_string()))?;
+            req.password.clone()
+        }
+    };
     let quota_cap = plan_limit(&h.plan, "max_mailbox_quota_mb", 1024);
     // Left out, the panel's default is used, but never more than the plan allows.
     let quota_mb = req.quota_mb.unwrap_or_else(|| {
@@ -556,7 +597,7 @@ pub async fn create_mailbox(
     let id = Uuid::new_v4();
     let sealed = state
         .master_key
-        .seal(&store::password_context(id), req.password.as_bytes())
+        .seal(&store::password_context(id), secret.as_bytes())
         .map_err(internal)?;
     store::create_mailbox(&state.db, id, h.tenant.id, md.id, &local, quota_mb, &sealed)
         .await
@@ -2004,12 +2045,14 @@ pub async fn set_server(
         list_forwarders, create_forwarder, delete_forwarder,
         list_autoresponders, create_autoresponder, delete_autoresponder, client_config,
         queue, flush_queue, delete_queued, deliverability,
-        list_domains, hold_domain, release_domain, list_servers, set_server
+        list_domains, hold_domain, release_domain, list_servers, set_server,
+        imports::start_import, imports::get_import, imports::put_chunk, imports::complete_import
     ),
     components(schemas(
         MailboxView, MailboxRequest, PasswordRequest, Done, WebmailLink, ForwarderView, ForwarderRequest,
         AutoresponderView, AutoresponderRequest, ClientConfig, QueueItemView, QueueChanged,
-        DeliverabilityView, MailDomainView, HoldRequest, ServerView, ServerRequest
+        DeliverabilityView, MailDomainView, HoldRequest, ServerView, ServerRequest,
+        imports::MailImportView, imports::StartMailImport
     )),
     tags((name = "email", description = "Email"))
 )]

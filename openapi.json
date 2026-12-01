@@ -27562,6 +27562,213 @@
         ]
       }
     },
+    "/api/v1/email/imports/{id}": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "Where an import stands.",
+        "operationId": "clientGetMailImport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The import",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailImportView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such import",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/email/imports/{id}/chunks/{n}": {
+      "put": {
+        "tags": [
+          "email"
+        ],
+        "summary": "One chunk of the archive (chunk 0, 1, 2, ..., each at most 8 MiB).",
+        "operationId": "clientPutMailImportChunk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "description": "Chunk number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailImportView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_uploading` or `wrong_chunk`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty, or more than announced",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/email/imports/{id}/complete": {
+      "post": {
+        "tags": [
+          "email"
+        ],
+        "summary": "The archive is whole: it is checked and the node is asked to put the mail in.",
+        "operationId": "clientCompleteMailImport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued; follow `status`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailImportView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_uploading` or `incomplete`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`checksum_mismatch`: the import has ended; start again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/email/mailboxes": {
       "get": {
         "tags": [
@@ -27724,6 +27931,93 @@
           },
           "404": {
             "description": "No such mailbox",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/email/mailboxes/{id}/imports": {
+      "post": {
+        "tags": [
+          "email"
+        ],
+        "summary": "Start bringing old mail into a mailbox: the archive is then sent in chunks.",
+        "operationId": "clientStartMailImport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Mailbox id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMailImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Started; send the chunks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailImportView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such mailbox",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`mailbox_not_ready` or `imports_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A bad size or checksum",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35600,6 +35894,86 @@
           }
         }
       },
+      "MailImportView": {
+        "type": "object",
+        "description": "A mail import.",
+        "required": [
+          "id",
+          "mailbox_id",
+          "status",
+          "size_bytes",
+          "received_bytes",
+          "next_chunk",
+          "max_chunk_bytes",
+          "messages",
+          "folders",
+          "skipped",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339, UTC."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed."
+          },
+          "folders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Folders made for them."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "mailbox_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mailbox."
+          },
+          "max_chunk_bytes": {
+            "type": "integer",
+            "description": "The largest chunk accepted.",
+            "minimum": 0
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages put into the mailbox (when `done`)."
+          },
+          "next_chunk": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The chunk to send next (while `uploading`)."
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes received."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The archive's size."
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages left out (too big, or refused)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploading`, `queued`, `running`, `done`, `failed` or `cancelled`."
+          }
+        }
+      },
       "MailPreference": {
         "type": "object",
         "description": "Whether one event may be mailed.",
@@ -35652,8 +36026,7 @@
         "description": "A mailbox to make.",
         "required": [
           "username",
-          "domain",
-          "password"
+          "domain"
         ],
         "properties": {
           "domain": {
@@ -35663,7 +36036,14 @@
           },
           "password": {
             "type": "string",
-            "description": "The password (12 to 128 printable characters, three kinds of them)."
+            "description": "The password (12 to 128 printable characters, three kinds of them). Give this or\n`password_hash`."
+          },
+          "password_hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instead of a password: its hash from another panel (`$6$...`, `{SHA}...` and the other\ncrypt and LDAP-style kinds), so an imported mailbox keeps its password."
           },
           "quota_mb": {
             "type": [
@@ -41178,6 +41558,25 @@
           }
         },
         "additionalProperties": false
+      },
+      "StartMailImport": {
+        "type": "object",
+        "description": "An import to start.",
+        "required": [
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "description": "Its SHA-256, 64 hex digits."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The archive's size in bytes."
+          }
+        }
       },
       "StartRequest": {
         "type": "object",

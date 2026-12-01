@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n               SELECT id FROM operations\n               WHERE status = 'dispatched'\n                 AND dispatched_at < now() - make_interval(\n                         secs => CASE WHEN kind IN ('import_sql', 'export_sql', 'open_phpmyadmin', 'fetch_file', 'send_file',\n                                              'create_backup', 'restore_backup', 'delete_backup', 'scan_tenant', 'update_malware_signatures', 'inventory_wordpress', 'scan_image', 'install_wordpress', 'run_wp_cli', 'install_app', 'set_cache_instance', 'set_runtime_app', 'run_git_deploy', 'ensure_mail_server', 'open_webmail', 'import_mail')\n                                      OR (kind = 'file_op' AND payload #>> '{request,type}'\n                                          IN ('archive', 'extract', 'copy', 'fix_permissions', 'chmod', 'empty_trash', 'disk_usage'))\n                                  THEN $3::int ELSE $1::int END)\n               ORDER BY id\n               FOR UPDATE SKIP LOCKED\n           )\n           UPDATE operations o\n           SET status = CASE\n                   WHEN o.attempts < o.max_attempts\n                        AND now() + make_interval(secs => $2::int) < o.expires_at\n                   THEN 'retryable' ELSE 'failed' END,\n               error = '{\"code\": \"timeout\", \"message\": \"the node did not answer in time\", \"retryable\": true}'::jsonb,\n               next_attempt_at = now() + make_interval(secs => $2::int),\n               finished_at = CASE\n                   WHEN o.attempts < o.max_attempts\n                        AND now() + make_interval(secs => $2::int) < o.expires_at\n                   THEN NULL ELSE now() END\n           FROM due\n           WHERE o.id = due.id\n           RETURNING o.id AS \"id!\", o.status AS \"status!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "66d6393a9be7ef9af8da8496bb99d79b98cb55da9fa68d49342f050cd3b92d76"
+}

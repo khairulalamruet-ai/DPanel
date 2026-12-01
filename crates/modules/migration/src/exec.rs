@@ -346,9 +346,9 @@ impl Run<'_> {
                 self.add_cron(n).await
             }
             Action::CreateDnsZone => self.import_dns(&step.subject).await,
-            Action::CreateMailbox | Action::CreateForwarder => {
-                Ok(Some("Skipped: mail is not imported yet.".to_owned()))
-            }
+            Action::CreateMailbox => self.create_mailbox(&step.subject).await,
+            Action::ImportMail => self.import_mail(&step.subject).await,
+            Action::CreateForwarder => self.create_forwarder(&step.subject).await,
         }
     }
 
@@ -985,6 +985,227 @@ impl Run<'_> {
             return Ok(Some(format!("Left out: {}", why(&answer))));
         }
         Err(why(&answer))
+    }
+
+    /// The mailbox of the model named `local@domain`.
+    fn mailbox_of(&self, address: &str) -> Option<builtpanel_import::Mailbox> {
+        self.model()
+            .mailboxes
+            .iter()
+            .find(|b| format!("{}@{}", b.local, b.domain) == address)
+            .cloned()
+    }
+
+    /// The mailbox here (id and status), when it is there.
+    async fn mailbox_here(
+        &mut self,
+        local: &str,
+        domain: &str,
+    ) -> Result<Option<(String, String)>, String> {
+        let answer = self.call("GET", "/api/v1/email/mailboxes", None).await?;
+        if !answer.0.is_success() {
+            return Err(why(&answer));
+        }
+        Ok(answer
+            .1
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["username"] == local && m["domain"] == domain)
+            .map(|m| {
+                (
+                    m["id"].as_str().unwrap_or_default().to_owned(),
+                    m["status"].as_str().unwrap_or_default().to_owned(),
+                )
+            }))
+    }
+
+    /// Makes a mailbox with the password it had (its hash), or with a new one when the hash is not
+    /// of a kind the mail server reads.
+    async fn create_mailbox(&mut self, address: &str) -> Result<Option<String>, String> {
+        let Some(b) = self.mailbox_of(address) else {
+            return Ok(Some("Not in the plan's model.".to_owned()));
+        };
+        let mut notes = Vec::new();
+        let mut body = json!({ "username": b.local, "domain": b.domain });
+        match b
+            .password_hash
+            .as_deref()
+            .and_then(builtpanel_domain::mail::normalize_password_hash)
+        {
+            Some(hash) => body["password_hash"] = json!(hash),
+            None => {
+                body["password"] = json!(throwaway_password());
+                notes.push("its password could not be carried over: set a new one");
+            }
+        }
+        if let Some(q) = b.quota_mb.and_then(|q| i32::try_from(q).ok()) {
+            body["quota_mb"] = json!(q.clamp(1, 1_048_576));
+        }
+        let mut answer = self
+            .call("POST", "/api/v1/email/mailboxes", Some(body.clone()))
+            .await?;
+        // A size the plan does not allow: the plan's own size instead.
+        if answer.0 == StatusCode::UNPROCESSABLE_ENTITY && answer.1.to_string().contains("quota_mb")
+        {
+            if let Some(o) = body.as_object_mut() {
+                o.remove("quota_mb");
+            }
+            notes.push("its size is the plan's (the old one is more than the plan allows)");
+            answer = self
+                .call("POST", "/api/v1/email/mailboxes", Some(body.clone()))
+                .await?;
+        }
+        if answer.0 == StatusCode::CREATED {
+            return Ok(Some(if notes.is_empty() {
+                "Made with its old password.".to_owned()
+            } else {
+                format!("Made; {}.", notes.join("; "))
+            }));
+        }
+        match code_of(&answer) {
+            "address_taken" => Ok(Some("Already there.".to_owned())),
+            "not_configured" | "feature_disabled" | "limit_reached" => {
+                Ok(Some(format!("Left out: {}", why(&answer))))
+            }
+            _ => Err(why(&answer)),
+        }
+    }
+
+    async fn create_forwarder(&mut self, address: &str) -> Result<Option<String>, String> {
+        let Some(f) = self
+            .model()
+            .forwarders
+            .iter()
+            .find(|f| format!("{}@{}", f.local, f.domain) == address)
+            .cloned()
+        else {
+            return Ok(Some("Not in the plan's model.".to_owned()));
+        };
+        let (mut made, mut left) = (0, Vec::new());
+        for dest in &f.destinations {
+            let answer = self
+                .call(
+                    "POST",
+                    "/api/v1/email/forwarders",
+                    Some(json!({ "source": address, "destination": dest, "domain": f.domain })),
+                )
+                .await?;
+            if answer.0.is_success() || code_of(&answer) == "address_taken" {
+                made += 1;
+            } else if answer.0 == StatusCode::UNPROCESSABLE_ENTITY
+                || answer.0 == StatusCode::CONFLICT
+                || answer.0 == StatusCode::FORBIDDEN
+            {
+                left.push(format!("{dest} ({})", why(&answer)));
+            } else {
+                return Err(why(&answer));
+            }
+        }
+        Ok(Some(if left.is_empty() {
+            format!("{made} destination(s).")
+        } else {
+            format!("{made} destination(s); left out: {}", left.join(", "))
+        }))
+    }
+
+    /// Packs the mailbox's Maildir from the backup and has the node put the mail in.
+    async fn import_mail(&mut self, address: &str) -> Result<Option<String>, String> {
+        let Some(b) = self.mailbox_of(address) else {
+            return Ok(Some("Not in the plan's model.".to_owned()));
+        };
+        let Some(maildir) = b.maildir.clone() else {
+            return Ok(Some("The backup has no mail for it.".to_owned()));
+        };
+        // The mailbox must be on the node first.
+        let started = Instant::now();
+        let id = loop {
+            match self.mailbox_here(&b.local, &b.domain).await? {
+                None => return Ok(Some("Left out: the mailbox was not made.".to_owned())),
+                Some((id, status)) if status == "active" => break id,
+                Some((_, status)) if status == "error" => {
+                    return Err("the node could not make the mailbox".to_owned());
+                }
+                Some(_) => {}
+            }
+            if started.elapsed() > NODE_WAIT {
+                return Err("the node did not make the mailbox in time".to_owned());
+            }
+            if self.cancelled().await {
+                return Err("cancelled".to_owned());
+            }
+            tokio::time::sleep(POLL).await;
+        };
+        let tmp = self.temp_file("mail.tar.gz");
+        let (tmp2, backup) = (tmp.clone(), self.backup_path());
+        let prefix = format!("{}/", maildir.as_str());
+        let packed = tokio::task::spawn_blocking(
+            move || -> Result<(builtpanel_import::Repacked, u64, String), String> {
+                let file = std::fs::File::open(&backup).map_err(|e| e.to_string())?;
+                let out = std::fs::File::create(&tmp2).map_err(|e| e.to_string())?;
+                let packed = builtpanel_import::repack(
+                    std::io::BufReader::new(file),
+                    |p| {
+                        p.strip_prefix(&prefix)
+                            .filter(|r| !r.is_empty())
+                            .map(str::to_owned)
+                    },
+                    std::io::BufWriter::new(out),
+                )
+                .map_err(|e| e.to_string())?;
+                let mut hash = Sha256::new();
+                let mut f = std::fs::File::open(&tmp2).map_err(|e| e.to_string())?;
+                let mut size = 0_u64;
+                let mut buf = vec![0_u8; 1 << 20];
+                loop {
+                    use std::io::Read as _;
+                    let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                    size += n as u64;
+                }
+                let sha = hash
+                    .finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                Ok((packed, size, sha))
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let result = async {
+            let (packed, size, sha) = packed?;
+            if packed.entries == 0 {
+                return Ok(Some("There was no mail to bring over.".to_owned()));
+            }
+            let answer = self
+                .call(
+                    "POST",
+                    &format!("/api/v1/email/mailboxes/{id}/imports"),
+                    Some(json!({ "size_bytes": size, "sha256": sha })),
+                )
+                .await?;
+            if answer.0 != StatusCode::CREATED {
+                return Err(why(&answer));
+            }
+            let import = answer.1["id"].as_str().unwrap_or_default().to_owned();
+            let base = format!("/api/v1/email/imports/{import}");
+            self.send_chunks(&tmp, &base).await?;
+            self.wait_done(&base).await?;
+            let done = self.call("GET", &base, None).await?;
+            Ok(Some(format!(
+                "{} message(s) in {} new folder(s); {} left out.",
+                done.1["messages"].as_i64().unwrap_or(0),
+                done.1["folders"].as_i64().unwrap_or(0),
+                done.1["skipped"].as_i64().unwrap_or(0)
+            )))
+        }
+        .await;
+        let _ = std::fs::remove_file(&tmp);
+        result
     }
 
     async fn restore_files(&mut self) -> Result<Option<String>, String> {

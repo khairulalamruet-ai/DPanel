@@ -8,6 +8,7 @@ pub mod databases;
 pub mod dns;
 pub mod domains;
 pub mod error_pages;
+pub mod mail;
 pub mod php_ini;
 pub mod redirects;
 pub mod tenant;

@@ -262,7 +262,7 @@ fn domain_of(text: &str) -> Result<String, AgentError> {
 }
 
 /// The local part of an address: letters, digits and `._-`, as the control plane allows.
-fn local_of(text: &str) -> Result<String, AgentError> {
+pub(super) fn local_of(text: &str) -> Result<String, AgentError> {
     let ok = !text.is_empty()
         && text.len() <= 64
         && text.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -311,6 +311,28 @@ fn admin_login(context: &TenantContext) -> Result<Option<Jmap>, AgentError> {
         .trim()
         .split_once(':')
         .map(|(user, secret)| Jmap::new(user, secret)))
+}
+
+/// The management API's port and an `Authorization` value that signs in as the mailbox `address`
+/// with the administrator's secret (`address%admin`), for the mail import.
+pub(super) fn as_mailbox(
+    context: &TenantContext,
+    address: &str,
+) -> Result<(u16, String), AgentError> {
+    let file = super::db::secrets_dir(context).join("stalwart-admin");
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| failed("the mail server is not set up on this node yet").retryable())?;
+    let (user, secret) = text
+        .trim()
+        .split_once(':')
+        .ok_or_else(|| failed("the mail server's login is not readable"))?;
+    Ok((
+        api_port(),
+        format!(
+            "Basic {}",
+            base64(format!("{address}%{user}:{secret}").as_bytes())
+        ),
+    ))
 }
 
 fn keep_admin(context: &TenantContext, user: &str, secret: &str) -> Result<(), AgentError> {
@@ -947,7 +969,11 @@ pub async fn upsert_mailbox(
     for (i, alias) in aliases.iter().enumerate().take(50) {
         alias_map.insert(i.to_string(), json!({ "name": local_of(alias)? }));
     }
-    if let Some(p) = &password {
+    // A hash brought over from another panel is passed on as it is (the server checks logins
+    // against it); anything else must be a strong password.
+    if let Some(p) = &password
+        && !builtpanel_domain::mail::is_password_hash(&p.0)
+    {
         builtpanel_domain::databases::check_password(&p.0).map_err(|e| invalid(&e.to_string()))?;
     }
     let jmap = login(&context)?;

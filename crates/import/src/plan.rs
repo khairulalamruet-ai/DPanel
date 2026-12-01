@@ -106,6 +106,8 @@ pub enum Action {
     CreateMailbox,
     /// Make a forwarder.
     CreateForwarder,
+    /// Put a mailbox's old mail into it.
+    ImportMail,
 }
 
 /// A step.
@@ -618,6 +620,14 @@ pub fn plan(model: &ImportModel, existing: &Existing, options: &Options) -> Plan
                     renamed_from: None,
                     bytes: None,
                 });
+                if b.maildir.is_some() {
+                    out.steps.push(Step {
+                        action: Action::ImportMail,
+                        subject: format!("{}@{}", b.local, b.domain),
+                        renamed_from: None,
+                        bytes: None,
+                    });
+                }
                 m.mailboxes.push(b);
             }
             for f in model.forwarders.iter().cloned() {

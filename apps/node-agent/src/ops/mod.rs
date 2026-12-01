@@ -38,6 +38,7 @@ pub mod hoststats;
 pub mod imagescan;
 pub mod logs;
 pub mod mail;
+pub mod mailimport;
 pub mod metrics;
 pub mod nodeservices;
 pub mod pg;
@@ -420,6 +421,10 @@ impl Registry {
             registry.register("upsert_mailbox", {
                 let context = context.clone();
                 move |op| mail::upsert_mailbox(context.clone(), op)
+            });
+            registry.register("import_mail", {
+                let context = context.clone();
+                move |op| mailimport::import_mail(context.clone(), op)
             });
             registry.register("drop_mailbox", {
                 let context = context.clone();

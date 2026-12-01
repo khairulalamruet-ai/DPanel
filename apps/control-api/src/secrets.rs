@@ -425,6 +425,39 @@ pub fn operation_secrets(
                         dedicated,
                     });
                 }
+                // The download credential of a mail import, the same way.
+                Operation::ImportMail {
+                    domain,
+                    local,
+                    import_id,
+                    url,
+                    size_bytes,
+                    sha256,
+                    token: None,
+                } => {
+                    let sealed = builtpanel_database::mail_imports::sealed_token_of(&db, import_id)
+                        .await
+                        .map_err(|_| "could not read a mail import token".to_owned())?
+                        .ok_or_else(|| "this mail import has ended".to_owned())?;
+                    let bytes = master_key
+                        .open(
+                            &builtpanel_database::mail_imports::token_context(import_id),
+                            &sealed,
+                        )
+                        .map_err(|_| "a mail import token does not open".to_owned())?;
+                    return Ok(Operation::ImportMail {
+                        domain,
+                        local,
+                        import_id,
+                        url,
+                        size_bytes,
+                        sha256,
+                        token: Some(builtpanel_node_protocol::DbPassword(
+                            String::from_utf8(bytes)
+                                .map_err(|_| "a mail import token is not text".to_owned())?,
+                        )),
+                    });
+                }
                 // The same for the upload credential of an SQL export.
                 Operation::ExportSql {
                     username,
