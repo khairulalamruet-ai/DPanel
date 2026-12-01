@@ -1156,6 +1156,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/migration/cwp/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import accounts from a CWP server: one transfer each, done one after the other. */
+        post: operations["importFromCwp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/migration/cwp/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a CWP server (Fetch accounts): show its host key, then (once it is confirmed) list its
+         *     accounts. The login must be root.
+         */
+        post: operations["scanCwpServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/migration/transfers": {
         parameters: {
             query?: never;
@@ -17796,6 +17833,90 @@ export interface operations {
                 };
             };
             /** @description `login_refused`, `certificate_not_trusted`, `server_unreachable` or `import_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importFromCwp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelImport"];
+            };
+        };
+        responses: {
+            /** @description The transfers, waiting their turn */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"][];
+                };
+            };
+            /** @description `import_unavailable`: this panel cannot run imports */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    scanCwpServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelServer"];
+            };
+        };
+        responses: {
+            /** @description The host key, and the accounts once it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelScan"];
+                };
+            };
+            /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_cwp` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -48,6 +48,8 @@ pub fn routes() -> Router<MigrationState> {
         .route("/api/v1/admin/migration/webuzo/import", post(webuzo_import))
         .route("/api/v1/admin/migration/cpanel/scan", post(cpanel_scan))
         .route("/api/v1/admin/migration/cpanel/import", post(cpanel_import))
+        .route("/api/v1/admin/migration/cwp/scan", post(cwp_scan))
+        .route("/api/v1/admin/migration/cwp/import", post(cwp_import))
 }
 
 /// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
@@ -233,6 +235,91 @@ cat "$F" || exit 7
 say "The export is complete"
 "#;
 
+/// Lists the accounts of a CWP server (from its `root_cwp` database): one `BP-TSV` line each
+/// (user, domain, email, package, reseller, created).
+const CWP_SCAN: &str = r#"MYSQL=$(command -v mariadb || command -v mysql || true)
+[ -n "$MYSQL" ] && "$MYSQL" -N -B -e "SELECT 1 FROM root_cwp.user LIMIT 1" >/dev/null 2>&1 || { echo BP-NOT-PANEL; exit 0; }
+{ "$MYSQL" -N -B -e "SELECT u.username, u.domain, u.email, COALESCE(p.package_name, ''), COALESCE(u.reseller, ''), COALESCE(UNIX_TIMESTAMP(u.setup_date), 0) FROM root_cwp.user u LEFT JOIN root_cwp.packages p ON p.id = u.package ORDER BY u.username" 2>/dev/null \
+  || "$MYSQL" -N -B -e "SELECT username, domain, email, '', '', 0 FROM root_cwp.user ORDER BY username"; } | awk '{ print "BP-TSV\t" $0 }'
+"#;
+
+/// Exports one CWP account (`__USER__`) as a tar.gz on standard output: its rows of CWP's own
+/// tables (tab-separated), a dump of each database with the grants, the DNS zones, the crontab,
+/// the home folder and the mail of its domains (`/var/vmail/<domain>`, packed as
+/// `homedir/mail/<domain>`). It says what it does on standard error, as `BP-LOG` lines; its
+/// temporary folder is removed however it ends.
+const CWP_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+[ -n "$MYSQL" ] || { say "ERROR: the mysql client was not found: is this a CWP server?"; exit 3; }
+q() { "$MYSQL" -N -B -e "$1"; }
+[ -n "$(q "SELECT username FROM root_cwp.user WHERE username = '$U'" 2>/dev/null)" ] || { say "ERROR: $U is not a CWP account on this server"; exit 3; }
+H=$(getent passwd "$U" | cut -d: -f6)
+[ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the home folder of $U was not found"; exit 3; }
+B=$(basename "$H")
+P=$(dirname "$H")
+case "$B" in *[!A-Za-z0-9._-]*) say "ERROR: the home folder's name cannot be used"; exit 3 ;; esac
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+X="$T/x"
+mkdir -p "$X/cwp" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the account's metadata"
+{ q "SELECT u.username, u.domain, u.email, COALESCE(p.package_name, ''), COALESCE(UNIX_TIMESTAMP(u.setup_date), 0) FROM root_cwp.user u LEFT JOIN root_cwp.packages p ON p.id = u.package WHERE u.username = '$U'" 2>/dev/null \
+  || q "SELECT username, domain, email, '', 0 FROM root_cwp.user WHERE username = '$U'"; } | awk -v h="$H" '{ print $0 "\t" h }' > "$X/cwp/user.tsv"
+q "SELECT domain, path FROM root_cwp.domains WHERE user = '$U'" > "$X/cwp/domains.tsv" 2>/dev/null || say "WARNING: the added domains could not be read"
+q "SELECT subdomain, domain, path FROM root_cwp.subdomains WHERE user = '$U'" > "$X/cwp/subdomains.tsv" 2>/dev/null || say "WARNING: the subdomains could not be read"
+# The account's domains: the main one, the added ones and the subdomains.
+{ cut -f2 "$X/cwp/user.tsv"; cut -f1 "$X/cwp/domains.tsv"; awk -F'\t' '{ if (substr($1, length($1) - length($2)) == "." $2) print $1; else print $1 "." $2 }' "$X/cwp/subdomains.tsv"; } \
+  | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9][a-z0-9.-]{0,252}$' | sort -u > "$T/domains.list"
+IN=$(sed "s/.*/'&'/" "$T/domains.list" | paste -sd, -)
+if [ -n "$IN" ]; then
+    q "SELECT username, password, quota, domain FROM postfix.mailbox WHERE domain IN ($IN)" > "$X/cwp/emails.tsv" 2>/dev/null || say "WARNING: the mailboxes could not be read"
+    q "SELECT address, goto FROM postfix.alias WHERE domain IN ($IN) AND address <> goto" > "$X/cwp/forwarders.tsv" 2>/dev/null || say "WARNING: the forwarders could not be read"
+fi
+[ -f "/var/spool/cron/$U" ] && cp "/var/spool/cron/$U" "$X/cron/$U"
+while IFS= read -r z; do
+    for f in "/var/named/$z.db" "/var/named/$z.zone"; do
+        if [ -f "$f" ]; then cp "$f" "$X/dnszones/$z.db"; break; fi
+    done
+done < "$T/domains.list"
+[ -n "$DUMP" ] || say "WARNING: mysqldump was not found: the databases cannot be copied"
+q "SHOW DATABASES LIKE '${U}\_%'" 2>/dev/null | grep -E '^[A-Za-z0-9_]{1,64}$' > "$T/dbs.list"
+while IFS= read -r d; do
+    [ -n "$DUMP" ] || break
+    say "Dumping database: $d"
+    if "$DUMP" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$d" > "$X/mysql/$d.sql" 2> "$T/err"; then :; else
+        say "WARNING: the database $d could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"
+        rm -f "$X/mysql/$d.sql"
+    fi
+done < "$T/dbs.list"
+: > "$X/mysql.sql"
+q "SELECT DISTINCT User FROM mysql.user WHERE User LIKE '${U}\_%'" 2>/dev/null | grep -E '^[A-Za-z0-9_]{1,64}$' > "$T/users.list"
+while IFS= read -r du; do
+    q "SHOW GRANTS FOR '$du'@'localhost'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql" || say "WARNING: the grants of $du could not be read"
+done < "$T/users.list"
+# The mail of the account's domains, packed under homedir/mail.
+MAIL=""
+XF=""
+while IFS= read -r z; do
+    if [ -d "/var/vmail/$z" ]; then
+        MAIL="$MAIL $z"
+        e=$(printf '%s' "$z" | sed 's/\./\\./g')
+        XF="$XF;s|^$e/|homedir/mail/$z/|;s|^$e\$|homedir/mail/$z|"
+    fi
+done < "$T/domains.list"
+say "Streaming the account's files and mail"
+# shellcheck disable=SC2086
+tar -czf - --numeric-owner --ignore-failed-read --transform="s|^$B/|homedir/|;s|^$B\$|homedir|$XF" -C "$X" cwp mysql psql dnszones cron mysql.sql -C "$P" "$B" ${MAIL:+-C /var/vmail} $MAIL
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
 /// A panel whose accounts are fetched over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -240,6 +327,8 @@ pub enum Panel {
     Webuzo,
     /// cPanel & WHM.
     Cpanel,
+    /// CWP (Control Web Panel).
+    Cwp,
 }
 
 impl Panel {
@@ -249,6 +338,7 @@ impl Panel {
         match self {
             Self::Webuzo => "webuzo",
             Self::Cpanel => "cpanel",
+            Self::Cwp => "cwp",
         }
     }
 
@@ -258,6 +348,7 @@ impl Panel {
         match self {
             Self::Webuzo => "Webuzo",
             Self::Cpanel => "cPanel",
+            Self::Cwp => "CWP",
         }
     }
 
@@ -265,6 +356,7 @@ impl Panel {
         match self {
             Self::Webuzo => WEBUZO_SCAN,
             Self::Cpanel => CPANEL_SCAN,
+            Self::Cwp => CWP_SCAN,
         }
     }
 
@@ -273,13 +365,14 @@ impl Panel {
         let script = match self {
             Self::Webuzo => WEBUZO_EXPORT,
             Self::Cpanel => CPANEL_EXPORT,
+            Self::Cwp => CWP_EXPORT,
         };
         valid_account(user).then(|| script.replace("__USER__", user))
     }
 
     /// Whether the plan of the old account is looked for here by name.
     const fn plan_by_name(self) -> bool {
-        matches!(self, Self::Cpanel | Self::Webuzo)
+        matches!(self, Self::Cpanel | Self::Webuzo | Self::Cwp)
     }
 }
 
@@ -471,7 +564,17 @@ fn fetch_error(e: &remote::FetchError) -> AppError {
 }
 
 fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<PanelAccount> {
-    let v: Value = serde_json::from_str(line.strip_prefix("BP-ACCOUNT ")?).ok()?;
+    let v: Value = if let Some(tsv) = line.strip_prefix("BP-TSV\t") {
+        // user, domain, email, plan, owner, created (mysql -B).
+        let f: Vec<&str> = tsv
+            .split('\t')
+            .map(|x| if x == "NULL" { "" } else { x })
+            .collect();
+        let at = |i: usize| f.get(i).copied().unwrap_or_default();
+        json!({ "user": at(0), "domain": at(1), "email": at(2), "plan": at(3), "owner": at(4), "created": at(5), "domains": 0 })
+    } else {
+        serde_json::from_str(line.strip_prefix("BP-ACCOUNT ")?).ok()?
+    };
     let text = |k: &str| {
         v.get(k)
             .and_then(Value::as_str)
@@ -538,6 +641,45 @@ pub async fn cpanel_scan(
     scan(&state, Panel::Cpanel, req).await
 }
 
+/// Scan a CWP server (Fetch accounts): show its host key, then (once it is confirmed) list its
+/// accounts. The login must be root.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/cwp/scan", tag = "migration",
+    operation_id = "scanCwpServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_cwp`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn cwp_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Cwp, req).await
+}
+
+/// Import accounts from a CWP server: one transfer each, done one after the other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/cwp/import", tag = "migration",
+    operation_id = "importFromCwp", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn cwp_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Cwp, &who, req).await
+}
+
 async fn scan(
     state: &MigrationState,
     panel: Panel,
@@ -579,6 +721,7 @@ async fn scan(
             match panel {
                 Panel::Webuzo => "not_webuzo",
                 Panel::Cpanel => "not_cpanel",
+                Panel::Cwp => "not_cwp",
             },
             format!(
                 "{} is not installed on this server (or the login cannot read its accounts: use root).",
@@ -779,10 +922,10 @@ async fn import(
         builtpanel_audit::insert(
             &state.db,
             &audit(
-                if panel == Panel::Webuzo {
-                    "migration.webuzo_import"
-                } else {
-                    "migration.cpanel_import"
+                match panel {
+                    Panel::Webuzo => "migration.webuzo_import",
+                    Panel::Cpanel => "migration.cpanel_import",
+                    Panel::Cwp => "migration.cwp_import",
                 },
                 who,
                 t.id,
@@ -935,7 +1078,7 @@ mod tests {
 
     #[test]
     fn only_plain_account_names_reach_the_script() {
-        for panel in [Panel::Webuzo, Panel::Cpanel] {
+        for panel in [Panel::Webuzo, Panel::Cpanel, Panel::Cwp] {
             assert!(
                 panel
                     .export_script("alice_1")
@@ -963,6 +1106,21 @@ mod tests {
         assert!(a.exists_here);
         assert!(account_of(r#"BP-ACCOUNT {"user":"x y"}"#, &taken).is_none());
         assert!(account_of("noise", &taken).is_none());
+        let c = account_of(
+            "BP-TSV\tbob\tbob.net\tb@bob.net\tGold\tNULL\t1700000000",
+            &taken,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                c.username.as_str(),
+                c.domain.as_deref(),
+                c.plan.as_deref(),
+                c.owner
+            ),
+            ("bob", Some("bob.net"), Some("Gold"), None)
+        );
+        assert_eq!(c.created, Some(1_700_000_000));
     }
 
     #[test]

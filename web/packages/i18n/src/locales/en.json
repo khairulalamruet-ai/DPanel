@@ -4032,6 +4032,9 @@
     "backupFile": "cPanel backup file",
     "backupFileHelp": "The file's name in the panel's import folder (/var/lib/builtpanel/spool/imports/migration): a cpmove or full backup.",
     "liveHelp": "Live transfer keeps the old account serving until the move is done. It is not available yet, so there is nothing to disable.",
-    "noLive": "No active live transfers found."
+    "noLive": "No active live transfers found.",
+    "cwpHost": "CWP server address (required)",
+    "fetchAccounts": "Fetch accounts",
+    "noteCwp": "The panel logs in to the CWP server as root over SSH, reads each chosen account from CWP's own database, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here."
   }
 }

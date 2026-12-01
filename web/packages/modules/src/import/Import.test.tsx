@@ -202,4 +202,23 @@ describe("Import menu", () => {
     fireEvent.click(screen.getByTestId("import-tab-live"));
     expect(screen.getByTestId("import-live")).toHaveTextContent("importMenu.noLive");
   });
+
+  it("fetches CWP accounts with the root login", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="cwp" />);
+    expect(screen.queryByTestId("import-tab-enduser")).toBeNull();
+    expect(screen.getByTestId("import-tab-logs")).toBeInTheDocument();
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.fetchAccounts");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "cwp.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/cwp/scan");
+    expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toEqual({
+      host: "cwp.example.com",
+      ssh_port: 22,
+      ssh_user: "root",
+      password: "pw",
+    });
+  });
 });

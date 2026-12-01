@@ -11,6 +11,7 @@
 
 mod archive;
 pub mod cpanel;
+pub mod cwp;
 pub mod cyberpanel;
 mod extract;
 mod model;
@@ -69,6 +70,8 @@ pub struct Cpanel;
 pub struct Cyberpanel;
 /// Webuzo (the export the panel makes on a Webuzo server).
 pub struct Webuzo;
+/// CWP (the export the panel makes on a CWP server).
+pub struct Cwp;
 
 impl ImportSource for Cpanel {
     fn kind(&self) -> SourceKind {
@@ -115,10 +118,30 @@ impl ImportSource for Webuzo {
     }
 }
 
+impl ImportSource for Cwp {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Cwp
+    }
+    fn detect(&self, a: &Archive) -> bool {
+        cwp::detect(a)
+    }
+    fn keep_home(&self, path: &str) -> bool {
+        cwp::keep_home(path)
+    }
+    fn parse(&self, a: &Archive) -> Result<ImportModel, ImportError> {
+        cwp::parse(a)
+    }
+}
+
 /// Every source this build can read.
 #[must_use]
 pub fn sources() -> Vec<Box<dyn ImportSource>> {
-    vec![Box::new(Webuzo), Box::new(Cpanel), Box::new(Cyberpanel)]
+    vec![
+        Box::new(Webuzo),
+        Box::new(Cwp),
+        Box::new(Cpanel),
+        Box::new(Cyberpanel),
+    ]
 }
 
 /// Reads a backup of any supported panel: scans the archive and lets the source that

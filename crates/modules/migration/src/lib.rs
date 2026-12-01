@@ -239,6 +239,7 @@ fn kind_name(kind: SourceKind) -> &'static str {
         SourceKind::Cpanel => "cpanel",
         SourceKind::Cyberpanel => "cyberpanel",
         SourceKind::Webuzo => "webuzo",
+        SourceKind::Cwp => "cwp",
     }
 }
 
@@ -954,6 +955,7 @@ pub async fn remove(
     paths(
         list, show, create, retry, cancel, remove,
         panels::webuzo_scan, panels::webuzo_import, panels::cpanel_scan, panels::cpanel_import,
+        panels::cwp_scan, panels::cwp_import,
         cpanel_user::start_route
     ),
     components(schemas(

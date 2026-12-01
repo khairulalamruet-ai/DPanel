@@ -794,3 +794,88 @@ fn a_webuzo_export_without_its_info_is_refused() {
         Err(ImportError::Invalid(_))
     ));
 }
+
+/// What the panel's export script makes on a CWP server (the rows as `mysql -N -B` writes them).
+fn cwp_export() -> Vec<u8> {
+    tar_gz(&[
+        (
+            "cwp/user.tsv",
+            "alice\texample.com\ta@example.org\tGold Plan\t1700000000\t/home/alice\n",
+        ),
+        ("cwp/domains.tsv", "shop.example.net\t/home/alice/shop\n"),
+        (
+            "cwp/subdomains.tsv",
+            "blog\texample.com\t/home/alice/public_html/blog\n",
+        ),
+        (
+            "cwp/emails.tsv",
+            "info@example.com\t$1$abcdefgh$S6RVAHRlXVzQ2O4G8xn1H/\t536870912\texample.com\n",
+        ),
+        (
+            "cwp/forwarders.tsv",
+            "sales@example.com\tinfo@example.com,boss@gmail.com\n@shop.example.net\tinfo@example.com\n",
+        ),
+        ("mysql/alice_wp.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "mysql.sql",
+            "GRANT ALL PRIVILEGES ON `alice_wp`.* TO `alice_wpu`@`localhost`;\n",
+        ),
+        ("dnszones/example.com.db", ZONE),
+        (
+            "cron/alice",
+            "*/5 * * * * php /home/alice/public_html/cron.php\n",
+        ),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/shop/index.html", "shop"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_cwp_export_becomes_the_common_model() {
+    let m = read_backup(cwp_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Cwp);
+    assert_eq!(m.account.username, "alice");
+    assert_eq!(m.account.plan.as_deref(), Some("Gold Plan"));
+    assert_eq!(m.account.created_at, Some(1_700_000_000));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").kind, DomainKind::Main);
+    assert_eq!(d("shop.example.net").kind, DomainKind::Addon);
+    assert_eq!(d("shop.example.net").docroot.as_deref(), Some("shop"));
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("blog.example.com").docroot.as_deref(),
+        Some("public_html/blog")
+    );
+    assert!(
+        m.databases
+            .iter()
+            .any(|db| db.name == "alice_wp" && db.dump.is_some())
+    );
+    assert!(m.db_users.iter().any(|u| u.name == "alice_wpu"));
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert_eq!(m.mailboxes.len(), 1);
+    let b = &m.mailboxes[0];
+    assert_eq!(
+        (b.local.as_str(), b.domain.as_str()),
+        ("info", "example.com")
+    );
+    assert_eq!(b.quota_mb, Some(512));
+    assert_eq!(
+        b.password_hash.as_deref(),
+        Some("$1$abcdefgh$S6RVAHRlXVzQ2O4G8xn1H/")
+    );
+    assert!(b.maildir.is_some());
+    let f = |l: &str| m.forwarders.iter().find(|f| f.local == l).unwrap();
+    assert_eq!(
+        f("sales").destinations,
+        vec!["info@example.com", "boss@gmail.com"]
+    );
+    assert_eq!(f("*").domain, "shop.example.net", "a catch-all");
+    assert!(m.files.is_some());
+}

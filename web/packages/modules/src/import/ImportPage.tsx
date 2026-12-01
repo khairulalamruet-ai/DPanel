@@ -47,6 +47,7 @@ type Tab = "import" | "enduser" | "backup" | "live" | "logs";
 const TABS: Record<string, Tab[]> = {
   webuzo: ["import", "live", "logs"],
   cpanel: ["import", "enduser", "backup", "live", "logs"],
+  cwp: ["import", "logs"],
 };
 
 /** Import > Import from <panel>. */
@@ -62,7 +63,7 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
 
   const label = (k: Tab) =>
     k === "import"
-      ? source === "cpanel"
+      ? source === "cpanel" || source === "cwp"
         ? t("importMenu.tabMultiple")
         : t("importMenu.tabImport", { name })
       : t(`importMenu.tab.${k}`);
@@ -124,7 +125,7 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
   const server = () => ({
     host: host.trim(),
     ssh_port: Number(port) || 22,
-    ...(panel === "cpanel" ? { ssh_user: user.trim() || "root" } : {}),
+    ...(panel !== "webuzo" ? { ssh_user: user.trim() || "root" } : {}),
     password,
   });
 
@@ -190,12 +191,18 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
       <Panel title={t("importMenu.server")}>
         <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-1.5 text-sm">
-            <span className="font-medium">{panel === "cpanel" ? t("importMenu.cpanelHost") : t("importMenu.host")}</span>
+            <span className="font-medium">
+              {panel === "cpanel"
+                ? t("importMenu.cpanelHost")
+                : panel === "cwp"
+                  ? t("importMenu.cwpHost")
+                  : t("importMenu.host")}
+            </span>
             <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="203.0.113.10" data-testid="webuzo-host" />
           </label>
-          {panel === "cpanel" && (
+          {panel !== "webuzo" && (
             <label className="space-y-1.5 text-sm">
-              <span className="font-medium">{t("importMenu.whmUser")}</span>
+              <span className="font-medium">{panel === "cwp" ? t("importMenu.userNameRequired") : t("importMenu.whmUser")}</span>
               <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="cpanel-user" />
               <span className="block text-xs text-muted-foreground">{t("importMenu.whmUserHelp")}</span>
             </label>
@@ -211,14 +218,17 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
             />
             <span className="block text-xs text-muted-foreground">{t("importMenu.passwordHelp")}</span>
           </label>
+          {panel !== "cwp" && (
           <label className="space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.method")}</span>
             <span className="block rounded-md border px-3 py-2 text-muted-foreground">{t("importMenu.methodSsh")}</span>
           </label>
+          )}
           <label className="space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.port")}</span>
             <Input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} data-testid="webuzo-port" />
           </label>
+          {panel !== "cwp" && (
           <div className="space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.liveTransfer")}</span>
             <label className="flex items-center gap-2 text-muted-foreground">
@@ -226,6 +236,7 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
             </label>
             <span className="block text-xs text-muted-foreground">{t("importMenu.liveTransferLater")}</span>
           </div>
+          )}
           {panel === "cpanel" && (
             <div className="space-y-1.5 text-sm">
               <span className="font-medium">{t("importMenu.importIps")}</span>
@@ -239,11 +250,11 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
         <div className="mt-5 flex justify-center">
           <Button onClick={() => void run()} disabled={busy} data-testid="webuzo-scan">
             <ScanSearch className="mr-1.5 h-4 w-4" />
-            {panel === "cpanel" ? t("importMenu.scanCpanel") : t("importMenu.scan")}
+            {panel === "cpanel" ? t("importMenu.scanCpanel") : panel === "cwp" ? t("importMenu.fetchAccounts") : t("importMenu.scan")}
           </Button>
         </div>
         <p className="mt-4 text-center text-sm text-muted-foreground">
-          {panel === "cpanel" ? t("importMenu.noteCpanel") : t("importMenu.note")}
+          {panel === "cpanel" ? t("importMenu.noteCpanel") : panel === "cwp" ? t("importMenu.noteCwp") : t("importMenu.note")}
         </p>
       </Panel>
 
@@ -346,7 +357,7 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                 </Button>
               </div>
               <p className="mt-3 text-center text-xs text-muted-foreground">
-                {panel === "cpanel" ? t("importMenu.whatComesCpanel") : t("importMenu.whatComes")}
+                {panel === "webuzo" ? t("importMenu.whatComes") : t("importMenu.whatComesCpanel")}
               </p>
             </>
           )}
