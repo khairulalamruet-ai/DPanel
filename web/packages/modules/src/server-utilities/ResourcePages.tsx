@@ -10,7 +10,7 @@ import {
   type ServerHardware,
   type ServerStats,
 } from "./api";
-import { Donut, Facts, Failed, Loading, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
+import { Donut, Facts, Failed, Loading, NoNodes, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
 
 /** Loads the node's hardware (and, with `withStats`, a live reading) whenever the node changes. */
 function useNodeData(nodeId: string, withStats: boolean) {
@@ -50,7 +50,7 @@ function Shell({
   children: (h: ServerHardware, s: ServerStats | null) => React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const { nodes, nodeId, setNodeId, loading: nodesLoading } = useNodes();
+  const { nodes, nodeId, setNodeId, loading: nodesLoading, error: nodesError } = useNodes();
   const { hardware, stats, error, loading, reload } = useNodeData(nodeId, withStats);
   return (
     <div className="space-y-6">
@@ -62,7 +62,7 @@ function Shell({
         </Button>
       </UtilityHeader>
       {error && <Failed message={error} onRetry={() => void reload()} />}
-      {!nodesLoading && nodes.length === 0 && <Failed message={t("serverUtilities.noNodes")} />}
+      {!nodesLoading && nodes.length === 0 && <NoNodes error={nodesError} />}
       {hardware ? children(hardware, stats) : !error && nodes.length > 0 && <Loading />}
     </div>
   );

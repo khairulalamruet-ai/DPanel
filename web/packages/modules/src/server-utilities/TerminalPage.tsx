@@ -5,7 +5,7 @@ import { KeyRound, Plug, PlugZap, ShieldCheck, SquareTerminal } from "lucide-rea
 import { useTranslation } from "@builtpanel/i18n";
 import { sudo } from "../server-tools/api";
 import { terminalHostKey, terminalUrl } from "./api";
-import { Failed, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
+import { Failed, NoNodes, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
 
 type Stage = "login" | "confirm" | "open" | "closed";
 
@@ -19,7 +19,7 @@ export function TerminalPage() {
   const { toast } = useToast();
   const { hasPermission } = useSession();
   const canManage = hasPermission("admin.server.manage");
-  const { nodes, nodeId, setNodeId } = useNodes();
+  const { nodes, nodeId, setNodeId, loading: nodesLoading, error: nodesError } = useNodes();
   const [stage, setStage] = useState<Stage>("login");
   const [panelPassword, setPanelPassword] = useState("");
   const [target, setTarget] = useState<{ host: string; port: number; host_key_sha256: string } | null>(null);
@@ -146,6 +146,7 @@ export function TerminalPage() {
           </Button>
         )}
       </UtilityHeader>
+      {!nodesLoading && nodes.length === 0 && <NoNodes error={nodesError} />}
       {error && <Failed message={error} />}
       {stage === "login" && (
         <Panel title={t("serverUtilities.terminal.step1")}>

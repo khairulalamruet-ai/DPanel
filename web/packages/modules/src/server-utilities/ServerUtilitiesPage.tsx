@@ -9,7 +9,7 @@ import { BandwidthPage } from "./BandwidthPage";
 import { CronPage } from "./CronPage";
 import { MailPreferencesPage, NewsPage, NoticesPage } from "./InfoPages";
 import { TerminalPage } from "./TerminalPage";
-import { Failed, NodePicker, UtilityHeader, useNodes } from "./parts";
+import { Failed, NoNodes, NodePicker, UtilityHeader, useNodes } from "./parts";
 
 /** The tools of the Server utilities menu, in its order (Contact manager is the notification channels page). */
 export const SERVER_UTILITIES = [
@@ -30,13 +30,14 @@ export type ServerUtility = (typeof SERVER_UTILITIES)[number];
 function RebootPage() {
   const { t } = useTranslation();
   const { hasPermission } = useSession();
-  const { nodes, nodeId, setNodeId } = useNodes();
+  const { nodes, nodeId, setNodeId, loading: nodesLoading, error: nodesError } = useNodes();
   const name = nodes.find((n) => n.id === nodeId)?.name ?? "";
   return (
     <div className="space-y-6">
       <UtilityHeader icon={<Power className="h-5 w-5" />} title={t("serverUtilities.reboot.title")}>
         <NodePicker nodes={nodes} value={nodeId} onChange={setNodeId} />
       </UtilityHeader>
+      {!nodesLoading && nodes.length === 0 && <NoNodes error={nodesError} />}
       {nodeId && (
         <ServerRebootTab
           key={nodeId}

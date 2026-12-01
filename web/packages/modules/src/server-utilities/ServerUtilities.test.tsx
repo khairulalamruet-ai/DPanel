@@ -203,4 +203,18 @@ describe("Server utilities", () => {
     await waitFor(() => expect(screen.getByTestId("su-term-hostkey")).toHaveTextContent("SHA256:abc"));
     expect(mockApiFetch).toHaveBeenCalledWith("/api/v1/auth/sudo", { method: "POST", body: JSON.stringify({ password: "pw" }) });
   });
+
+  it("says why the servers could not be read instead of claiming there are none", async () => {
+    mockApiFetch.mockImplementation(() => Promise.reject(Object.assign(new Error("Forbidden"), { code: "permission_denied", status: 403 })));
+    render(<ServerUtilitiesPage tool="cpu" />);
+    await waitFor(() =>
+      expect(screen.getByText("serverUtilities.nodesFailed error=Forbidden (permission_denied)")).toBeInTheDocument(),
+    );
+  });
+
+  it("points to the Nodes page when there is no server", async () => {
+    route({ "/api/v1/admin/nodes": { items: [] } });
+    render(<ServerUtilitiesPage tool="ram" />);
+    await waitFor(() => expect(screen.getByText("serverUtilities.openNodes")).toHaveAttribute("href", "/nodes"));
+  });
 });

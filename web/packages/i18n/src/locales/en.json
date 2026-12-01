@@ -3758,7 +3758,7 @@
     "save": "Submit",
     "reset": "Reset",
     "used": "Used",
-    "noNodes": "No server is connected to the panel yet.",
+    "noNodes": "This panel has no server (node) to read yet.",
     "unknown": "There is no such tool.",
     "cpu": {
       "title": "CPU",
@@ -3933,6 +3933,8 @@
       "again": "Connect again",
       "ended": "The session has ended.",
       "failed": "The terminal could not be opened."
-    }
+    },
+    "openNodes": "Open the Nodes page",
+    "nodesFailed": "The list of servers could not be read: {{error}}"
   }
 }

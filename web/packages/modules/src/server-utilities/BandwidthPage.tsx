@@ -3,7 +3,7 @@ import { Button, Input, useToast } from "@builtpanel/ui";
 import { Gauge, ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "@builtpanel/i18n";
 import { bytes, loadBandwidth, percent, setBandwidthLimits, type Bandwidth } from "./api";
-import { Donut, Facts, Failed, Loading, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
+import { Donut, Facts, Failed, Loading, NoNodes, NodePicker, Panel, UtilityHeader, useNodes } from "./parts";
 
 const GB = 1_000_000_000;
 
@@ -81,7 +81,7 @@ function DailyChart({ data }: { data: Bandwidth }) {
 export function BandwidthPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const { nodes, nodeId, setNodeId } = useNodes();
+  const { nodes, nodeId, setNodeId, loading: nodesLoading, error: nodesError } = useNodes();
   const [month, setMonth] = useState(thisMonth());
   const [data, setData] = useState<Bandwidth | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +138,7 @@ export function BandwidthPage() {
       <UtilityHeader icon={<Gauge className="h-5 w-5" />} title={t("serverUtilities.bandwidth.title")}>
         <NodePicker nodes={nodes} value={nodeId} onChange={setNodeId} />
       </UtilityHeader>
+      {!nodesLoading && nodes.length === 0 && <NoNodes error={nodesError} />}
       {error && <Failed message={error} onRetry={() => void load()} />}
       <Panel title={t("serverUtilities.bandwidth.limits")}>
         <div className="grid gap-4 md:grid-cols-2">

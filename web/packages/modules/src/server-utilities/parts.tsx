@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Card, CardContent, useToast } from "@builtpanel/ui";
+import { Card, CardContent } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
 import { listNodeChoices, type NodeChoice } from "./api";
 
@@ -33,25 +33,44 @@ export function UtilityHeader({
   );
 }
 
-/** The nodes, with the one picked (the first at the start). */
-export function useNodes(): { nodes: NodeChoice[]; nodeId: string; setNodeId: (id: string) => void; loading: boolean } {
-  const { t } = useTranslation();
-  const { toast } = useToast();
+/** The nodes, with the one picked (the first at the start), and why they could not be read. */
+export function useNodes(): {
+  nodes: NodeChoice[];
+  nodeId: string;
+  setNodeId: (id: string) => void;
+  loading: boolean;
+  error: string | null;
+} {
   const [nodes, setNodes] = useState<NodeChoice[]>([]);
   const [nodeId, setNodeId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     listNodeChoices()
       .then((list) => {
         setNodes(list);
         setNodeId((current) => current || list[0]?.id || "");
       })
-      .catch((err: Error) =>
-        toast({ title: t("common.error"), description: err.message, variant: "destructive" }),
+      .catch((err: Error & { code?: string; status?: number }) =>
+        setError(`${err.message}${err.code ? ` (${err.code})` : err.status ? ` (${err.status})` : ""}`),
       )
       .finally(() => setLoading(false));
   }, []);
-  return { nodes, nodeId, setNodeId, loading };
+  return { nodes, nodeId, setNodeId, loading, error };
+}
+
+/** What the page shows when there is no node to ask: the reason, or where to add one. */
+export function NoNodes({ error }: { error: string | null }) {
+  const { t } = useTranslation();
+  if (error) return <Failed message={t("serverUtilities.nodesFailed", { error })} />;
+  return (
+    <div className="rounded-md border p-4 text-sm" role="status">
+      {t("serverUtilities.noNodes")}{" "}
+      <a href="/nodes" className="font-medium text-primary underline">
+        {t("serverUtilities.openNodes")}
+      </a>
+    </div>
+  );
 }
 
 /** A node picker; with one node it only names it. */
