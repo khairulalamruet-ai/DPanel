@@ -236,17 +236,41 @@ say "The export is complete"
 "#;
 
 /// Lists the accounts of a CWP server (from its `root_cwp` database): one `BP-TSV` line each
-/// (user, domain, email, package, reseller, created).
+/// (user, domain, email, package, reseller, created). CWP versions name some columns differently,
+/// so the script looks up which ones the table has (`information_schema`) instead of assuming.
 const CWP_SCAN: &str = r#"MYSQL=$(command -v mariadb || command -v mysql || true)
-[ -n "$MYSQL" ] && "$MYSQL" -N -B -e "SELECT 1 FROM root_cwp.user LIMIT 1" >/dev/null 2>&1 || { echo BP-NOT-PANEL; exit 0; }
-{ "$MYSQL" -N -B -e "SELECT u.username, u.domain, u.email, COALESCE(p.package_name, ''), COALESCE(u.reseller, ''), COALESCE(UNIX_TIMESTAMP(u.setup_date), 0) FROM root_cwp.user u LEFT JOIN root_cwp.packages p ON p.id = u.package ORDER BY u.username" 2>/dev/null \
-  || "$MYSQL" -N -B -e "SELECT username, domain, email, '', '', 0 FROM root_cwp.user ORDER BY username"; } | awk '{ print "BP-TSV\t" $0 }'
+[ -n "$MYSQL" ] || { echo BP-NOT-PANEL; exit 0; }
+q() { "$MYSQL" -N -B -e "$1"; }
+col() {
+    for c in "$@"; do
+        [ "$(q "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'root_cwp' AND TABLE_NAME = 'user' AND COLUMN_NAME = '$c'" 2>/dev/null)" = "1" ] && { printf 'u.`%s`' "$c"; return 0; }
+    done
+    printf "''"
+}
+[ "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'root_cwp' AND TABLE_NAME = 'user'" 2>/dev/null)" = "1" ] || { echo BP-NOT-PANEL; exit 0; }
+UC=$(col username user); DC=$(col domain); EC=$(col email contact_email); PC=$(col package package_id plan)
+OC=$(col reseller owner); SC=$(col setup_date setup_time created date_created)
+PLAN=$PC
+if [ "$PC" != "''" ] && [ "$(q "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'root_cwp' AND TABLE_NAME = 'packages' AND COLUMN_NAME = 'package_name'" 2>/dev/null)" = "1" ]; then
+    PLAN="COALESCE((SELECT p.package_name FROM root_cwp.packages p WHERE p.id = $PC LIMIT 1), $PC)"
+fi
+WHEN=0
+case "$SC" in
+    "''") ;;
+    *) TY=$(q "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'root_cwp' AND TABLE_NAME = 'user' AND COLUMN_NAME = '$(printf '%s' "$SC" | sed 's/^u\.`//; s/`$//')'")
+       case "$TY" in *int*) WHEN=$SC ;; *) WHEN="COALESCE(UNIX_TIMESTAMP($SC), 0)" ;; esac ;;
+esac
+q "SELECT $UC, $DC, $EC, $PLAN, $OC, $WHEN FROM root_cwp.user u ORDER BY 1" | awk '{ print "BP-TSV\t" $0 }'
 "#;
 
 /// Exports one CWP account (`__USER__`) as a tar.gz on standard output: its rows of CWP's own
 /// tables (tab-separated), a dump of each database with the grants, the DNS zones, the crontab,
-/// the home folder and the mail of its domains (`/var/vmail/<domain>`, packed as
-/// `homedir/mail/<domain>`). It says what it does on standard error, as `BP-LOG` lines; its
+/// the home folder and each mailbox's Maildir (packed as `homedir/mail/<domain>/<local>`).
+/// CWP versions differ, so nothing is assumed: the columns are looked up in
+/// `information_schema` (`username`/`user`, `reseller`/`owner`, a date or a Unix time...), the
+/// mailboxes come from the `postfix` database or `root_cwp.email_accounts`, and each Maildir is
+/// looked for where the mailbox row says, then in `/var/vmail/<domain>/<local>` and
+/// `/home/vmail/<domain>/<local>/Maildir`. It says what it does on standard error, as `BP-LOG` lines; its
 /// temporary folder is removed however it ends.
 const CWP_EXPORT: &str = r#"set -u
 U='__USER__'
@@ -255,7 +279,21 @@ MYSQL=$(command -v mariadb || command -v mysql || true)
 DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
 [ -n "$MYSQL" ] || { say "ERROR: the mysql client was not found: is this a CWP server?"; exit 3; }
 q() { "$MYSQL" -N -B -e "$1"; }
-[ -n "$(q "SELECT username FROM root_cwp.user WHERE username = '$U'" 2>/dev/null)" ] || { say "ERROR: $U is not a CWP account on this server"; exit 3; }
+# The first of the given columns that the table has (CWP versions name some of them differently).
+col() {
+    t=$1; shift
+    for c in "$@"; do
+        n=$(q "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '${t%%.*}' AND TABLE_NAME = '${t#*.}' AND COLUMN_NAME = '$c'" 2>/dev/null)
+        [ "$n" = "1" ] && { printf '%s' "$c"; return 0; }
+    done
+    return 1
+}
+has() { [ "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '${1%%.*}' AND TABLE_NAME = '${1#*.}'" 2>/dev/null)" = "1" ]; }
+# A column, or an empty string when the table has none of the names.
+pick() { c=$(col "$@") && printf '`%s`' "$c" || printf "''"; }
+has root_cwp.user || { say "ERROR: CWP's database (root_cwp.user) was not found: is this a CWP server?"; exit 3; }
+UC=$(col root_cwp.user username user) || { say "ERROR: root_cwp.user has no user name column"; exit 3; }
+[ -n "$(q "SELECT \`$UC\` FROM root_cwp.user WHERE \`$UC\` = '$U'" 2>/dev/null)" ] || { say "ERROR: $U is not a CWP account on this server"; exit 3; }
 H=$(getent passwd "$U" | cut -d: -f6)
 [ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the home folder of $U was not found"; exit 3; }
 B=$(basename "$H")
@@ -269,18 +307,62 @@ cd /
 X="$T/x"
 mkdir -p "$X/cwp" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
 say "Bundling the account's metadata"
-{ q "SELECT u.username, u.domain, u.email, COALESCE(p.package_name, ''), COALESCE(UNIX_TIMESTAMP(u.setup_date), 0) FROM root_cwp.user u LEFT JOIN root_cwp.packages p ON p.id = u.package WHERE u.username = '$U'" 2>/dev/null \
-  || q "SELECT username, domain, email, '', 0 FROM root_cwp.user WHERE username = '$U'"; } | awk -v h="$H" '{ print $0 "\t" h }' > "$X/cwp/user.tsv"
-q "SELECT domain, path FROM root_cwp.domains WHERE user = '$U'" > "$X/cwp/domains.tsv" 2>/dev/null || say "WARNING: the added domains could not be read"
-q "SELECT subdomain, domain, path FROM root_cwp.subdomains WHERE user = '$U'" > "$X/cwp/subdomains.tsv" 2>/dev/null || say "WARNING: the subdomains could not be read"
+# The account: user, domain, email, package name, created (Unix), home.
+DC=$(pick root_cwp.user domain)
+EC=$(pick root_cwp.user email contact_email)
+PC=$(col root_cwp.user package package_id plan) || PC=""
+SC=$(col root_cwp.user setup_date setup_time created date_created) || SC=""
+PLAN="''"
+if [ -n "$PC" ] && has root_cwp.packages; then
+    PN=$(col root_cwp.packages package_name name) && PI=$(col root_cwp.packages id) \
+      && PLAN="COALESCE((SELECT p.\`$PN\` FROM root_cwp.packages p WHERE p.\`$PI\` = u.\`$PC\` LIMIT 1), u.\`$PC\`)"
+elif [ -n "$PC" ]; then
+    PLAN="u.\`$PC\`"
+fi
+WHEN=0
+if [ -n "$SC" ]; then
+    TY=$(q "SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'root_cwp' AND TABLE_NAME = 'user' AND COLUMN_NAME = '$SC'")
+    case "$TY" in *int*) WHEN="u.\`$SC\`" ;; *) WHEN="COALESCE(UNIX_TIMESTAMP(u.\`$SC\`), 0)" ;; esac
+fi
+q "SELECT u.\`$UC\`, $(printf '%s' "$DC" | sed 's/^`/u.`/'), $(printf '%s' "$EC" | sed 's/^`/u.`/'), $PLAN, $WHEN FROM root_cwp.user u WHERE u.\`$UC\` = '$U'" \
+  | awk -v h="$H" '{ print $0 "\t" h }' > "$X/cwp/user.tsv" || { say "ERROR: the account could not be read"; exit 5; }
+if has root_cwp.domains; then
+    C=$(col root_cwp.domains user username) && D=$(col root_cwp.domains domain) \
+      && q "SELECT \`$D\`, $(pick root_cwp.domains path docroot) FROM root_cwp.domains WHERE \`$C\` = '$U'" > "$X/cwp/domains.tsv" \
+      || say "WARNING: the added domains could not be read"
+fi
+if has root_cwp.subdomains; then
+    C=$(col root_cwp.subdomains user username) && S=$(col root_cwp.subdomains subdomain sub) && D=$(col root_cwp.subdomains domain) \
+      && q "SELECT \`$S\`, \`$D\`, $(pick root_cwp.subdomains path docroot) FROM root_cwp.subdomains WHERE \`$C\` = '$U'" > "$X/cwp/subdomains.tsv" \
+      || say "WARNING: the subdomains could not be read"
+fi
+touch "$X/cwp/domains.tsv" "$X/cwp/subdomains.tsv" "$X/cwp/emails.tsv" "$X/cwp/forwarders.tsv"
 # The account's domains: the main one, the added ones and the subdomains.
 { cut -f2 "$X/cwp/user.tsv"; cut -f1 "$X/cwp/domains.tsv"; awk -F'\t' '{ if (substr($1, length($1) - length($2)) == "." $2) print $1; else print $1 "." $2 }' "$X/cwp/subdomains.tsv"; } \
   | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9][a-z0-9.-]{0,252}$' | sort -u > "$T/domains.list"
 IN=$(sed "s/.*/'&'/" "$T/domains.list" | paste -sd, -)
+# Mailboxes: address, password hash, quota, domain, maildir. CWP keeps them in its mail server's
+# `postfix` database; some versions in root_cwp.email_accounts.
 if [ -n "$IN" ]; then
-    q "SELECT username, password, quota, domain FROM postfix.mailbox WHERE domain IN ($IN)" > "$X/cwp/emails.tsv" 2>/dev/null || say "WARNING: the mailboxes could not be read"
-    q "SELECT address, goto FROM postfix.alias WHERE domain IN ($IN) AND address <> goto" > "$X/cwp/forwarders.tsv" 2>/dev/null || say "WARNING: the forwarders could not be read"
+    if has postfix.mailbox; then
+        A=$(col postfix.mailbox username email address) && D=$(col postfix.mailbox domain) \
+          && q "SELECT \`$A\`, $(pick postfix.mailbox password), $(pick postfix.mailbox quota), \`$D\`, $(pick postfix.mailbox maildir) FROM postfix.mailbox WHERE \`$D\` IN ($IN)" > "$X/cwp/emails.tsv" \
+          || say "WARNING: the mailboxes could not be read"
+    elif has root_cwp.email_accounts; then
+        A=$(col root_cwp.email_accounts email username address) && D=$(col root_cwp.email_accounts domain) \
+          && q "SELECT \`$A\`, $(pick root_cwp.email_accounts password), $(pick root_cwp.email_accounts quota), \`$D\`, '' FROM root_cwp.email_accounts WHERE \`$D\` IN ($IN)" > "$X/cwp/emails.tsv" \
+          || say "WARNING: the mailboxes could not be read"
+    else
+        say "WARNING: no table of mailboxes was found"
+    fi
+    if has postfix.alias; then
+        A=$(col postfix.alias address) && G=$(col postfix.alias goto) && D=$(col postfix.alias domain) \
+          && q "SELECT \`$A\`, \`$G\` FROM postfix.alias WHERE \`$D\` IN ($IN) AND \`$A\` <> \`$G\`" > "$X/cwp/forwarders.tsv" \
+          || say "WARNING: the forwarders could not be read"
+    fi
 fi
+# A mailbox written as its local part only gets its domain.
+awk -F'\t' 'BEGIN { OFS = "\t" } { if (index($1, "@") == 0) $1 = $1 "@" $4; print }' "$X/cwp/emails.tsv" > "$T/e" && cat "$T/e" > "$X/cwp/emails.tsv"
 [ -f "/var/spool/cron/$U" ] && cp "/var/spool/cron/$U" "$X/cron/$U"
 while IFS= read -r z; do
     for f in "/var/named/$z.db" "/var/named/$z.zone"; do
@@ -302,19 +384,35 @@ q "SELECT DISTINCT User FROM mysql.user WHERE User LIKE '${U}\_%'" 2>/dev/null |
 while IFS= read -r du; do
     q "SHOW GRANTS FOR '$du'@'localhost'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql" || say "WARNING: the grants of $du could not be read"
 done < "$T/users.list"
-# The mail of the account's domains, packed under homedir/mail.
-MAIL=""
+# Each mailbox's Maildir, wherever this CWP keeps it, packed as homedir/mail/<domain>/<local>.
+esc() { printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g'; }
 XF=""
-while IFS= read -r z; do
-    if [ -d "/var/vmail/$z" ]; then
-        MAIL="$MAIL $z"
-        e=$(printf '%s' "$z" | sed 's/\./\\./g')
-        XF="$XF;s|^$e/|homedir/mail/$z/|;s|^$e\$|homedir/mail/$z|"
+: > "$T/vmail.args"
+while IFS="$(printf '\t')" read -r addr _pw _quota dom md; do
+    local_part=$(printf '%s' "${addr%@*}" | tr 'A-Z' 'a-z')
+    dom=$(printf '%s' "${addr#*@}" | tr 'A-Z' 'a-z')
+    printf '%s' "$local_part" | grep -Eq '^[a-z0-9._+-]{1,64}$' || continue
+    printf '%s' "$dom" | grep -Eq '^[a-z0-9][a-z0-9.-]{0,252}$' || continue
+    md=$(printf '%s' "${md:-}" | sed 's|^/var/vmail/||; s|/*$||')
+    found=""
+    for cand in "/var/vmail|$md" "/var/vmail|$dom/$local_part" "/home/vmail|$dom/$local_part/Maildir" "/home/vmail|$dom/$local_part"; do
+        root=${cand%%|*}; rel=${cand#*|}
+        [ -n "$rel" ] || continue
+        case "$rel" in *..*|/*) continue ;; esac
+        if [ -d "$root/$rel" ]; then found="$root|$rel"; break; fi
+    done
+    if [ -z "$found" ]; then
+        say "WARNING: no mail folder was found for $local_part@$dom"
+        continue
     fi
-done < "$T/domains.list"
+    root=${found%%|*}; rel=${found#*|}
+    printf '%s\t%s\n' "$root" "$rel" >> "$T/vmail.args"
+    XF="$XF;s|^$(esc "$rel")/|homedir/mail/$dom/$local_part/|;s|^$(esc "$rel")\$|homedir/mail/$dom/$local_part|"
+done < "$X/cwp/emails.tsv"
+set --
+while IFS="$(printf '\t')" read -r root rel; do set -- "$@" -C "$root" "$rel"; done < "$T/vmail.args"
 say "Streaming the account's files and mail"
-# shellcheck disable=SC2086
-tar -czf - --numeric-owner --ignore-failed-read --transform="s|^$B/|homedir/|;s|^$B\$|homedir|$XF" -C "$X" cwp mysql psql dnszones cron mysql.sql -C "$P" "$B" ${MAIL:+-C /var/vmail} $MAIL
+tar -czf - --numeric-owner --ignore-failed-read --transform="s|^$B/|homedir/|;s|^$B\$|homedir|$XF" -C "$X" cwp mysql psql dnszones cron mysql.sql -C "$P" "$B" "$@"
 s=$?
 [ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
 say "The export is complete"

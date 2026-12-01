@@ -11,7 +11,7 @@
 //! | `cwp/user.tsv` | username, main domain, email, package name, created (Unix), home folder |
 //! | `cwp/domains.tsv` | added domains: domain, document root |
 //! | `cwp/subdomains.tsv` | subdomains: name, domain, document root |
-//! | `cwp/emails.tsv` | mailboxes: address, password hash, quota (bytes), domain |
+//! | `cwp/emails.tsv` | mailboxes: address, password hash, quota (bytes), domain, Maildir |
 //! | `cwp/forwarders.tsv` | aliases: address, destinations (comma-separated) |
 //! | `mysql.sql`, `mysql/<db>.sql` | the MySQL grants (`SHOW GRANTS`), a dump per database |
 //! | `dnszones/<zone>.db` | the DNS zones |
