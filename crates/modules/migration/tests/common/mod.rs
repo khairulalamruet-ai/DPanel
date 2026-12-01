@@ -40,11 +40,13 @@ impl russh::server::Handler for Ssh {
     type Error = anyhow::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        Ok(if user == "alice" && password == PASSWORD {
-            Auth::Accept
-        } else {
-            Auth::reject()
-        })
+        Ok(
+            if (user == "alice" || user == "root") && password == PASSWORD {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            },
+        )
     }
 
     async fn channel_open_session(
@@ -55,6 +57,47 @@ impl russh::server::Handler for Ssh {
     ) -> Result<(), Self::Error> {
         self.channels.lock().await.insert(channel.id(), channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    /// Stands in for a Webuzo server: the account list for the scan, and the export (the content) of
+    /// the account `alice`.
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let command = String::from_utf8_lossy(data).into_owned();
+        session.channel_success(id)?;
+        let handle = session.handle();
+        let content = self.content.clone();
+        tokio::spawn(async move {
+            let status = if command.contains("BP-NOT-WEBUZO") {
+                let line = r#"BP-ACCOUNT {"user":"alice","domain":"example.com","email":"a@example.org","plan":"Gold","owner":"","created":1700000000,"domains":2}"#;
+                let _ = handle.data(id, format!("{line}\n").into_bytes()).await;
+                0
+            } else if command.contains("U='alice'") {
+                let _ = handle
+                    .extended_data(id, 1, b"BP-LOG Dumping database: alice_wp\n".to_vec())
+                    .await;
+                for piece in content.chunks(32 * 1024) {
+                    let _ = handle.data(id, piece.to_vec()).await;
+                }
+                let _ = handle
+                    .extended_data(id, 1, b"BP-LOG The export is complete\n".to_vec())
+                    .await;
+                0
+            } else {
+                let _ = handle
+                    .extended_data(id, 1, b"BP-LOG ERROR: not a Webuzo account\n".to_vec())
+                    .await;
+                3
+            };
+            let _ = handle.exit_status_request(id, status).await;
+            let _ = handle.eof(id).await;
+            let _ = handle.close(id).await;
+        });
         Ok(())
     }
 

@@ -1,0 +1,765 @@
+//! Importing accounts from a Webuzo server (Import > Import From Webuzo).
+//!
+//! | Method | Path | Needs |
+//! |---|---|---|
+//! | POST | `/api/v1/admin/migration/webuzo/scan` | `admin.migration.manage` |
+//! | POST | `/api/v1/admin/migration/webuzo/import` | `admin.migration.manage` |
+//!
+//! The administrator gives the server's address, SSH port and root password. A scan first shows
+//! the server's host key (nothing is sent before it is confirmed), then logs in and lists the
+//! Webuzo accounts. An import makes one transfer per chosen account; they are done one after the
+//! other in the background: the panel logs in, builds an export of the account on the server (its
+//! metadata, a dump of each database, the DNS zones, the crontab and the home folder, read from
+//! where Webuzo keeps them) and streams it here, where the usual import reads it
+//! ([`builtpanel_import::webuzo`]) and carries it out. Nothing is written on the Webuzo server
+//! except a temporary folder under `/root` that the export removes when it ends.
+//!
+//! The password lives in memory only, for as long as the accounts are being fetched; it is never
+//! stored, logged or sent anywhere but to that server.
+
+use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use builtpanel_database::migration_transfers::{self as store, NewTransfer, Progress, Transfer};
+use builtpanel_http_kit::{AppError, FieldError, ProblemDetails};
+use builtpanel_rbac::{Require, permissions::MigrationManage};
+use secrecy::{ExposeSecret as _, SecretString};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::{MigrationState, MigrationTransferView, audit, exec, internal, remote, start, view};
+
+/// Most accounts in one import.
+const MAX_ACCOUNTS: usize = 200;
+
+/// The routes.
+pub fn routes() -> Router<MigrationState> {
+    Router::new()
+        .route("/api/v1/admin/migration/webuzo/scan", post(scan))
+        .route("/api/v1/admin/migration/webuzo/import", post(import))
+}
+
+/// Lists the accounts of the Webuzo server: one `BP-ACCOUNT <json>` line each.
+const SCAN_SCRIPT: &str = r#"[ -d /var/webuzo/users ] || { echo BP-NOT-WEBUZO; exit 0; }
+PHP=/usr/local/emps/bin/php
+[ -x "$PHP" ] || PHP=$(command -v php) || { echo BP-NO-PHP; exit 0; }
+"$PHP" <<'BPEOF'
+<?php
+foreach (glob('/var/webuzo/users/*/info') ?: [] as $f) {
+    $i = json_decode((string) @file_get_contents($f), true);
+    if (!is_array($i)) continue;
+    echo 'BP-ACCOUNT ', json_encode([
+        'user' => basename(dirname($f)),
+        'domain' => $i['domain'] ?? null,
+        'email' => $i['email'] ?? null,
+        'plan' => $i['plan'] ?? null,
+        'owner' => $i['owner'] ?? null,
+        'created' => $i['created'] ?? null,
+        'domains' => is_array($i['domains'] ?? null) ? count($i['domains']) : 0,
+    ]), "\n";
+}
+BPEOF
+"#;
+
+/// Exports one account (`__USER__`) as a tar.gz on standard output; says what it does on standard
+/// error, as `BP-LOG` lines. Its temporary folder is removed however it ends.
+const EXPORT_SCRIPT: &str = r#"set -u
+U='__USER__'
+W="/var/webuzo/users/$U"
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+[ -f "$W/info" ] || { say "ERROR: $U is not a Webuzo account on this server"; exit 3; }
+PHP=/usr/local/emps/bin/php
+[ -x "$PHP" ] || PHP=$(command -v php) || { say "ERROR: there is no PHP to read Webuzo's data with"; exit 3; }
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+X="$T/x"
+mkdir -p "$X/webuzo" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the account's metadata"
+for f in info pgsql; do [ -f "$W/$f" ] && cp "$W/$f" "$X/webuzo/$f"; done
+[ -f "$W/cronfile" ] && cp "$W/cronfile" "$X/cron/$U"
+"$PHP" -- "$U" "$X" "$T" <<'BPEOF' || { say "ERROR: Webuzo's data could not be read"; exit 5; }
+<?php
+[$u, $x, $t] = array_slice($argv, 1);
+$warn = function ($m) { fwrite(STDERR, "BP-LOG WARNING: $m\n"); };
+$put = function ($name, $data) use ($x) { file_put_contents("$x/webuzo/$name", json_encode($data)); };
+$info = json_decode((string) @file_get_contents("/var/webuzo/users/$u/info"), true) ?: [];
+$home = is_string($info['homedir'] ?? null) ? $info['homedir'] : '';
+if ($home === '') {
+    $pw = function_exists('posix_getpwnam') ? posix_getpwnam($u) : false;
+    $home = is_array($pw) ? $pw['dir'] : "/home/$u";
+}
+$home = rtrim($home, '/');
+file_put_contents("$t/home", $home);
+$rows = function ($file, $sql, $args) use ($warn) {
+    try {
+        $opts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+        if (defined('PDO::SQLITE_ATTR_OPEN_FLAGS')) $opts[PDO::SQLITE_ATTR_OPEN_FLAGS] = PDO::SQLITE_OPEN_READONLY;
+        $db = new PDO("sqlite:$file", null, null, $opts);
+        $s = $db->prepare($sql);
+        $s->execute($args);
+        return $s->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        $warn(basename($file) . ': ' . $e->getMessage());
+        return [];
+    }
+};
+$domains = $rows('/var/webuzo/db/domains.db', 'SELECT domain, type, path, php_version FROM domains WHERE user = ?', [$u]);
+$put('domains.json', $domains);
+$like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $home) . '/%';
+$put('emails.json', $rows('/var/webuzo/db/emails.db', "SELECT emailuser, domain, password, quota_limit FROM emails WHERE home LIKE ? ESCAPE '\\'", [$like]));
+$name = fn ($n) => is_string($n) && preg_match('/^[A-Za-z0-9_]{1,64}$/', $n);
+$zone = fn ($d) => is_string($d) && preg_match('/^[a-z0-9][a-z0-9.-]{0,252}$/', $d);
+$my = json_decode((string) @file_get_contents("/var/webuzo/users/$u/mysql"), true) ?: [];
+$dbs = [];
+$users = [];
+foreach ($my as $v) {
+    if (!is_array($v)) continue;
+    foreach (array_keys(is_array($v['dbs'] ?? null) ? $v['dbs'] : []) as $n) $dbs[] = $n;
+    foreach (array_keys(is_array($v['dbusers'] ?? null) ? $v['dbusers'] : []) as $n) $users[] = $n;
+}
+$pg = json_decode((string) @file_get_contents("/var/webuzo/users/$u/pgsql"), true) ?: [];
+$pdbs = array_keys(is_array($pg['dbs'] ?? null) ? $pg['dbs'] : []);
+$zones = array_map('strtolower', array_merge(
+    array_column($domains, 'domain'),
+    array_keys(is_array($info['domains'] ?? null) ? $info['domains'] : [])
+));
+$list = function ($file, $items, $ok) use ($t) {
+    file_put_contents("$t/$file", implode("\n", array_values(array_unique(array_filter($items, $ok)))) . "\n");
+};
+$list('mysql.list', $dbs, $name);
+$list('mysqlusers.list', $users, $name);
+$list('psql.list', $pdbs, $name);
+$list('zones.list', $zones, $zone);
+BPEOF
+H=$(cat "$T/home")
+[ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the home folder of $U was not found"; exit 3; }
+B=$(basename "$H")
+P=$(dirname "$H")
+case "$B" in *[!A-Za-z0-9._-]*) say "ERROR: the home folder's name cannot be used"; exit 3 ;; esac
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+[ -n "$DUMP" ] || [ ! -s "$T/mysql.list" ] || say "WARNING: mysqldump was not found: the MySQL databases cannot be copied"
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    say "Dumping database: $d"
+    if [ -n "$DUMP" ] && "$DUMP" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$d" > "$X/mysql/$d.sql" 2> "$T/err"; then :; else
+        say "WARNING: the database $d could not be dumped: $(head -c 300 "$T/err" 2>/dev/null | tr '\n' ' ')"
+        rm -f "$X/mysql/$d.sql"
+    fi
+done < "$T/mysql.list"
+: > "$X/mysql.sql"
+while IFS= read -r du; do
+    [ -n "$du" ] && [ -n "$MYSQL" ] || continue
+    "$MYSQL" -N -B -e "SHOW GRANTS FOR '$du'@'localhost'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql" || say "WARNING: the grants of $du could not be read"
+done < "$T/mysqlusers.list"
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    say "Dumping PostgreSQL database: $d"
+    if command -v pg_dump >/dev/null 2>&1 && runuser -u postgres -- pg_dump --no-owner --no-privileges "$d" > "$X/psql/$d.sql" 2> "$T/err"; then :; else
+        say "WARNING: the PostgreSQL database $d could not be dumped: $(head -c 300 "$T/err" 2>/dev/null | tr '\n' ' ')"
+        rm -f "$X/psql/$d.sql"
+    fi
+done < "$T/psql.list"
+while IFS= read -r z; do
+    [ -n "$z" ] || continue
+    for f in "/var/named/$z.zone" "/var/named/$z.db"; do
+        if [ -f "$f" ]; then cp "$f" "$X/dnszones/$z.db"; break; fi
+    done
+done < "$T/zones.list"
+say "Streaming the account's files"
+tar -czf - --numeric-owner --ignore-failed-read --transform="s|^$B/|homedir/|;s|^$B\$|homedir|" -C "$X" webuzo mysql psql dnszones cron mysql.sql -C "$P" "$B"
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
+/// A Webuzo account name, as Webuzo allows them (and safe in the export script).
+fn valid_account(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The export script for one account.
+fn export_script(user: &str) -> Option<String> {
+    valid_account(user).then(|| EXPORT_SCRIPT.replace("__USER__", user))
+}
+
+/// A Webuzo server and how to log in to it (as `root`).
+#[derive(Deserialize, ToSchema)]
+pub struct WebuzoServer {
+    /// Host name or address.
+    pub host: String,
+    /// SSH port (default 22).
+    #[serde(default)]
+    pub ssh_port: Option<u16>,
+    /// The root password. Used for this request only and kept nowhere.
+    #[schema(format = Password)]
+    pub password: String,
+    /// The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
+    /// the answer names the key the server showed, to be confirmed.
+    #[serde(default)]
+    pub host_key_sha256: Option<String>,
+}
+
+/// An account on the Webuzo server.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct WebuzoAccount {
+    /// The account's name on Webuzo.
+    pub username: String,
+    /// Its main domain.
+    pub domain: Option<String>,
+    /// Its contact address.
+    pub email: Option<String>,
+    /// Its plan on Webuzo.
+    pub plan: Option<String>,
+    /// The reseller or admin that owns it.
+    pub owner: Option<String>,
+    /// How many domains it has.
+    pub domains: u32,
+    /// When it was made (Unix seconds).
+    pub created: Option<i64>,
+    /// Whether an account of that name is already on this panel.
+    pub exists_here: bool,
+}
+
+/// What a scan found.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebuzoScan {
+    /// The server's host key fingerprint.
+    pub host_key: String,
+    /// `false` when no fingerprint was given: the key is shown to be confirmed and nothing was
+    /// sent to the server.
+    pub confirmed: bool,
+    /// The accounts (empty when not confirmed).
+    pub accounts: Vec<WebuzoAccount>,
+}
+
+/// One account to import.
+#[derive(Deserialize, ToSchema)]
+pub struct WebuzoPick {
+    /// The account's name on Webuzo.
+    pub username: String,
+    /// Its name here (default: the same).
+    #[serde(default)]
+    pub tenant_username: Option<String>,
+    /// Its main domain here (normally the one it has on Webuzo).
+    pub target_domain: String,
+}
+
+/// An import from a Webuzo server.
+#[derive(Deserialize, ToSchema)]
+pub struct WebuzoImport {
+    /// Host name or address.
+    pub host: String,
+    /// SSH port (default 22).
+    #[serde(default)]
+    pub ssh_port: Option<u16>,
+    /// The root password. Kept in memory until the accounts are fetched, nowhere else.
+    #[schema(format = Password)]
+    pub password: String,
+    /// The host key fingerprint the scan showed.
+    pub host_key_sha256: String,
+    /// The accounts.
+    pub accounts: Vec<WebuzoPick>,
+    /// `fail` (default), `rename` or `skip`.
+    #[serde(default)]
+    pub on_conflict: Option<String>,
+    /// Only plan (default `false`: the accounts are imported).
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Checks the server fields and makes the login.
+fn server(
+    host: &str,
+    port: Option<u16>,
+    password: &str,
+    host_key: Option<&str>,
+    allow_local: bool,
+    errors: &mut Vec<FieldError>,
+) -> Option<remote::Source> {
+    let host = host.trim();
+    if host.is_empty()
+        || host.len() > 253
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
+    {
+        errors.push(FieldError::new(
+            "host",
+            "invalid_host",
+            "Use a host name or an address.",
+        ));
+    }
+    let port = port.unwrap_or(22);
+    if port == 0 {
+        errors.push(FieldError::new(
+            "ssh_port",
+            "invalid_port",
+            "Use a port from 1 to 65535.",
+        ));
+    }
+    if password.is_empty() || password.len() > 1024 {
+        errors.push(FieldError::new(
+            "password",
+            "invalid_password",
+            "Give the server's root password.",
+        ));
+    }
+    let host_key = host_key.map(str::trim).filter(|k| !k.is_empty());
+    if let Some(k) = host_key
+        && (!k.starts_with("SHA256:") || k.len() > 80)
+    {
+        errors.push(FieldError::new(
+            "host_key_sha256",
+            "invalid_fingerprint",
+            "Use the fingerprint as SHA256:...",
+        ));
+    }
+    errors.is_empty().then(|| remote::Source {
+        host: host.to_owned(),
+        port,
+        user: "root".to_owned(),
+        credential: remote::Credential::Password(SecretString::from(password.to_owned())),
+        host_key: host_key.map(str::to_owned),
+        path: String::new(),
+        allow_local,
+    })
+}
+
+fn fetch_error(e: &remote::FetchError) -> AppError {
+    use remote::FetchError as F;
+    match e {
+        F::HostKeyChanged { .. } => AppError::conflict("host_key_changed", e.to_string()),
+        F::Login => AppError::conflict("login_refused", e.to_string()),
+        F::Refused(_) => AppError::validation(vec![FieldError::new(
+            "host",
+            "address_refused",
+            e.to_string(),
+        )]),
+        _ => AppError::conflict("server_unreachable", e.to_string()),
+    }
+}
+
+fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<WebuzoAccount> {
+    let v: Value = serde_json::from_str(line.strip_prefix("BP-ACCOUNT ")?).ok()?;
+    let text = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let username = text("user").filter(|u| valid_account(u))?;
+    let number = |k: &str| match v.get(k) {
+        Some(Value::Number(n)) => n.as_i64(),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    };
+    Some(WebuzoAccount {
+        exists_here: taken.contains(&username),
+        domain: text("domain").map(|d| d.to_ascii_lowercase()),
+        email: text("email"),
+        plan: text("plan"),
+        owner: text("owner"),
+        domains: number("domains")
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        created: number("created").filter(|n| *n > 0),
+        username,
+    })
+}
+
+/// Scan a Webuzo server: show its host key, then (once it is confirmed) list its accounts.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/webuzo/scan", tag = "migration",
+    operation_id = "scanWebuzoServer", security(("session" = [])),
+    request_body = WebuzoServer,
+    responses(
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = WebuzoScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_webuzo`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<WebuzoServer>,
+) -> Result<Json<WebuzoScan>, AppError> {
+    let mut errors = Vec::new();
+    let Some(source) = server(
+        &req.host,
+        req.ssh_port,
+        &req.password,
+        req.host_key_sha256.as_deref(),
+        state.allow_local_sources,
+        &mut errors,
+    ) else {
+        return Err(AppError::validation(errors));
+    };
+    if source.host_key.is_none() {
+        let key = remote::probe_host_key(&source.host, source.port, source.allow_local)
+            .await
+            .map_err(|e| fetch_error(&e))?;
+        return Ok(Json(WebuzoScan {
+            host_key: key,
+            confirmed: false,
+            accounts: Vec::new(),
+        }));
+    }
+    let host_key = source.host_key.clone().unwrap_or_default();
+    let mut lines = Vec::new();
+    remote::run(source, SCAN_SCRIPT, |l| {
+        if lines.len() < 100_000 {
+            lines.push(l.to_owned());
+        }
+    })
+    .await
+    .map_err(|e| fetch_error(&e))?;
+    if lines.iter().any(|l| l == "BP-NOT-WEBUZO") {
+        return Err(AppError::conflict(
+            "not_webuzo",
+            "Webuzo is not installed on this server.",
+        ));
+    }
+    if lines.iter().any(|l| l == "BP-NO-PHP") {
+        return Err(AppError::conflict(
+            "not_webuzo",
+            "Webuzo's PHP was not found on this server.",
+        ));
+    }
+    let taken: std::collections::BTreeSet<String> = store::taken(&state.db)
+        .await
+        .map_err(internal)?
+        .usernames
+        .into_iter()
+        .collect();
+    let mut accounts: Vec<WebuzoAccount> =
+        lines.iter().filter_map(|l| account_of(l, &taken)).collect();
+    accounts.sort_by(|a, b| a.username.cmp(&b.username));
+    Ok(Json(WebuzoScan {
+        host_key,
+        confirmed: true,
+        accounts,
+    }))
+}
+
+/// Import accounts from a Webuzo server: one transfer each, done one after the other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/webuzo/import", tag = "migration",
+    operation_id = "importFromWebuzo", security(("session" = [])),
+    request_body = WebuzoImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<WebuzoImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    let mut errors = Vec::new();
+    if req.host_key_sha256.trim().is_empty() {
+        errors.push(FieldError::new(
+            "host_key_sha256",
+            "required",
+            "Scan the server first and confirm its host key.",
+        ));
+    }
+    let source = server(
+        &req.host,
+        req.ssh_port,
+        &req.password,
+        Some(&req.host_key_sha256),
+        state.allow_local_sources,
+        &mut errors,
+    );
+    if req.accounts.is_empty() || req.accounts.len() > MAX_ACCOUNTS {
+        errors.push(FieldError::new(
+            "accounts",
+            "invalid_count",
+            "Choose from 1 to 200 accounts.",
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut picks = Vec::new();
+    for (i, p) in req.accounts.iter().enumerate() {
+        let name = p.username.trim();
+        if !valid_account(name) || !seen.insert(name.to_owned()) {
+            errors.push(FieldError::new(
+                format!("accounts[{i}].username"),
+                "invalid_account",
+                "Not a Webuzo account name, or given twice.",
+            ));
+            continue;
+        }
+        let here = p
+            .tenant_username
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name)
+            .to_ascii_lowercase();
+        if builtpanel_domain::TenantUsername::parse(&here).is_err() {
+            errors.push(FieldError::new(
+                format!("accounts[{i}].tenant_username"),
+                "invalid_username",
+                "Use 3 to 32 lower-case letters and digits, starting with a letter.",
+            ));
+        }
+        let domain = p.target_domain.trim().to_ascii_lowercase();
+        if builtpanel_domain::Fqdn::parse(&domain).is_err() {
+            errors.push(FieldError::new(
+                format!("accounts[{i}].target_domain"),
+                "invalid_domain",
+                "Not a valid domain name.",
+            ));
+        }
+        picks.push((name.to_owned(), here, domain));
+    }
+    let policy = req.on_conflict.as_deref().unwrap_or("fail");
+    if !matches!(policy, "fail" | "rename" | "skip") {
+        errors.push(FieldError::new(
+            "on_conflict",
+            "invalid_policy",
+            "Use fail, rename or skip.",
+        ));
+    }
+    let Some(source) = source.filter(|_| errors.is_empty()) else {
+        return Err(AppError::validation(errors));
+    };
+    if !req.dry_run && state.loopback.0.get().is_none() {
+        return Err(AppError::conflict(
+            "import_unavailable",
+            "This panel cannot run imports.",
+        ));
+    }
+    let mut queue = Vec::new();
+    let mut out = Vec::new();
+    for (webuzo_user, here, domain) in picks {
+        let file = format!("webuzo-{}.tar.gz", Uuid::new_v4().simple());
+        let t = store::insert(
+            &state.db,
+            &NewTransfer {
+                source_type: "webuzo",
+                source_host: Some(&source.host),
+                backup_file: &file,
+                tenant_username: &here,
+                target_domain: &domain,
+                dry_run: req.dry_run,
+                on_conflict: policy,
+                created_by: who.account_id(),
+            },
+        )
+        .await
+        .map_err(internal)?;
+        store::set_progress(
+            &state.db,
+            t.id,
+            &Progress {
+                status: "running",
+                progress_percent: 0,
+                current_step: "Waiting for its turn",
+                size_bytes: None,
+                steps: &json!([]),
+                plan: None,
+                error_message: None,
+            },
+        )
+        .await
+        .map_err(internal)?;
+        let _ = store::append_log(
+            &state.db,
+            t.id,
+            &[format!(
+                "Admin import started: Webuzo account {webuzo_user} on {} becomes {here}.",
+                source.host
+            )],
+        )
+        .await;
+        builtpanel_audit::insert(&state.db, &audit("migration.webuzo_import", &who, t.id))
+            .await
+            .map_err(internal)?;
+        let done = store::get(&state.db, t.id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| AppError::not_found("transfer"))?;
+        out.push(view(done));
+        queue.push((t, webuzo_user));
+    }
+    tokio::spawn(run_queue(state.clone(), source, queue));
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// Logs a transfer's lines in the order they come.
+fn logger(state: &MigrationState, id: Uuid) -> tokio::sync::mpsc::UnboundedSender<String> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let db = state.db.clone();
+    tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            let mut batch = vec![line];
+            while let Ok(more) = rx.try_recv() {
+                batch.push(more);
+                if batch.len() >= 50 {
+                    break;
+                }
+            }
+            let _ = store::append_log(&db, id, &batch).await;
+        }
+    });
+    tx
+}
+
+/// What a line of the export says, for the log.
+fn log_line(line: &str) -> Option<String> {
+    let line = line.trim_end();
+    if line.is_empty() {
+        return None;
+    }
+    let text = line
+        .strip_prefix("BP-LOG ")
+        .map_or_else(|| format!("Server: {line}"), str::to_owned);
+    Some(text.chars().take(1000).collect())
+}
+
+/// Fetches the accounts one after the other, and starts each import once it is here.
+async fn run_queue(state: MigrationState, source: remote::Source, queue: Vec<(Transfer, String)>) {
+    let remote::Source {
+        host,
+        port,
+        user,
+        credential,
+        host_key,
+        allow_local,
+        ..
+    } = source;
+    let remote::Credential::Password(password) = credential else {
+        return;
+    };
+    let _ = tokio::fs::create_dir_all(state.spool_dir.join("migration")).await;
+    for (t, account) in queue {
+        // A transfer cancelled while it waited is left alone.
+        match store::get(&state.db, t.id).await {
+            Ok(Some(now)) if now.status == "running" => {}
+            _ => continue,
+        }
+        let Some(script) = export_script(&account) else {
+            exec::fail_transfer(&state, &t, "not a Webuzo account name").await;
+            continue;
+        };
+        let _ = store::set_progress(
+            &state.db,
+            t.id,
+            &Progress {
+                status: "running",
+                progress_percent: 0,
+                current_step: "Fetching the account from the Webuzo server",
+                size_bytes: None,
+                steps: &json!([]),
+                plan: None,
+                error_message: None,
+            },
+        )
+        .await;
+        let log = logger(&state, t.id);
+        let _ = log.send(format!("Connecting to {host}:{port} as {user}."));
+        let source = remote::Source {
+            host: host.clone(),
+            port,
+            user: user.clone(),
+            credential: remote::Credential::Password(SecretString::from(
+                password.expose_secret().to_owned(),
+            )),
+            host_key: host_key.clone(),
+            path: String::new(),
+            allow_local,
+        };
+        let dest = state.spool_dir.join("migration").join(&t.backup_file);
+        let (on_progress, on_line) = (log.clone(), log.clone());
+        let result = remote::run_to_file(
+            source,
+            &script,
+            &dest,
+            state.max_backup_bytes,
+            move |bytes| {
+                let _ = on_progress.send(format!("Received {} MiB.", bytes / (1024 * 1024)));
+            },
+            move |line| {
+                if let Some(l) = log_line(line) {
+                    let _ = on_line.send(l);
+                }
+            },
+        )
+        .await;
+        match result {
+            Ok(done) => {
+                let _ = log.send(format!(
+                    "Received the account: {} byte(s). Starting the import.",
+                    done.bytes
+                ));
+                drop(log);
+                // Let the log catch up before the plan's lines.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if start(&state, &t).await.is_err() {
+                    exec::fail_transfer(&state, &t, "the plan could not be made").await;
+                }
+            }
+            Err(e) => {
+                drop(log);
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                exec::fail_transfer(&state, &t, &e.to_string()).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_account_names_reach_the_script() {
+        assert!(export_script("alice_1").unwrap().contains("U='alice_1'"));
+        for bad in ["", "Alice", "a'b", "a b", "a;rm", "../x", &"a".repeat(33)] {
+            assert!(export_script(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scan_lines_become_accounts() {
+        let taken = std::collections::BTreeSet::from(["bob".to_owned()]);
+        let a = account_of(
+            r#"BP-ACCOUNT {"user":"bob","domain":"Example.COM","email":"b@example.com","plan":"Gold","owner":"root","created":"1700000000","domains":3}"#,
+            &taken,
+        )
+        .unwrap();
+        assert_eq!(a.username, "bob");
+        assert_eq!(a.domain.as_deref(), Some("example.com"));
+        assert_eq!(a.domains, 3);
+        assert_eq!(a.created, Some(1_700_000_000));
+        assert!(a.exists_here);
+        assert!(account_of(r#"BP-ACCOUNT {"user":"x y"}"#, &taken).is_none());
+        assert!(account_of("noise", &taken).is_none());
+    }
+
+    #[test]
+    fn export_lines_are_logged_plainly() {
+        assert_eq!(
+            log_line("BP-LOG Dumping database: a_b").as_deref(),
+            Some("Dumping database: a_b")
+        );
+        assert_eq!(
+            log_line("tar: x: file changed").as_deref(),
+            Some("Server: tar: x: file changed")
+        );
+        assert_eq!(log_line("  "), None);
+    }
+}

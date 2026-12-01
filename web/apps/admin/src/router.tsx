@@ -77,6 +77,7 @@ import {
   filterNavItems,
   registeredFrontendModules,
   ServerUtilitiesPage,
+  ImportPage,
   TerminalWindow,
 } from "@builtpanel/modules";
 import { useTranslation } from "@builtpanel/i18n";
@@ -537,6 +538,19 @@ const serverUtilitiesRoute = createRoute({
   component: ServerUtilitiesPage,
 });
 
+// Import > Import from Webuzo, cPanel, ...
+const importIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/import",
+  component: () => <ImportPage source="webuzo" />,
+});
+
+const importRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/import/$source",
+  component: ImportPage,
+});
+
 const adminServerToolsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/server-tools",
@@ -777,6 +791,8 @@ const loginRoute = createRoute({
 
 // 19. Route Tree
 const routeTree = rootRoute.addChildren([
+  importIndexRoute,
+  importRoute,
   indexRoute,
   ...domainsTabRoutes,
   demoRoute,

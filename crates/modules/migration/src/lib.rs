@@ -17,6 +17,7 @@ use std::{fs::File, io::BufReader, path::PathBuf};
 
 pub mod exec;
 pub mod remote;
+pub mod webuzo;
 
 use axum::{
     Json, Router,
@@ -89,6 +90,7 @@ pub fn admin_router() -> Router<MigrationState> {
             "/api/v1/admin/migration/transfers/{id}/cancel",
             post(cancel),
         )
+        .merge(webuzo::routes())
 }
 
 fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> AppError {
@@ -121,7 +123,7 @@ pub struct StepView {
 pub struct MigrationTransferView {
     /// Id.
     pub id: Uuid,
-    /// `cpanel`, `cyberpanel`, `openpanel` or `builtpanel_archive`.
+    /// `cpanel`, `cyberpanel`, `webuzo`, `openpanel` or `builtpanel_archive`.
     pub source_type: String,
     /// The server it was fetched from.
     pub source_host: Option<String>,
@@ -234,6 +236,7 @@ fn kind_name(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::Cpanel => "cpanel",
         SourceKind::Cyberpanel => "cyberpanel",
+        SourceKind::Webuzo => "webuzo",
     }
 }
 
@@ -918,8 +921,11 @@ pub async fn remove(
 /// OpenAPI description of the module.
 #[derive(OpenApi)]
 #[openapi(
-    paths(list, show, create, retry, cancel, remove),
-    components(schemas(MigrationTransferView, StepView, CreateTransfer)),
+    paths(list, show, create, retry, cancel, remove, webuzo::scan, webuzo::import),
+    components(schemas(
+        MigrationTransferView, StepView, CreateTransfer,
+        webuzo::WebuzoServer, webuzo::WebuzoScan, webuzo::WebuzoAccount, webuzo::WebuzoPick, webuzo::WebuzoImport
+    )),
     tags((name = "migration", description = "Bring an account over from another hosting panel"))
 )]
 pub struct MigrationApi;

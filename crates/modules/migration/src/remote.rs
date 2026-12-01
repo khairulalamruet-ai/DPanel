@@ -561,6 +561,108 @@ pub async fn fetch(
     }
 }
 
+/// Runs `command` on the server and saves what it writes to standard output in `dest`; every line it
+/// writes to standard error goes to `on_line` as it arrives (the command text itself is never
+/// reported). `progress` is told how many bytes are saved, now and then. A command that ends with a
+/// status other than 0 fails, and so does one whose output passes `max_bytes`.
+///
+/// # Errors
+/// [`FetchError`]. A file that was begun is removed when the run fails.
+pub async fn run_to_file(
+    source: Source,
+    command: &str,
+    dest: &Path,
+    max_bytes: u64,
+    mut progress: impl FnMut(u64) + Send,
+    mut on_line: impl FnMut(&str) + Send,
+) -> Result<Fetched, FetchError> {
+    let Source {
+        host,
+        port,
+        user,
+        credential,
+        host_key,
+        allow_local,
+        ..
+    } = source;
+    let (session, host_key) = open(&host, port, &user, credential, host_key, allow_local).await?;
+    let remote = |e: &dyn std::fmt::Display| FetchError::Remote(e.to_string());
+    let result = async {
+        let mut channel = session
+            .channel_open_session()
+            .await
+            .map_err(|e| remote(&e))?;
+        channel.exec(true, command).await.map_err(|e| remote(&e))?;
+        let mut to = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| FetchError::Local(e.to_string()))?;
+        let (mut saved, mut last, mut status) = (0_u64, 0_u64, None);
+        let mut pending = Vec::<u8>::new();
+        let mut lines = |pending: &mut Vec<u8>, all: bool| {
+            while let Some(at) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=at).collect();
+                on_line(String::from_utf8_lossy(&line[..line.len() - 1]).trim_end_matches('\r'));
+            }
+            if all && !pending.is_empty() {
+                let line = std::mem::take(pending);
+                on_line(&String::from_utf8_lossy(&line));
+            }
+        };
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                russh::ChannelMsg::Data { data } => {
+                    saved += data.len() as u64;
+                    if saved > max_bytes {
+                        let _ = channel.close().await;
+                        return Err(FetchError::TooBig(saved));
+                    }
+                    to.write_all(&data)
+                        .await
+                        .map_err(|e| FetchError::Local(e.to_string()))?;
+                    if saved - last >= 64 * 1024 * 1024 {
+                        progress(saved);
+                        last = saved;
+                    }
+                }
+                russh::ChannelMsg::ExtendedData { data, .. } => {
+                    pending.extend_from_slice(&data);
+                    if pending.len() > 64 * 1024 {
+                        pending.truncate(64 * 1024);
+                        pending.push(b'\n');
+                    }
+                    lines(&mut pending, false);
+                }
+                russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                _ => {}
+            }
+        }
+        lines(&mut pending, true);
+        to.flush()
+            .await
+            .map_err(|e| FetchError::Local(e.to_string()))?;
+        match status {
+            Some(0) => Ok(saved),
+            Some(n) => Err(FetchError::Remote(format!(
+                "the export ended with status {n}"
+            ))),
+            None => Err(FetchError::Remote(
+                "the connection ended before the export finished".to_owned(),
+            )),
+        }
+    }
+    .await;
+    let _ = session
+        .disconnect(russh::Disconnect::ByApplication, "", "en")
+        .await;
+    match result {
+        Ok(bytes) => Ok(Fetched { bytes, host_key }),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(dest).await;
+            Err(e)
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

@@ -15,6 +15,7 @@ pub mod cyberpanel;
 mod extract;
 mod model;
 mod plan;
+pub mod webuzo;
 mod zone;
 
 pub use archive::{Archive, HOME, Limits};
@@ -66,6 +67,8 @@ pub trait ImportSource {
 pub struct Cpanel;
 /// CyberPanel.
 pub struct Cyberpanel;
+/// Webuzo (the export the panel makes on a Webuzo server).
+pub struct Webuzo;
 
 impl ImportSource for Cpanel {
     fn kind(&self) -> SourceKind {
@@ -97,10 +100,25 @@ impl ImportSource for Cyberpanel {
     }
 }
 
+impl ImportSource for Webuzo {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Webuzo
+    }
+    fn detect(&self, a: &Archive) -> bool {
+        webuzo::detect(a)
+    }
+    fn keep_home(&self, path: &str) -> bool {
+        webuzo::keep_home(path)
+    }
+    fn parse(&self, a: &Archive) -> Result<ImportModel, ImportError> {
+        webuzo::parse(a)
+    }
+}
+
 /// Every source this build can read.
 #[must_use]
 pub fn sources() -> Vec<Box<dyn ImportSource>> {
-    vec![Box::new(Cpanel), Box::new(Cyberpanel)]
+    vec![Box::new(Webuzo), Box::new(Cpanel), Box::new(Cyberpanel)]
 }
 
 /// Reads a backup of any supported panel: scans the archive and lets the source that

@@ -1165,6 +1165,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/migration/webuzo/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import accounts from a Webuzo server: one transfer each, done one after the other. */
+        post: operations["importFromWebuzo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/migration/webuzo/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan a Webuzo server: show its host key, then (once it is confirmed) list its accounts. */
+        post: operations["scanWebuzoServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/modules": {
         parameters: {
             query?: never;
@@ -9491,7 +9525,7 @@ export interface components {
             size_bytes?: number | null;
             /** @description The server it was fetched from. */
             source_host?: string | null;
-            /** @description `cpanel`, `cyberpanel`, `openpanel` or `builtpanel_archive`. */
+            /** @description `cpanel`, `cyberpanel`, `webuzo`, `openpanel` or `builtpanel_archive`. */
             source_type: string;
             /** @description `pending`, `running`, `completed`, `failed` or `cancelled`. */
             status: string;
@@ -13068,6 +13102,95 @@ export interface components {
              * @example https://webmail.example.com/?_dhsignon=...
              */
             url: string;
+        };
+        /** @description An account on the Webuzo server. */
+        WebuzoAccount: {
+            /**
+             * Format: int64
+             * @description When it was made (Unix seconds).
+             */
+            created?: number | null;
+            /** @description Its main domain. */
+            domain?: string | null;
+            /**
+             * Format: int32
+             * @description How many domains it has.
+             */
+            domains: number;
+            /** @description Its contact address. */
+            email?: string | null;
+            /** @description Whether an account of that name is already on this panel. */
+            exists_here: boolean;
+            /** @description The reseller or admin that owns it. */
+            owner?: string | null;
+            /** @description Its plan on Webuzo. */
+            plan?: string | null;
+            /** @description The account's name on Webuzo. */
+            username: string;
+        };
+        /** @description An import from a Webuzo server. */
+        WebuzoImport: {
+            /** @description The accounts. */
+            accounts: components["schemas"]["WebuzoPick"][];
+            /** @description Only plan (default `false`: the accounts are imported). */
+            dry_run?: boolean;
+            /** @description Host name or address. */
+            host: string;
+            /** @description The host key fingerprint the scan showed. */
+            host_key_sha256: string;
+            /** @description `fail` (default), `rename` or `skip`. */
+            on_conflict?: string | null;
+            /**
+             * Format: password
+             * @description The root password. Kept in memory until the accounts are fetched, nowhere else.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description SSH port (default 22).
+             */
+            ssh_port?: number | null;
+        };
+        /** @description One account to import. */
+        WebuzoPick: {
+            /** @description Its main domain here (normally the one it has on Webuzo). */
+            target_domain: string;
+            /** @description Its name here (default: the same). */
+            tenant_username?: string | null;
+            /** @description The account's name on Webuzo. */
+            username: string;
+        };
+        /** @description What a scan found. */
+        WebuzoScan: {
+            /** @description The accounts (empty when not confirmed). */
+            accounts: components["schemas"]["WebuzoAccount"][];
+            /**
+             * @description `false` when no fingerprint was given: the key is shown to be confirmed and nothing was
+             *     sent to the server.
+             */
+            confirmed: boolean;
+            /** @description The server's host key fingerprint. */
+            host_key: string;
+        };
+        /** @description A Webuzo server and how to log in to it (as `root`). */
+        WebuzoServer: {
+            /** @description Host name or address. */
+            host: string;
+            /**
+             * @description The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
+             *     the answer names the key the server showed, to be confirmed.
+             */
+            host_key_sha256?: string | null;
+            /**
+             * Format: password
+             * @description The root password. Used for this request only and kept nowhere.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description SSH port (default 22).
+             */
+            ssh_port?: number | null;
         };
         /** @description The answer of a WordPress action. */
         WpAnswer: {
@@ -17531,6 +17654,90 @@ export interface operations {
             };
             /** @description `not_retryable` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importFromWebuzo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebuzoImport"];
+            };
+        };
+        responses: {
+            /** @description The transfers, waiting their turn */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"][];
+                };
+            };
+            /** @description `import_unavailable`: this panel cannot run imports */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    scanWebuzoServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebuzoServer"];
+            };
+        };
+        responses: {
+            /** @description The host key, and the accounts once it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebuzoScan"];
+                };
+            };
+            /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_webuzo` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

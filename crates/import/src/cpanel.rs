@@ -122,7 +122,7 @@ fn unquote(s: &str) -> String {
 }
 
 /// `/home/user/public_html/x` becomes `public_html/x`.
-fn relative_docroot(path: &str, home: Option<&str>, user: &str) -> Option<String> {
+pub(crate) fn relative_docroot(path: &str, home: Option<&str>, user: &str) -> Option<String> {
     let candidates = [
         home.map(str::to_owned),
         Some(format!("/home/{user}")),
@@ -278,13 +278,15 @@ fn domains(
     }
 }
 
+/// A quoted SQL name or string (`'x'`, or `` `x` `` as MariaDB writes names) and what follows it.
 fn sql_string(s: &str) -> Option<(&str, &str)> {
-    let rest = s.strip_prefix('\'')?;
-    let end = rest.find('\'')?;
+    let quote = s.chars().next().filter(|c| matches!(c, '\'' | '`'))?;
+    let rest = &s[1..];
+    let end = rest.find(quote)?;
     Some((&rest[..end], &rest[end + 1..]))
 }
 
-fn databases(a: &Archive, model: &mut ImportModel) {
+pub(crate) fn databases(a: &Archive, model: &mut ImportModel) {
     for (dir, engine) in [("mysql", Engine::Mysql), ("psql", Engine::Postgres)] {
         for (file, size) in a.files_in(dir) {
             let Some(name) = file.strip_suffix(".sql") else {
@@ -364,7 +366,7 @@ fn databases(a: &Archive, model: &mut ImportModel) {
     model.db_users.extend(users.into_values());
 }
 
-fn dns(a: &Archive, model: &mut ImportModel) {
+pub(crate) fn dns(a: &Archive, model: &mut ImportModel) {
     for (file, _) in a.files_in("dnszones") {
         let Some(zone) = file.strip_suffix(".db") else {
             continue;
@@ -387,7 +389,7 @@ fn dns(a: &Archive, model: &mut ImportModel) {
     }
 }
 
-fn cron(a: &Archive, model: &mut ImportModel, user: &str) {
+pub(crate) fn cron(a: &Archive, model: &mut ImportModel, user: &str) {
     let Some(text) = a.text(&format!("cron/{user}")).or_else(|| {
         a.files_in("cron")
             .next()

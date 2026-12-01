@@ -639,3 +639,143 @@ async fn a_backup_is_fetched_from_a_server_and_the_login_is_kept_nowhere(pool: P
         "{ended}"
     );
 }
+
+/// What the export script makes on a Webuzo server.
+fn webuzo_export() -> Vec<u8> {
+    tar_gz(&[
+        (
+            "webuzo/info",
+            r#"{"domain":"example.com","user":"alice","email":"a@example.org","plan":"Gold","homedir":"/home/alice","created":1700000000}"#,
+        ),
+        (
+            "webuzo/domains.json",
+            r#"[{"domain":"example.com","type":"primary","path":"/home/alice/public_html","php_version":"php82"}]"#,
+        ),
+        ("mysql/alice_wp.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "mysql.sql",
+            "GRANT ALL PRIVILEGES ON `alice_wp`.* TO `alice_wpu`@`localhost`;\n",
+        ),
+        (
+            "cron/alice",
+            "*/5 * * * * php /home/alice/public_html/cron.php\n",
+        ),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+    ])
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL (DATABASE_URL)"]
+async fn webuzo_accounts_are_scanned_and_fetched_with_the_login_kept_nowhere(pool: PgPool) {
+    let e = env_with(&pool, true).await;
+    let root = e
+        .sign_in(account(&pool, "admin", "rootuser", &["super_admin"]).await)
+        .await;
+    let (port, fingerprint) = common::serve(webuzo_export()).await;
+    let server = json!({"host": "127.0.0.1", "ssh_port": port, "password": common::PASSWORD});
+
+    // The first scan only shows the host key; nothing is sent to the server.
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/scan",
+            Some(server.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["confirmed"], false);
+    assert_eq!(got["host_key"], fingerprint.as_str());
+    assert_eq!(got["accounts"], json!([]));
+
+    // With the key, it logs in and lists the accounts.
+    let mut confirmed = server.clone();
+    confirmed["host_key_sha256"] = json!(fingerprint);
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/scan",
+            Some(confirmed.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["confirmed"], true);
+    assert_eq!(got["accounts"][0]["username"], "alice");
+    assert_eq!(got["accounts"][0]["domain"], "example.com");
+    assert_eq!(got["accounts"][0]["owner"], Value::Null);
+    assert_eq!(got["accounts"][0]["exists_here"], false);
+
+    // A wrong key is refused.
+    let mut wrong = server.clone();
+    wrong["host_key_sha256"] = json!("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/scan",
+            Some(wrong),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(code(&got), "host_key_changed");
+
+    // Bad names never reach the server.
+    let mut bad = confirmed.clone();
+    bad["accounts"] = json!([{"username": "a'b", "target_domain": "example.com"}]);
+    let (status, _) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/import",
+            Some(bad),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The import: the account and one that is not on the server.
+    let mut import = confirmed.clone();
+    import["dry_run"] = json!(true);
+    import["accounts"] = json!([
+        {"username": "alice", "target_domain": "example.com"},
+        {"username": "ghost", "target_domain": "ghost.example.com"}
+    ]);
+    let (status, made) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/import",
+            Some(import),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made.as_array().unwrap().len(), 2);
+    assert_eq!(made[0]["source_type"], "webuzo");
+    assert_eq!(made[0]["tenant_username"], "alice");
+
+    let done = wait_for_end(&e, &root, made[0]["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["plan"]["ok"], true, "{done}");
+    assert_eq!(done["plan"]["model"]["source"]["kind"], "webuzo", "{done}");
+    let logs = done["logs"].to_string();
+    assert!(logs.contains("Dumping database: alice_wp"), "{logs}");
+    assert!(logs.contains("Received the account"), "{logs}");
+
+    let ghost = wait_for_end(&e, &root, made[1]["id"].as_str().unwrap()).await;
+    assert_eq!(ghost["status"], "failed", "{ghost}");
+    assert!(
+        ghost["logs"].to_string().contains("not a Webuzo account"),
+        "{ghost}"
+    );
+
+    // The password is in no row.
+    for table in ["migration_transfers", "audit_logs"] {
+        let sql = format!("SELECT count(*) FROM {table} t WHERE row_to_json(t)::text LIKE $1");
+        let hits: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(format!("%{}%", common::PASSWORD))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hits, 0, "{table} holds the password");
+    }
+}

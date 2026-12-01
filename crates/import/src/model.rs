@@ -67,6 +67,8 @@ pub enum SourceKind {
     Cpanel,
     /// CyberPanel (website backup).
     Cyberpanel,
+    /// Webuzo (an account exported by this panel over SSH).
+    Webuzo,
 }
 
 /// Where the backup came from.

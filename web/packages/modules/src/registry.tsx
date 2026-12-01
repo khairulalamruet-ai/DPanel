@@ -1,5 +1,5 @@
 import React from "react";
-import { Gauge, Bell, Newspaper, Power, HardDrive, MemoryStick, Contact, Timer, SquareTerminal, Info, ServerCog, LayoutDashboard, ShieldCheck, ShieldAlert, Sparkles, Puzzle, Globe, Users, Settings, FileText, Boxes, Server, Activity, Layers, Lock, FileCode2, Cpu, Database, Folder, Archive, Clock, Terminal, Wrench, Flame, Mail, Briefcase, ArrowRightLeft, KeyRound, Palette, ArrowUpCircle, Key, Network } from "lucide-react";
+import { FileInput, Gauge, Bell, Newspaper, Power, HardDrive, MemoryStick, Contact, Timer, SquareTerminal, Info, ServerCog, LayoutDashboard, ShieldCheck, ShieldAlert, Sparkles, Puzzle, Globe, Users, Settings, FileText, Boxes, Server, Activity, Layers, Lock, FileCode2, Cpu, Database, Folder, Archive, Clock, Terminal, Wrench, Flame, Mail, Briefcase, ArrowRightLeft, KeyRound, Palette, ArrowUpCircle, Key, Network } from "lucide-react";
 
 export interface ModuleManifest {
   name: string;
@@ -59,6 +59,35 @@ export const registeredFrontendModules: FrontendModule[] = [
           { id: "su-info", labelKey: "serverUtilities.menu.info", icon: <Info className="h-4 w-4" />, href: `${SU}/info`, permission: "admin.server.read" },
           { id: "su-news", labelKey: "serverUtilities.menu.news", icon: <Newspaper className="h-4 w-4" />, href: `${SU}/news`, permission: "admin.settings.read" },
           { id: "su-mail", labelKey: "serverUtilities.menu.mail", icon: <Mail className="h-4 w-4" />, href: `${SU}/mail`, permission: "admin.settings.read" },
+        ],
+      },
+    ],
+  },
+  {
+    manifest: {
+      name: "import",
+      title: { en: "Import", bn: "ইমপোর্ট" },
+      category: "tools",
+      core: true,
+      permissions: ["admin.migration.manage"],
+    },
+    adminNav: [
+      {
+        id: "import",
+        labelKey: "importMenu.nav",
+        icon: <FileInput className="h-4 w-4" />,
+        href: "/admin/import/webuzo",
+        order: 64,
+        permission: "admin.migration.manage",
+        children: [
+          { id: "import-webuzo", labelKey: "importMenu.menu.webuzo", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/webuzo", permission: "admin.migration.manage" },
+          { id: "import-cpanel", labelKey: "importMenu.menu.cpanel", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/cpanel", permission: "admin.migration.manage" },
+          { id: "import-cwp", labelKey: "importMenu.menu.cwp", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/cwp", permission: "admin.migration.manage" },
+          { id: "import-directadmin", labelKey: "importMenu.menu.directadmin", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/directadmin", permission: "admin.migration.manage" },
+          { id: "import-vestacp", labelKey: "importMenu.menu.vestacp", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/vestacp", permission: "admin.migration.manage" },
+          { id: "import-plesk", labelKey: "importMenu.menu.plesk", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/plesk", permission: "admin.migration.manage" },
+          { id: "import-interworx", labelKey: "importMenu.menu.interworx", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/interworx", permission: "admin.migration.manage" },
+          { id: "import-ispconfig", labelKey: "importMenu.menu.ispconfig", icon: <FileInput className="h-4 w-4" />, href: "/admin/import/ispconfig", permission: "admin.migration.manage" },
         ],
       },
     ],

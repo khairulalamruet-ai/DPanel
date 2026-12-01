@@ -680,3 +680,117 @@ fn repacking_refuses_a_mapping_that_leaves_the_folder() {
     );
     assert!(result.is_err());
 }
+
+/// What the panel's export script makes on a Webuzo server (the layout, with made-up data).
+fn webuzo_export() -> Vec<u8> {
+    tar_gz(&[
+        (
+            "webuzo/info",
+            r#"{"domain":"example.com","user":"alice","email":"alice@example.org","plan":"Gold","homedir":"/home/alice","created":1700000000,"domains":{"example.com":{"path":"/home/alice/public_html","force_https":1},"blog.example.net":{"path":"/home/alice/blog","force_https":0}}}"#,
+        ),
+        (
+            "webuzo/domains.json",
+            r#"[{"domain":"example.com","type":"primary","path":"/home/alice/public_html","php_version":"php82"},
+                {"domain":"shop.example.com","type":"subdomain","path":"/home/alice/shop","php_version":""},
+                {"domain":"example.org","type":"parked","path":"/home/alice/public_html","php_version":null}]"#,
+        ),
+        (
+            "webuzo/emails.json",
+            r#"[{"emailuser":"info","domain":"example.com","password":"abcdef","quota_limit":"536870912"},
+                {"emailuser":"bad/name","domain":"example.com","password":"x","quota_limit":0}]"#,
+        ),
+        (
+            "webuzo/pgsql",
+            r#"{"dbs":{"alice_pg":"alice_pg"},"dbusers":{"alice_pgu":"alice_pgu"},"grant":{"alice_pg":{"alice_pgu":"ALL"}}}"#,
+        ),
+        ("mysql/alice_wp.sql", "-- dump\nCREATE TABLE t (id int);\n"),
+        ("psql/alice_pg.sql", "-- pg dump\n"),
+        (
+            "mysql.sql",
+            "GRANT USAGE ON *.* TO `alice_wpu`@`localhost` IDENTIFIED BY PASSWORD '*0123456789ABCDEF0123456789ABCDEF01234567';\nGRANT ALL PRIVILEGES ON `alice_wp`.* TO `alice_wpu`@`localhost`;\n",
+        ),
+        ("dnszones/example.com.db", ZONE),
+        (
+            "cron/alice",
+            "MAILTO=\"\"\n*/5 * * * * php /home/alice/public_html/cron.php\n",
+        ),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/blog/index.html", "blog"),
+        ("homedir/mail/example.com/info/cur/1", "mail"),
+    ])
+}
+
+#[test]
+fn a_webuzo_export_becomes_the_common_model() {
+    let m = read_backup(webuzo_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Webuzo);
+    assert_eq!(m.account.username, "alice");
+    assert_eq!(m.account.email.as_deref(), Some("alice@example.org"));
+    assert_eq!(m.account.plan.as_deref(), Some("Gold"));
+    assert_eq!(m.account.main_domain.as_deref(), Some("example.com"));
+    assert_eq!(m.account.created_at, Some(1_700_000_000));
+
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(
+        m.domains[0].name, "example.com",
+        "the main domain comes first"
+    );
+    assert_eq!(d("example.com").kind, DomainKind::Main);
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("example.com").php_version.as_deref(), Some("8.2"));
+    assert_eq!(d("shop.example.com").kind, DomainKind::Sub);
+    assert_eq!(d("shop.example.com").docroot.as_deref(), Some("shop"));
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert_eq!(
+        d("blog.example.net").kind,
+        DomainKind::Addon,
+        "from the account's own list"
+    );
+    assert_eq!(d("blog.example.net").docroot.as_deref(), Some("blog"));
+
+    let db = |n: &str| m.databases.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(db("alice_wp").engine, Engine::Mysql);
+    assert!(db("alice_wp").dump.is_some());
+    assert_eq!(db("alice_pg").engine, Engine::Postgres);
+    let wpu = m.db_users.iter().find(|u| u.name == "alice_wpu").unwrap();
+    assert_eq!(
+        wpu.password_hash.as_deref(),
+        Some("*0123456789ABCDEF0123456789ABCDEF01234567"),
+        "MariaDB writes names in backticks"
+    );
+    assert!(
+        wpu.grants
+            .iter()
+            .any(|g| g.database == "alice_wp" && g.all_privileges)
+    );
+    let pgu = m.db_users.iter().find(|u| u.name == "alice_pgu").unwrap();
+    assert_eq!(pgu.engine, Engine::Postgres);
+    assert_eq!(pgu.grants[0].database, "alice_pg");
+
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert_eq!(m.cron_jobs[0].schedule, "*/5 * * * *");
+
+    assert_eq!(m.mailboxes.len(), 1, "a name with a slash is left out");
+    let mb = &m.mailboxes[0];
+    assert_eq!(
+        (mb.local.as_str(), mb.domain.as_str()),
+        ("info", "example.com")
+    );
+    assert_eq!(mb.quota_mb, Some(512));
+    assert_eq!(mb.password_hash.as_deref(), Some("{SHA}abcdef"));
+    assert!(mb.maildir.is_some());
+
+    let files = m.files.as_ref().unwrap();
+    assert_eq!(files.root.as_str(), "homedir");
+    assert!(files.entries >= 3);
+}
+
+#[test]
+fn a_webuzo_export_without_its_info_is_refused() {
+    let bad = tar_gz(&[("webuzo/info", "not json"), ("mysql.sql", "")]);
+    assert!(matches!(
+        read_backup(bad.as_slice(), Limits::default()),
+        Err(ImportError::Invalid(_))
+    ));
+}
