@@ -19371,7 +19371,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `origin_not_allowed` */
+            /** @description `permission_denied` (needs admin.server.manage) or `origin_not_allowed` */
             403: {
                 headers: {
                     [name: string]: unknown;

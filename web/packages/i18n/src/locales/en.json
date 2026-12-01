@@ -3920,19 +3920,19 @@
     "terminal": {
       "title": "Terminal",
       "noRight": "The terminal needs the right to manage servers.",
-      "step1": "1. Confirm it is you",
-      "panelPassword": "Your panel password",
-      "continue": "Continue",
-      "why": "The terminal opens a shell on the server, so the panel asks for your password again.",
-      "step2": "2. Log in to the server",
-      "checkKey": "This is the server's SSH key. Only go on if it is the key of your server.",
-      "user": "SSH user",
-      "sshPassword": "SSH password",
-      "connect": "Connect",
-      "disconnect": "Disconnect",
       "again": "Connect again",
       "ended": "The session has ended.",
-      "failed": "The terminal could not be opened."
+      "failed": "The terminal could not be opened.",
+      "servers": "Servers",
+      "open": "Open Terminal",
+      "how": "The terminal opens in a new tab as root on that server. The panel signs you in with a certificate that is good for two minutes, so no password is asked; the session is recorded in the audit log (not what is typed).",
+      "connecting": "Connecting…",
+      "stage": {
+        "connecting": "connecting",
+        "open": "connected",
+        "closed": "ended",
+        "failed": "not connected"
+      }
     },
     "openNodes": "Open the Nodes page",
     "nodesFailed": "The list of servers could not be read: {{error}}"

@@ -77,6 +77,7 @@ import {
   filterNavItems,
   registeredFrontendModules,
   ServerUtilitiesPage,
+  TerminalWindow,
 } from "@builtpanel/modules";
 import { useTranslation } from "@builtpanel/i18n";
 
@@ -102,6 +103,11 @@ function AuthenticatedContent() {
         onSuccess={() => router.navigate({ to: "/" })}
       />
     );
+  }
+
+  // The terminal fills its own tab.
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/admin/terminal/")) {
+    return <Outlet />;
   }
 
   return (
@@ -518,6 +524,13 @@ const serverUtilitiesIndexRoute = createRoute({
   component: () => <ServerUtilitiesPage tool="cpu" />,
 });
 
+// A node's root shell in a tab of its own (no menu around it).
+const terminalWindowRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/admin/terminal/$nodeId",
+  component: TerminalWindow,
+});
+
 const serverUtilitiesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/server-utilities/$tool",
@@ -816,6 +829,7 @@ const routeTree = rootRoute.addChildren([
   adminProcessesRoute,
   serverUtilitiesIndexRoute,
   serverUtilitiesRoute,
+  terminalWindowRoute,
   adminSystemRoute,
   systemRoute,
   adminServerToolsRoute,

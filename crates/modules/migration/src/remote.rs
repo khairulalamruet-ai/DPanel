@@ -45,6 +45,13 @@ pub enum Credential {
         /// Its passphrase.
         passphrase: Option<SecretString>,
     },
+    /// A private key (OpenSSH text, no passphrase) with an OpenSSH certificate for it.
+    Certificate {
+        /// The key.
+        key: SecretString,
+        /// The certificate line (`ssh-ed25519-cert-v01@openssh.com ...`).
+        certificate: String,
+    },
 }
 
 /// Where a backup is and how to reach it.
@@ -252,6 +259,16 @@ async fn open(
                 .flatten();
             session
                 .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+                .await
+                .map_err(|e| FetchError::Connect(e.to_string()))?
+        }
+        Credential::Certificate { key, certificate } => {
+            let key = russh::keys::decode_secret_key(key.expose_secret(), None)
+                .map_err(|e| FetchError::Key(e.to_string()))?;
+            let certificate = russh::keys::Certificate::from_openssh(certificate.trim())
+                .map_err(|e| FetchError::Key(e.to_string()))?;
+            session
+                .authenticate_openssh_cert(user, Arc::new(key), certificate)
                 .await
                 .map_err(|e| FetchError::Connect(e.to_string()))?
         }
@@ -582,5 +599,165 @@ mod tests {
         assert_eq!(text, "the server refused the login");
         let text = FetchError::UnknownHostKey("SHA256:abc".into()).to_string();
         assert!(text.contains("SHA256:abc") && text.contains("host_key_sha256"));
+    }
+}
+
+// ------------------------------------------------------------------- the panel's SSH user CA
+
+/// The panel's SSH user certificate authority (the terminal's single sign-on): an Ed25519 key kept in
+/// one file (mode 0600, the panel's own user), made the first time it is needed. A node's SSH server
+/// trusts its public key; for each terminal the panel makes a new key and a certificate for it that
+/// is good for two minutes and one user.
+pub struct UserCa {
+    key: russh::keys::PrivateKey,
+}
+
+/// How long a terminal certificate is good for (it is only used to log in).
+const CERT_SECONDS: u64 = 120;
+
+/// 32 random bytes from the operating system (two version-4 UUIDs: 244 random bits).
+fn random32() -> [u8; 32] {
+    let mut out = [0_u8; 32];
+    out[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    out[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    out
+}
+
+fn fresh_ed25519() -> russh::keys::PrivateKey {
+    let seed = random32();
+    russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(
+        &seed,
+    ))
+}
+
+impl UserCa {
+    /// Reads the CA from `path`, or makes it there.
+    ///
+    /// # Errors
+    /// The file cannot be read, written or understood.
+    pub fn load_or_create(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::io::Write as _;
+        let bad = |e: &dyn std::fmt::Display| std::io::Error::other(e.to_string());
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let key =
+                    russh::keys::PrivateKey::from_openssh(text.trim()).map_err(|e| bad(&e))?;
+                return Ok(Self { key });
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(_) => {}
+        }
+        let key = fresh_ed25519();
+        let text = key
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .map_err(|e| bad(&e))?;
+        let tmp = path.with_extension("new");
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+        }
+        // Another process may have made one meanwhile: keep the first.
+        match std::fs::hard_link(&tmp, path) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&tmp);
+                Ok(Self { key })
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&tmp);
+                Self::load_or_create(path)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
+    }
+
+    /// The CA's public key line (`ssh-ed25519 ... builtpanel-terminal-ca`).
+    #[must_use]
+    pub fn public_line(&self) -> String {
+        let mut public = self.key.public_key().clone();
+        public.set_comment("builtpanel-terminal-ca");
+        public.to_openssh().unwrap_or_default()
+    }
+
+    /// A new key with a certificate that lets it log in as `user` for two minutes; `key_id` names the
+    /// session in the server's log.
+    ///
+    /// # Errors
+    /// The certificate cannot be made (a clock before 1970, an unusable name).
+    pub fn credential(&self, user: &str, key_id: &str, now: u64) -> Result<Credential, String> {
+        use russh::keys::ssh_key::certificate::{Builder, CertType};
+        let session = fresh_ed25519();
+        let nonce = random32();
+        let fail = |e: russh::keys::ssh_key::Error| e.to_string();
+        let mut builder = Builder::new(
+            nonce.to_vec(),
+            session.public_key().key_data().clone(),
+            now.saturating_sub(30),
+            now + CERT_SECONDS,
+        )
+        .map_err(fail)?;
+        builder
+            .cert_type(CertType::User)
+            .map_err(fail)?
+            .key_id(key_id)
+            .map_err(fail)?
+            .valid_principal(user)
+            .map_err(fail)?
+            .extension("permit-pty", "")
+            .map_err(fail)?;
+        let certificate = builder.sign(&self.key).map_err(fail)?;
+        Ok(Credential::Certificate {
+            key: SecretString::from(
+                session
+                    .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                    .map_err(fail)?
+                    .to_string(),
+            ),
+            certificate: certificate.to_openssh().map_err(fail)?,
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod ca_tests {
+    use super::*;
+
+    #[test]
+    fn the_ca_is_made_once_and_signs_short_root_certificates() {
+        let dir = std::env::temp_dir().join(format!("bp-ca-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ssh-user-ca");
+        let ca = UserCa::load_or_create(&path).unwrap();
+        let again = UserCa::load_or_create(&path).unwrap();
+        assert_eq!(ca.public_line(), again.public_line());
+        assert!(ca.public_line().starts_with("ssh-ed25519 "));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let Credential::Certificate { certificate, .. } = ca
+            .credential("root", "builtpanel:admin", 1_800_000_000)
+            .unwrap()
+        else {
+            panic!("not a certificate");
+        };
+        let cert = russh::keys::Certificate::from_openssh(&certificate).unwrap();
+        assert_eq!(cert.valid_principals(), ["root".to_owned()]);
+        assert_eq!(cert.valid_before() - cert.valid_after(), CERT_SECONDS + 30);
+        assert_eq!(cert.key_id(), "builtpanel:admin");
+        assert_eq!(cert.signature_key(), ca.key.public_key().key_data());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

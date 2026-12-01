@@ -2,6 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ServerUtilitiesPage } from "./ServerUtilitiesPage";
+import { TerminalWindow } from "./TerminalPage";
 import { filterNavItems, registeredFrontendModules } from "../registry";
 
 const mockApiFetch = vi.fn();
@@ -18,6 +19,26 @@ vi.mock("@builtpanel/i18n", () => ({
       params ? `${key} ${Object.entries(params).filter(([k]) => k !== "defaultValue").map(([k, v]) => `${k}=${v}`).join(" ")}` : key,
   }),
 }));
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    written: string[] = [];
+    loadAddon() {}
+    open() {}
+    write(d: string) {
+      this.written.push(String(d));
+    }
+    reset() {}
+    focus() {}
+    dispose() {}
+    onData() {
+      return { dispose() {} };
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 const mockToast = vi.fn();
 vi.mock("@builtpanel/ui", async () => {
   const actual = await vi.importActual<any>("@builtpanel/ui");
@@ -190,18 +211,15 @@ describe("Server utilities", () => {
     expect(screen.getByText("serverUtilities.news.installed")).toBeInTheDocument();
   });
 
-  it("the terminal asks for the panel password before it shows the host key", async () => {
-    route({
-      "/api/v1/auth/sudo": {},
-      "/api/v1/admin/nodes/n1/terminal/host-key": { host: "203.0.113.5", port: 22, host_key_sha256: "SHA256:abc" },
-      "/api/v1/admin/nodes": NODES,
-    });
+  it("the terminal opens each server's shell in a new tab, without a password", async () => {
+    route({ "/api/v1/admin/nodes": NODES });
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     render(<ServerUtilitiesPage tool="terminal" />);
-    await waitFor(() => expect(screen.getByTestId("su-term-sudo")).toBeInTheDocument());
-    fireEvent.change(screen.getByTestId("su-term-sudo"), { target: { value: "pw" } });
-    fireEvent.click(screen.getByText("serverUtilities.terminal.continue"));
-    await waitFor(() => expect(screen.getByTestId("su-term-hostkey")).toHaveTextContent("SHA256:abc"));
-    expect(mockApiFetch).toHaveBeenCalledWith("/api/v1/auth/sudo", { method: "POST", body: JSON.stringify({ password: "pw" }) });
+    await waitFor(() => expect(screen.getByTestId("su-term-open-n1")).toBeInTheDocument());
+    expect(screen.queryByLabelText(/password/i)).toBeNull();
+    fireEvent.click(screen.getByTestId("su-term-open-n1"));
+    expect(open).toHaveBeenCalledWith("/admin/terminal/n1", "_blank", "noopener");
+    open.mockRestore();
   });
 
   it("says why the servers could not be read instead of claiming there are none", async () => {
@@ -216,5 +234,36 @@ describe("Server utilities", () => {
     route({ "/api/v1/admin/nodes": { items: [] } });
     render(<ServerUtilitiesPage tool="ram" />);
     await waitFor(() => expect(screen.getByText("serverUtilities.openNodes")).toHaveAttribute("href", "/nodes"));
+  });
+
+  it("the terminal tab signs in by itself and shows why it could not", async () => {
+    route({ "/api/v1/admin/nodes": NODES });
+    const sent: string[] = [];
+    const sockets: any[] = [];
+    class FakeSocket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onopen?: () => void;
+      onmessage?: (ev: { data: unknown }) => void;
+      onclose?: () => void;
+      constructor(public url: string) {
+        sockets.push(this);
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      send(d: string) {
+        sent.push(d);
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", FakeSocket);
+    render(<TerminalWindow nodeId="n1" />);
+    await waitFor(() => expect(sent.length).toBe(1));
+    expect(sockets[0].url).toMatch(/\/api\/v1\/admin\/nodes\/n1\/terminal$/);
+    expect(JSON.parse(sent[0])).toEqual({ sso: true, cols: 80, rows: 24 });
+    sockets[0].onmessage({ data: JSON.stringify({ type: "error", code: "ssh_login_refused", message: "root login is off" }) });
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("root login is off"));
+    expect(screen.getByTestId("su-term-stage")).toHaveTextContent("serverUtilities.terminal.stage.failed");
+    vi.unstubAllGlobals();
   });
 });

@@ -249,6 +249,10 @@ impl Registry {
                 let context = context.clone();
                 move |op| server::remove_ssh_key(context.clone(), op)
             });
+            registry.register("trust_ssh_ca", {
+                let context = context.clone();
+                move |op| server::trust_ssh_ca(context.clone(), op)
+            });
             registry.register("write_sshd_config", {
                 let context = context.clone();
                 move |op| server::write_sshd_config(context.clone(), op)

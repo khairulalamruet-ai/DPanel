@@ -582,6 +582,114 @@ pub fn write_config(env: &Env, text: &str) -> Result<(), Failure> {
     ))
 }
 
+// --- the panel's certificate authority (Server utilities, Terminal) -----------------------------------
+
+/// The file that holds the panel's SSH user CA (next to `sshd_config`).
+fn ca_paths(env: &Env) -> Result<(String, String), Failure> {
+    let dir = env
+        .sshd_config
+        .parent()
+        .ok_or((ErrorCode::Failed, "the SSH folder is not known"))?;
+    let dropins = env
+        .ssh_dropin
+        .parent()
+        .ok_or((ErrorCode::Failed, "the SSH folder is not known"))?;
+    Ok((
+        path_text(&dir.join("builtpanel_user_ca.pub"))?.to_owned(),
+        path_text(&dropins.join("01-builtpanel-ca.conf"))?.to_owned(),
+    ))
+}
+
+/// The value `sshd -T` gives for `trustedusercakeys` (empty when none).
+fn trusted_ca_of(text: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix("trustedusercakeys "))
+        .map(|v| v.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Lets root log in with a short certificate signed by the panel's CA: the CA's public key is written
+/// to `builtpanel_user_ca.pub` and a drop-in names it in `TrustedUserCAKeys`. Checked with `sshd -t`
+/// and `sshd -T` (another `TrustedUserCAKeys` that wins is refused), then SSH is reloaded and must
+/// answer; anything that fails puts the old files back. Repeating it with the same key changes nothing.
+///
+/// # Errors
+/// A key that is not an `ssh-ed25519` line, an SSH server that refuses it or does not come back.
+pub fn trust_ca(env: &Env, key: &str) -> Result<(), Failure> {
+    let key = checked_new_key(key)?;
+    if !key.starts_with("ssh-ed25519 ") {
+        return Err((
+            ErrorCode::InvalidArguments,
+            "the CA key must be ssh-ed25519",
+        ));
+    }
+    let config = path_text(&env.sshd_config)?;
+    let (ca_file, dropin) = ca_paths(env)?;
+    let wanted_dropin = format!(
+        "# Written by Built Panel (Server utilities > Terminal): root may log in with a short certificate\n\
+         # signed by the panel. Remove this file and {ca_file} to stop it.\nTrustedUserCAKeys {ca_file}\n"
+    );
+    let old_key =
+        read_file(env, &ca_file).ok_or((ErrorCode::Failed, "the old CA key could not be read"))?;
+    let old_dropin =
+        read_file(env, &dropin).ok_or((ErrorCode::Failed, "the old settings could not be read"))?;
+    let same = old_key.trim() == key.trim() && old_dropin == wanted_dropin;
+    let now = run_io(env, &env.sshd.to_string_lossy(), &["-T", "-f", config], b"")
+        .map(|o| String::from_utf8_lossy(&o).into_owned())
+        .unwrap_or_default();
+    if same && trusted_ca_of(&now) == ca_file {
+        return Ok(());
+    }
+    let dir = env
+        .ssh_dropin
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or("/etc/ssh/sshd_config.d");
+    let _ = run(env, "/usr/bin/install", &["-d", "-m", "0755", dir]);
+    if !write_atomic(env, &ca_file, "644", &format!("{}\n", key.trim()))
+        || !write_atomic(env, &dropin, "644", &wanted_dropin)
+    {
+        return Err((ErrorCode::Failed, "the CA could not be written"));
+    }
+    let undo = |why: Failure| {
+        if old_key.is_empty() {
+            let _ = run(env, "/usr/bin/rm", &["-f", &ca_file]);
+        } else {
+            let _ = write_atomic(env, &ca_file, "644", &old_key);
+        }
+        if old_dropin.is_empty() {
+            let _ = run(env, "/usr/bin/rm", &["-f", &dropin]);
+        } else {
+            let _ = write_atomic(env, &dropin, "644", &old_dropin);
+        }
+        let _ = reload(env);
+        why
+    };
+    if !run(env, &env.sshd.to_string_lossy(), &["-t", "-f", config]) {
+        return Err(undo((
+            ErrorCode::Failed,
+            "the SSH server refuses the CA setting",
+        )));
+    }
+    let after = run_io(env, &env.sshd.to_string_lossy(), &["-T", "-f", config], b"")
+        .map(|o| String::from_utf8_lossy(&o).into_owned())
+        .unwrap_or_default();
+    if trusted_ca_of(&after) != ca_file {
+        return Err(undo((
+            ErrorCode::Failed,
+            "sshd_config does not read sshd_config.d, or another TrustedUserCAKeys line wins: change it in the advanced editor",
+        )));
+    }
+    let port = parse_effective(&after).ports.first().copied().unwrap_or(22);
+    if !reload(env) || !listening(env, port) {
+        return Err(undo((
+            ErrorCode::Failed,
+            "the SSH server did not come back with the CA setting",
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -590,6 +698,16 @@ mod tests {
     const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl me@laptop";
     const KEY2: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq1xWxkq3Qq7f0oPzv3YqkLwY5l1u2w9Zk8m4n6p7QR other";
+
+    #[test]
+    fn the_trusted_ca_is_read_from_sshd_t() {
+        assert_eq!(
+            trusted_ca_of("port 22\ntrustedusercakeys /etc/ssh/builtpanel_user_ca.pub\n"),
+            "/etc/ssh/builtpanel_user_ca.pub"
+        );
+        assert_eq!(trusted_ca_of("port 22\ntrustedusercakeys none\n"), "none");
+        assert_eq!(trusted_ca_of("port 22\n"), "");
+    }
 
     #[test]
     fn keys_are_read_and_only_plain_ones_are_taken() {
@@ -653,7 +771,8 @@ case "$mode" in
       if grep -qi '^PasswordAuthentication' "$d" 2>/dev/null || grep -qi '^PasswordAuthentication' "$file"; then :; else echo passwordauthentication yes; fi
       grep -hiE '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication) ' "$d" "$file" 2>/dev/null | tr 'A-Z' 'a-z'
       grep -qi '^port' "$d" "$file" 2>/dev/null || echo port 22
-      grep -qi '^pubkeyauthentication' "$d" "$file" 2>/dev/null || echo pubkeyauthentication yes ;;
+      grep -qi '^pubkeyauthentication' "$d" "$file" 2>/dev/null || echo pubkeyauthentication yes
+      grep -q '^Include' "$file" && sed -n 's/^TrustedUserCAKeys /trustedusercakeys /p' "$(dirname "$file")"/sshd_config.d/*.conf 2>/dev/null | head -1; true ;;
 esac
 "#;
             std::fs::write(&sshd, script).unwrap();
@@ -789,6 +908,36 @@ esac
         // `-t` fails on the broken main file, so the old drop-in is back.
         assert!(e.is_err());
         assert_eq!(rig.dropin(), "Port 22\n");
+    }
+
+    #[test]
+    fn the_panels_ca_is_trusted_once_and_taken_back_when_sshd_does_not_read_it() {
+        let rig = Rig::new("ca", &format!("{KEY}\n"), None);
+        let ca = rig.dir.join("builtpanel_user_ca.pub");
+        let dropin = rig.dir.join("sshd_config.d/01-builtpanel-ca.conf");
+        trust_ca(&rig.env, KEY).unwrap();
+        assert_eq!(std::fs::read_to_string(&ca).unwrap().trim(), KEY);
+        assert!(
+            std::fs::read_to_string(&dropin)
+                .unwrap()
+                .contains(&format!("TrustedUserCAKeys {}", ca.display()))
+        );
+        // The same again changes nothing; another key replaces it.
+        trust_ca(&rig.env, KEY).unwrap();
+        trust_ca(&rig.env, KEY2).unwrap();
+        assert_eq!(std::fs::read_to_string(&ca).unwrap().trim(), KEY2);
+        for bad in [
+            "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ== x",
+            "not a key",
+            "ssh-ed25519 AAAA\nPort 1",
+        ] {
+            assert!(trust_ca(&rig.env, bad).is_err(), "{bad}");
+        }
+        // A main file that does not read sshd_config.d: refused, and what was there comes back.
+        std::fs::write(&rig.env.sshd_config, "Port 22\n").unwrap();
+        let e = trust_ca(&rig.env, KEY).unwrap_err();
+        assert!(e.1.contains("sshd_config.d"), "{}", e.1);
+        assert_eq!(std::fs::read_to_string(&ca).unwrap().trim(), KEY2);
     }
 
     #[test]

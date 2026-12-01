@@ -409,6 +409,39 @@ pub async fn write_sshd_config(
     .await
 }
 
+/// `trust_ssh_ca`: root may log in with a short certificate of the panel's CA; answers with the
+/// fingerprints of the SSH server's host keys (read here, so the panel can check the key it is shown).
+///
+/// # Errors
+/// [`AgentError`]: a key that is not one line, or the helper refusing it.
+pub async fn trust_ssh_ca(
+    context: Arc<TenantContext>,
+    op: Operation,
+) -> Result<Output, AgentError> {
+    let Operation::TrustSshCa { public_key } = op else {
+        return Err(super::wrong_operation());
+    };
+    if public_key.len() > 1024 || public_key.contains('\n') {
+        return Err(invalid("the CA key is not one key line"));
+    }
+    ssh_change(
+        &context,
+        Action::TrustSshCa { key: public_key },
+        "trust_ssh_ca",
+    )
+    .await?;
+    let mut host_keys = Vec::new();
+    for kind in ["ed25519", "ecdsa", "rsa"] {
+        let text = tokio::fs::read_to_string(format!("/etc/ssh/ssh_host_{kind}_key.pub"))
+            .await
+            .unwrap_or_default();
+        if let Some(fp) = key_parts(text.trim()).and_then(|(_, blob, _)| fingerprint(&blob)) {
+            host_keys.push(fp);
+        }
+    }
+    Ok(Output::SshCaTrusted { host_keys })
+}
+
 /// `set_timezone`.
 ///
 /// # Errors

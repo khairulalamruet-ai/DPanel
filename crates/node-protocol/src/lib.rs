@@ -2653,6 +2653,12 @@ pub enum Operation {
     /// The machine's processors, memory, file systems and disks. Answered with
     /// [`Output::ServerHardware`].
     ReportServerHardware,
+    /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
+    /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
+    TrustSshCa {
+        /// The CA's public key line (`ssh-ed25519 ...`).
+        public_key: String,
+    },
     /// Every process of the machine with its processor and memory use. Answered with
     /// [`Output::HostProcesses`].
     ListHostProcesses,
@@ -3312,6 +3318,7 @@ impl Operation {
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
+        "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
         "signal_host_process",
@@ -3468,6 +3475,7 @@ impl Operation {
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
+            Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
             Self::SignalHostProcess { .. } => "signal_host_process",
@@ -4013,6 +4021,12 @@ pub enum Output {
     ServerStats {
         /// The reading (boxed: it is large).
         stats: Box<ServerStats>,
+    },
+    /// Answer to [`Operation::TrustSshCa`].
+    SshCaTrusted {
+        /// The SHA-256 fingerprints (`SHA256:...`) of the SSH server's host keys, read on the node: the
+        /// key the panel sees when it connects must be one of them.
+        host_keys: Vec<String>,
     },
     /// Answer to [`Operation::ReportServerHardware`].
     ServerHardware {
@@ -5303,6 +5317,9 @@ mod tests {
             },
             Operation::ReportServerStats,
             Operation::ReportServerHardware,
+            Operation::TrustSshCa {
+                public_key: "ssh-ed25519 AAAA ca".into(),
+            },
             Operation::ListHostProcesses,
             Operation::InspectHostProcess { pid: 2 },
             Operation::SignalHostProcess {
@@ -5329,7 +5346,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            111,
+            112,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

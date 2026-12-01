@@ -35,6 +35,8 @@ const PASSWORD: &str = "correct horse battery";
 #[derive(Clone)]
 struct Fake {
     resized: Arc<Mutex<Vec<(u32, u32)>>>,
+    /// The CA the node was told to trust (its public key line), like `TrustedUserCAKeys`.
+    ca: Arc<Mutex<Option<String>>>,
 }
 
 impl russh::server::Server for Fake {
@@ -42,12 +44,14 @@ impl russh::server::Server for Fake {
     fn new_client(&mut self, _: Option<SocketAddr>) -> Ssh {
         Ssh {
             resized: self.resized.clone(),
+            ca: self.ca.clone(),
         }
     }
 }
 
 struct Ssh {
     resized: Arc<Mutex<Vec<(u32, u32)>>>,
+    ca: Arc<Mutex<Option<String>>>,
 }
 
 impl russh::server::Handler for Ssh {
@@ -59,6 +63,29 @@ impl russh::server::Handler for Ssh {
         } else {
             Auth::reject()
         })
+    }
+
+    /// As sshd with `TrustedUserCAKeys`: the certificate must be signed by the trusted CA, valid now,
+    /// and name the user.
+    async fn auth_openssh_certificate(
+        &mut self,
+        user: &str,
+        certificate: &russh::keys::Certificate,
+    ) -> Result<Auth, Self::Error> {
+        let Some(line) = self.ca.lock().await.clone() else {
+            return Ok(Auth::reject());
+        };
+        let ca = russh::keys::PublicKey::from_openssh(&line)?;
+        let fingerprint = ca.fingerprint(russh::keys::HashAlg::Sha256);
+        Ok(
+            if certificate.validate([&fingerprint]).is_ok()
+                && certificate.valid_principals().iter().any(|p| p == user)
+            {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            },
+        )
     }
 
     async fn channel_open_session(
@@ -130,6 +157,13 @@ impl russh::server::Handler for Ssh {
 }
 
 async fn serve_ssh() -> (u16, String, Arc<Mutex<Vec<(u32, u32)>>>) {
+    let (port, fingerprint, resized, _) = serve_ssh_with_ca().await;
+    (port, fingerprint, resized)
+}
+
+type CaSlot = Arc<Mutex<Option<String>>>;
+
+async fn serve_ssh_with_ca() -> (u16, String, Arc<Mutex<Vec<(u32, u32)>>>, CaSlot) {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
     let fingerprint = key
         .public_key()
@@ -146,13 +180,15 @@ async fn serve_ssh() -> (u16, String, Arc<Mutex<Vec<(u32, u32)>>>) {
         .unwrap();
     let port = listener.local_addr().unwrap().port();
     let resized = Arc::new(Mutex::new(Vec::new()));
+    let ca: CaSlot = Arc::new(Mutex::new(None));
     let mut server = Fake {
         resized: resized.clone(),
+        ca: ca.clone(),
     };
     tokio::spawn(async move {
         let _ = server.run_on_socket(Arc::new(config), &listener).await;
     });
-    (port, fingerprint, resized)
+    (port, fingerprint, resized, ca)
 }
 
 // --------------------------------------------------------------------- the panel
@@ -267,6 +303,7 @@ async fn a_terminal_carries_a_shell_to_the_browser_and_keeps_no_secret(pool: PgP
         terminal: TerminalSettings {
             allow_local_ssh: true,
             ssh_port: Some(ssh_port),
+            ca_file: None,
         },
     });
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -408,4 +445,144 @@ async fn a_terminal_carries_a_shell_to_the_browser_and_keeps_no_secret(pool: PgP
     assert!(
         rows[3].1["bytes_in"].as_u64().unwrap() > 0 && rows[3].1["bytes_out"].as_u64().unwrap() > 0
     );
+}
+
+/// Plays the node for the single sign-on: trusts the CA it is given and names `host_keys`.
+fn node_trusting(pool: PgPool, ca: CaSlot, host_keys: Vec<String>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+                "SELECT id, payload FROM operations WHERE kind = 'trust_ssh_ca' AND status = 'pending'",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            for (id, payload) in rows {
+                *ca.lock().await = payload["public_key"].as_str().map(str::to_owned);
+                sqlx::query(
+                    "UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "UPDATE operations SET status = 'succeeded', output = $2, finished_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .bind(json!({"type": "ssh_ca_trusted", "host_keys": host_keys}))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis and opens local ports"]
+async fn single_sign_on_logs_in_as_root_with_a_short_certificate_and_checks_the_host_key(
+    pool: PgPool,
+) {
+    let url = std::env::var("REDIS_URL").expect("REDIS_URL must be set");
+    let redis = RedisHandle::new(&SecretString::from(url)).expect("valid REDIS_URL");
+    let sessions = SessionStore::new(redis, pool.clone(), SessionConfig::default());
+    let (ssh_port, fingerprint, _, ca_slot) = serve_ssh_with_ca().await;
+    let node: Uuid = sqlx::query_scalar(
+        "INSERT INTO nodes (name, status, public_ip) VALUES ('n1', 'online', '127.0.0.1') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("bp-term-ca-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ca_file = dir.join("ssh-user-ca");
+    let app = admin_router().with_state(ServicesState {
+        db: pool.clone(),
+        sessions: sessions.clone(),
+        wait: Duration::from_secs(5),
+        terminal: TerminalSettings {
+            allow_local_ssh: true,
+            ssh_port: Some(ssh_port),
+            ca_file: Some(ca_file.clone()),
+        },
+    });
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let panel = listener.local_addr().unwrap();
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+    }
+    let root = sign_in(
+        &sessions,
+        account(&pool, "rootuser", &["super_admin"]).await,
+    )
+    .await;
+
+    // The node names another host key: the connection is refused before any login.
+    let liar = node_trusting(
+        pool.clone(),
+        ca_slot.clone(),
+        vec![format!("SHA256:{}", "B".repeat(43))],
+    );
+    let mut ws = open(panel, node, &root, None).await.unwrap();
+    ws.send(Message::text(
+        json!({"sso": true, "cols": 80, "rows": 24}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(text(&mut ws).await["code"], "ssh_host_key_changed");
+    liar.abort();
+
+    // The node's own key: no password, a root shell.
+    let _node = node_trusting(pool.clone(), ca_slot.clone(), vec![fingerprint.clone()]);
+    let mut ws = open(panel, node, &root, None).await.unwrap();
+    ws.send(Message::text(
+        json!({"sso": true, "cols": 90, "rows": 25}).to_string(),
+    ))
+    .await
+    .unwrap();
+    let said = text(&mut ws).await;
+    assert_eq!(said["type"], "ready", "{said}");
+    bytes_until(&mut ws, "welcome").await;
+    ws.send(Message::binary(b"exit\r".to_vec())).await.unwrap();
+    assert_eq!(text(&mut ws).await["reason"], "shell_ended");
+    // The CA was made once, private to the panel; the node was given its public key.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(&ca_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let given = ca_slot.lock().await.clone().unwrap();
+    assert!(given.starts_with("ssh-ed25519 "), "{given}");
+    assert!(!given.contains("PRIVATE"));
+    // The audit says it was a single sign-on, with the certificate's name.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let opened: Value = sqlx::query_scalar(
+        "SELECT metadata FROM audit_logs WHERE action = 'node_terminal.opened' ORDER BY at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        opened["sso"]
+            .as_str()
+            .unwrap()
+            .starts_with("builtpanel:rootuser:"),
+        "{opened}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

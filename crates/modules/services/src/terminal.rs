@@ -3,7 +3,7 @@
 //! | Method | Path | Needs |
 //! |---|---|---|
 //! | POST | `/api/v1/admin/nodes/{id}/terminal/host-key` | `admin.server.manage`, sudo mode |
-//! | GET (WebSocket) | `/api/v1/admin/nodes/{id}/terminal` | `admin.server.manage`, sudo mode |
+//! | GET (WebSocket) | `/api/v1/admin/nodes/{id}/terminal` | `admin.server.manage` |
 //!
 //! The shell is the node's own SSH server's: the control plane logs in over SSH with the login and the
 //! password (or the key) the administrator types, and carries the terminal's bytes over the WebSocket.
@@ -13,7 +13,13 @@
 //! The server's host key is confirmed first (`host-key` shows it); a connection to a server that shows
 //! another key is refused before anything is sent.
 //!
-//! WebSocket protocol. The first frame is text, JSON:
+//! Single sign-on (the first frame `{"sso": true, "cols": 120, "rows": 30}`): the panel keeps an SSH user
+//! CA (an Ed25519 key in one file of its own, [`TerminalSettings::ca_file`]); the node is told to trust it
+//! for root (`trust_ssh_ca`, which also says the fingerprints of its host keys), the key the SSH server
+//! shows must be one of those, and the panel logs in as root with a new key and a certificate for it
+//! that is good for two minutes. No password is asked or kept.
+//!
+//! WebSocket protocol. The first frame is text, JSON: the single sign-on frame above, or
 //! `{"user": "root", "password": "...", "host_key_sha256": "SHA256:...", "cols": 120, "rows": 30}`.
 //! The server answers with a text frame `{"type":"ready"}` or `{"type":"error","code":"...","message":"..."}`
 //! (and closes). After `ready`, binary frames carry the terminal's bytes both ways, and a text frame
@@ -35,10 +41,10 @@ use axum::{
 use builtpanel_audit::{AuditEntry, Outcome};
 use builtpanel_http_kit::{AppError, ProblemDetails};
 use builtpanel_mod_migration::remote::{
-    Credential, FetchError, Shell, ShellEvent, Source, probe_host_key,
+    Credential, FetchError, Shell, ShellEvent, Source, UserCa, probe_host_key,
 };
 use builtpanel_node_protocol::{Operation, Output};
-use builtpanel_rbac::{RequireRecent, permissions::ServerManage};
+use builtpanel_rbac::{Principal, Require, RequireRecent, permissions::ServerManage};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -53,6 +59,21 @@ pub struct TerminalSettings {
     pub allow_local_ssh: bool,
     /// An SSH port to use instead of asking the node (tests only).
     pub ssh_port: Option<u16>,
+    /// Where the panel's SSH user CA is kept (made there the first time); without it
+    /// `BUILTPANEL_SSH_CA_FILE`, else `/var/lib/builtpanel/ssh-user-ca`.
+    pub ca_file: Option<std::path::PathBuf>,
+}
+
+impl TerminalSettings {
+    fn ca_path(&self) -> std::path::PathBuf {
+        self.ca_file.clone().unwrap_or_else(|| {
+            std::env::var("BUILTPANEL_SSH_CA_FILE")
+                .ok()
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "/var/lib/builtpanel/ssh-user-ca".to_owned())
+                .into()
+        })
+    }
 }
 
 /// Terminals open at once, in all.
@@ -92,6 +113,23 @@ struct LoginFrame {
 
 fn root() -> String {
     "root".to_owned()
+}
+
+/// The first frame of a single sign-on.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SsoFrame {
+    sso: bool,
+    cols: u32,
+    rows: u32,
+}
+
+/// The first frame, either kind.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FirstFrame {
+    Sso(SsoFrame),
+    Login(LoginFrame),
 }
 
 /// A text frame after the first.
@@ -234,14 +272,14 @@ pub async fn host_key(
     params(("id" = Uuid, Path, description = "Node id")),
     responses(
         (status = 101, description = "The WebSocket opens; send the login frame first"),
-        (status = 403, description = "`reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `origin_not_allowed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "`permission_denied` (needs admin.server.manage) or `origin_not_allowed`", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such node", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "`too_many_terminals` or `node_address_unknown`", body = ProblemDetails, content_type = "application/problem+json")
     )
 )]
 pub async fn terminal(
     State(state): State<ServicesState>,
-    who: RequireRecent<ServerManage>,
+    who: Require<ServerManage>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -259,12 +297,12 @@ pub async fn terminal(
             "Too many terminals are open: close one first.",
         )
     })?;
-    let account = who.0.account_id();
+    let principal = who.0.clone();
     Ok(ws
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
-            session(state, account, id, host, port, socket).await;
+            session(state, principal, id, host, port, socket).await;
             drop(permit);
         })
         .into_response())
@@ -288,20 +326,123 @@ async fn refuse(socket: &mut WebSocket, code: &str, message: &str) {
         .await;
 }
 
+/// The single sign-on: the node trusts the CA and names its host keys, the key shown must be one of
+/// them, and the login is a two-minute root certificate. Answers the login, or what to tell the browser.
+async fn sso_source(
+    state: &ServicesState,
+    who: &Principal,
+    node: Uuid,
+    host: &str,
+    port: u16,
+) -> Result<(Source, String), (&'static str, String)> {
+    let ca_path = state.terminal.ca_path();
+    let ca = tokio::task::spawn_blocking(move || UserCa::load_or_create(&ca_path))
+        .await
+        .map_err(|_| {
+            (
+                "sso_unavailable",
+                "The panel's terminal key could not be read.".to_owned(),
+            )
+        })?
+        .map_err(|e| {
+            (
+                "sso_unavailable",
+                format!("The panel's terminal key could not be read or made ({e})."),
+            )
+        })?;
+    let host_keys = match ask_node(
+        state,
+        node,
+        who,
+        &Operation::TrustSshCa {
+            public_key: ca.public_line(),
+        },
+    )
+    .await
+    {
+        Ok(Ok(Output::SshCaTrusted { host_keys })) => host_keys,
+        Ok(Ok(_)) => {
+            return Err((
+                "sso_failed",
+                "The node gave an unexpected answer.".to_owned(),
+            ));
+        }
+        Ok(Err(_)) => {
+            return Err((
+                "node_busy",
+                "The node did not answer in time; try again.".to_owned(),
+            ));
+        }
+        Err(e) => {
+            return Err((
+                "sso_failed",
+                format!("The node could not set up the sign-on ({}).", e.code()),
+            ));
+        }
+    };
+    let shown = probe_host_key(host, port, true)
+        .await
+        .map_err(|e| ssh_error(&e))?;
+    if !host_keys.contains(&shown) {
+        return Err((
+            "ssh_host_key_changed",
+            "The SSH server answering at the node's address does not show the node's own host key: the connection was refused."
+                .to_owned(),
+        ));
+    }
+    let username: String =
+        builtpanel_database::sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
+            .bind(who.account_id())
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "administrator".to_owned());
+    // The name goes into the certificate's key id: only what is safe there.
+    let username: String = username
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(64)
+        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let key_id = format!("builtpanel:{username}:{}", Uuid::new_v4().simple());
+    let credential = ca.credential("root", &key_id, now).map_err(|e| {
+        (
+            "sso_failed",
+            format!("The sign-on certificate could not be made ({e})."),
+        )
+    })?;
+    Ok((
+        Source {
+            host: host.to_owned(),
+            port,
+            user: "root".to_owned(),
+            credential,
+            host_key: Some(shown),
+            path: String::new(),
+            allow_local: true,
+        },
+        key_id,
+    ))
+}
+
 async fn session(
     state: ServicesState,
-    account: Uuid,
+    who: Principal,
     node: Uuid,
     host: String,
     port: u16,
     mut socket: WebSocket,
 ) {
+    let account = who.account_id();
     let first = tokio::time::timeout(LOGIN_WAIT, socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         refuse(&mut socket, "login_expected", "Send the login frame first.").await;
         return;
     };
-    let Ok(login) = serde_json::from_str::<LoginFrame>(&text) else {
+    let Ok(first) = serde_json::from_str::<FirstFrame>(&text) else {
         refuse(
             &mut socket,
             "invalid_login_frame",
@@ -310,40 +451,87 @@ async fn session(
         .await;
         return;
     };
-    if !valid_user(&login.user)
-        || !valid_host_key(&login.host_key_sha256)
-        || !valid_size(login.cols, login.rows)
-        || login.password.is_empty()
-        || login.password.len() > 1024
-    {
-        refuse(
-            &mut socket,
-            "invalid_login_frame",
-            "The login frame is not valid.",
-        )
-        .await;
-        return;
-    }
-    let user = login.user.clone();
-    let source = Source {
-        host: host.clone(),
-        port,
-        user: login.user,
-        credential: Credential::Password(SecretString::from(login.password)),
-        host_key: Some(login.host_key_sha256),
-        path: String::new(),
-        allow_local: state.terminal.allow_local_ssh,
+    let (source, user, cols, rows, sso_id) = match first {
+        FirstFrame::Sso(frame) => {
+            if !frame.sso || !valid_size(frame.cols, frame.rows) {
+                refuse(
+                    &mut socket,
+                    "invalid_login_frame",
+                    "The login frame is not valid.",
+                )
+                .await;
+                return;
+            }
+            match sso_source(&state, &who, node, &host, port).await {
+                Ok((source, key_id)) => (
+                    source,
+                    "root".to_owned(),
+                    frame.cols,
+                    frame.rows,
+                    Some(key_id),
+                ),
+                Err((code, message)) => {
+                    let _ = builtpanel_audit::insert(
+                        &state.db,
+                        &AuditEntry::new("node_terminal.login_failed", Outcome::Failure)
+                            .actor(account)
+                            .target("node", node)
+                            .metadata(serde_json::json!({"user": "root", "host": host, "port": port, "sso": true, "reason": code})),
+                    )
+                    .await;
+                    refuse(&mut socket, code, &message).await;
+                    return;
+                }
+            }
+        }
+        FirstFrame::Login(login) => {
+            if !valid_user(&login.user)
+                || !valid_host_key(&login.host_key_sha256)
+                || !valid_size(login.cols, login.rows)
+                || login.password.is_empty()
+                || login.password.len() > 1024
+            {
+                refuse(
+                    &mut socket,
+                    "invalid_login_frame",
+                    "The login frame is not valid.",
+                )
+                .await;
+                return;
+            }
+            let user = login.user.clone();
+            (
+                Source {
+                    host: host.clone(),
+                    port,
+                    user: login.user,
+                    credential: Credential::Password(SecretString::from(login.password)),
+                    host_key: Some(login.host_key_sha256),
+                    path: String::new(),
+                    allow_local: state.terminal.allow_local_ssh,
+                },
+                user,
+                login.cols,
+                login.rows,
+                None,
+            )
+        }
     };
-    let mut shell = match Shell::open(source, login.cols, login.rows).await {
+    let mut shell = match Shell::open(source, cols, rows).await {
         Ok(shell) => shell,
         Err(error) => {
-            let (code, message) = ssh_error(&error);
+            let (code, mut message) = ssh_error(&error);
+            if sso_id.is_some() && code == "ssh_login_refused" {
+                message = "The node's SSH server refused root's sign-on certificate: root login must be allowed with keys \
+                           (PermitRootLogin yes or prohibit-password, under System > SSH access)."
+                    .to_owned();
+            }
             let _ = builtpanel_audit::insert(
                 &state.db,
                 &AuditEntry::new("node_terminal.login_failed", Outcome::Failure)
                     .actor(account)
                     .target("node", node)
-                    .metadata(serde_json::json!({"user": user, "host": host, "port": port, "reason": code})),
+                    .metadata(serde_json::json!({"user": user, "host": host, "port": port, "sso": sso_id.is_some(), "reason": code})),
             )
             .await;
             refuse(&mut socket, code, &message).await;
@@ -355,7 +543,7 @@ async fn session(
         &AuditEntry::new("node_terminal.opened", Outcome::Success)
             .actor(account)
             .target("node", node)
-            .metadata(serde_json::json!({"user": user, "host": host, "port": port})),
+            .metadata(serde_json::json!({"user": user, "host": host, "port": port, "sso": sso_id})),
     )
     .await;
     say(&mut socket, serde_json::json!({"type": "ready"})).await;

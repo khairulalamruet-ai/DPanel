@@ -296,6 +296,7 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
             },
         ),
         Action::WriteSshdConfig { text } => crate::sshaccess::write_config(&config.server, text),
+        Action::TrustSshCa { key } => crate::sshaccess::trust_ca(&config.server, key),
         Action::RemoveTenant { tenant_id, uid } => tenant::remove(&config.tenants, tenant_id, *uid),
         Action::PlaceFile {
             tenant_id,

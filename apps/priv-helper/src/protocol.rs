@@ -203,6 +203,12 @@ pub enum Action {
         /// The whole text.
         text: String,
     },
+    /// Lets root log in with a short certificate signed by the panel's SSH user CA (see
+    /// [`crate::sshaccess::trust_ca`]).
+    TrustSshCa {
+        /// The CA's public key line (`ssh-ed25519 ...`).
+        key: String,
+    },
     /// Removes a tenant's two (empty) directories after its files were
     /// deleted. Never deletes any file: a non-empty directory is a failure.
     RemoveTenant {
@@ -240,6 +246,7 @@ impl Action {
             Self::RemoveSshKey { .. } => "remove_ssh_key",
             Self::SetSshSettings { .. } => "set_ssh_settings",
             Self::WriteSshdConfig { .. } => "write_sshd_config",
+            Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::RemoveTenant { .. } => "remove_tenant",
         }
     }
@@ -370,6 +377,7 @@ fn allowed_fields(action: &str) -> Option<&'static [&'static str]> {
         "remove_ssh_key" => Some(&["type", "blob"]),
         "set_ssh_settings" => Some(&["type", "port", "root_login", "password", "pubkey"]),
         "write_sshd_config" => Some(&["type", "text"]),
+        "trust_ssh_ca" => Some(&["type", "key"]),
         _ => None,
     }
 }

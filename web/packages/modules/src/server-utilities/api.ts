@@ -230,10 +230,6 @@ export async function saveMailPreferences(items: MailPreference[]): Promise<void
 
 // ------------------------------------------------------------------ terminal
 
-export async function terminalHostKey(nodeId: string): Promise<{ host: string; port: number; host_key_sha256: string }> {
-  return apiFetch(`/api/v1/admin/nodes/${enc(nodeId)}/terminal/host-key`, { method: "POST" });
-}
-
 /** The terminal's WebSocket address on this panel. */
 export function terminalUrl(nodeId: string): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";

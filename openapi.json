@@ -9005,7 +9005,7 @@
             "description": "The WebSocket opens; send the login frame first"
           },
           "403": {
-            "description": "`reauth_required` (sudo mode), `permission_denied` (needs admin.server.manage) or `origin_not_allowed`",
+            "description": "`permission_denied` (needs admin.server.manage) or `origin_not_allowed`",
             "content": {
               "application/problem+json": {
                 "schema": {
