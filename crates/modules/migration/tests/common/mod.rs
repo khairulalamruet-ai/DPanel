@@ -49,6 +49,19 @@ impl russh::server::Handler for Ssh {
         )
     }
 
+    /// `root` may also log in with any key (the key login of the import).
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        _key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        Ok(if user == "root" {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
+
     async fn channel_open_session(
         &mut self,
         channel: Channel<Msg>,

@@ -10483,6 +10483,8 @@ export interface components {
         PanelImport: {
             /** @description The accounts. */
             accounts: components["schemas"]["PanelPick"][];
+            /** @description `password` (default) or `ssh_key`. */
+            auth_method?: string | null;
             /** @description Only plan (default `false`: the accounts are imported). */
             dry_run?: boolean;
             /** @description Host name or address. */
@@ -10493,9 +10495,20 @@ export interface components {
             on_conflict?: string | null;
             /**
              * Format: password
-             * @description The root password. Kept in memory until the accounts are fetched, nowhere else.
+             * @description The root password (`auth_method` `password`, the default). Kept in memory until the
+             *     accounts are fetched, nowhere else.
              */
-            password: string;
+            password?: string;
+            /**
+             * Format: password
+             * @description The private key (OpenSSH or PEM), for `ssh_key`. Kept in memory as the password is.
+             */
+            ssh_key?: string | null;
+            /**
+             * Format: password
+             * @description The key's passphrase, when it has one.
+             */
+            ssh_key_passphrase?: string | null;
             /**
              * Format: int32
              * @description SSH port (default 22).
@@ -10527,6 +10540,8 @@ export interface components {
         };
         /** @description A server and how to log in to it. */
         PanelServer: {
+            /** @description `password` (default) or `ssh_key`. */
+            auth_method?: string | null;
             /** @description Host name or address. */
             host: string;
             /**
@@ -10536,9 +10551,20 @@ export interface components {
             host_key_sha256?: string | null;
             /**
              * Format: password
-             * @description The password. Used for this request only and kept nowhere.
+             * @description The password (`auth_method` `password`, the default). Used for this request only and kept
+             *     nowhere.
              */
-            password: string;
+            password?: string;
+            /**
+             * Format: password
+             * @description The private key (OpenSSH or PEM), for `ssh_key`. Kept nowhere.
+             */
+            ssh_key?: string | null;
+            /**
+             * Format: password
+             * @description The key's passphrase, when it has one.
+             */
+            ssh_key_passphrase?: string | null;
             /**
              * Format: int32
              * @description SSH port (default 22).

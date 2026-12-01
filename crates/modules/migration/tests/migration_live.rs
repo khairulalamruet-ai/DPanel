@@ -708,6 +708,34 @@ async fn webuzo_accounts_are_scanned_and_fetched_with_the_login_kept_nowhere(poo
     assert_eq!(got["accounts"][0]["owner"], Value::Null);
     assert_eq!(got["accounts"][0]["exists_here"], false);
 
+    // A key login works as well as a password.
+    let key = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+        .unwrap()
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .unwrap()
+        .to_string();
+    let with_key = json!({"host": "127.0.0.1", "ssh_port": port, "auth_method": "ssh_key", "ssh_key": key, "host_key_sha256": fingerprint});
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/scan",
+            Some(with_key),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["accounts"][0]["username"], "alice");
+    let no_key = json!({"host": "127.0.0.1", "ssh_port": port, "auth_method": "ssh_key", "host_key_sha256": fingerprint});
+    let (status, _) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/webuzo/scan",
+            Some(no_key),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
     // A wrong key is refused.
     let mut wrong = server.clone();
     wrong["host_key_sha256"] = json!("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");

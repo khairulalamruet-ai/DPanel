@@ -23,7 +23,9 @@ export interface WebuzoServer {
   host: string;
   ssh_port: number;
   ssh_user?: string;
-  password: string;
+  password?: string;
+  auth_method?: "password" | "ssh_key";
+  ssh_key?: string;
   host_key_sha256?: string;
 }
 

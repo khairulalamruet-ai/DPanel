@@ -37824,7 +37824,6 @@
         "description": "An import from another panel's server.",
         "required": [
           "host",
-          "password",
           "host_key_sha256",
           "accounts"
         ],
@@ -37835,6 +37834,13 @@
               "$ref": "#/components/schemas/PanelPick"
             },
             "description": "The accounts."
+          },
+          "auth_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`password` (default) or `ssh_key`."
           },
           "dry_run": {
             "type": "boolean",
@@ -37858,7 +37864,23 @@
           "password": {
             "type": "string",
             "format": "password",
-            "description": "The root password. Kept in memory until the accounts are fetched, nowhere else."
+            "description": "The root password (`auth_method` `password`, the default). Kept in memory until the\naccounts are fetched, nowhere else."
+          },
+          "ssh_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "password",
+            "description": "The private key (OpenSSH or PEM), for `ssh_key`. Kept in memory as the password is."
+          },
+          "ssh_key_passphrase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "password",
+            "description": "The key's passphrase, when it has one."
           },
           "ssh_port": {
             "type": [
@@ -37933,10 +37955,16 @@
         "type": "object",
         "description": "A server and how to log in to it.",
         "required": [
-          "host",
-          "password"
+          "host"
         ],
         "properties": {
+          "auth_method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`password` (default) or `ssh_key`."
+          },
           "host": {
             "type": "string",
             "description": "Host name or address."
@@ -37951,7 +37979,23 @@
           "password": {
             "type": "string",
             "format": "password",
-            "description": "The password. Used for this request only and kept nowhere."
+            "description": "The password (`auth_method` `password`, the default). Used for this request only and kept\nnowhere."
+          },
+          "ssh_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "password",
+            "description": "The private key (OpenSSH or PEM), for `ssh_key`. Kept nowhere."
+          },
+          "ssh_key_passphrase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "password",
+            "description": "The key's passphrase, when it has one."
           },
           "ssh_port": {
             "type": [

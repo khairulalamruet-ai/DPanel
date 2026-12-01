@@ -4035,6 +4035,9 @@
     "noLive": "No active live transfers found.",
     "cwpHost": "CWP server address (required)",
     "fetchAccounts": "Fetch accounts",
-    "noteCwp": "The panel logs in to the CWP server as root over SSH, reads each chosen account from CWP's own database, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here."
+    "noteCwp": "The panel logs in to the CWP server as root over SSH, reads each chosen account from CWP's own database, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here.",
+    "sshKey": "Private SSH key (root)",
+    "withPassword": "Password",
+    "withKey": "SSH key"
   }
 }

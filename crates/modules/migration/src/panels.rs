@@ -493,9 +493,22 @@ pub struct PanelServer {
     /// The login (default `root`; the export needs root).
     #[serde(default)]
     pub ssh_user: Option<String>,
-    /// The password. Used for this request only and kept nowhere.
+    /// The password (`auth_method` `password`, the default). Used for this request only and kept
+    /// nowhere.
+    #[serde(default)]
     #[schema(format = Password)]
     pub password: String,
+    /// `password` (default) or `ssh_key`.
+    #[serde(default)]
+    pub auth_method: Option<String>,
+    /// The private key (OpenSSH or PEM), for `ssh_key`. Kept nowhere.
+    #[serde(default)]
+    #[schema(format = Password)]
+    pub ssh_key: Option<String>,
+    /// The key's passphrase, when it has one.
+    #[serde(default)]
+    #[schema(format = Password)]
+    pub ssh_key_passphrase: Option<String>,
     /// The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
     /// the answer names the key the server showed, to be confirmed.
     #[serde(default)]
@@ -558,9 +571,22 @@ pub struct PanelImport {
     /// The login (default `root`).
     #[serde(default)]
     pub ssh_user: Option<String>,
-    /// The root password. Kept in memory until the accounts are fetched, nowhere else.
+    /// The root password (`auth_method` `password`, the default). Kept in memory until the
+    /// accounts are fetched, nowhere else.
+    #[serde(default)]
     #[schema(format = Password)]
     pub password: String,
+    /// `password` (default) or `ssh_key`.
+    #[serde(default)]
+    pub auth_method: Option<String>,
+    /// The private key (OpenSSH or PEM), for `ssh_key`. Kept in memory as the password is.
+    #[serde(default)]
+    #[schema(format = Password)]
+    pub ssh_key: Option<String>,
+    /// The key's passphrase, when it has one.
+    #[serde(default)]
+    #[schema(format = Password)]
+    pub ssh_key_passphrase: Option<String>,
     /// The host key fingerprint the scan showed.
     pub host_key_sha256: String,
     /// The accounts.
@@ -574,11 +600,38 @@ pub struct PanelImport {
 }
 
 /// Checks the server fields and makes the login.
+/// How to log in: the method and its secrets, as the request gave them.
+struct Login<'a> {
+    method: Option<&'a str>,
+    password: &'a str,
+    key: Option<&'a str>,
+    passphrase: Option<&'a str>,
+}
+
+/// The same login again (one connection per account; the secrets are wiped with each copy).
+fn same_credential(c: &remote::Credential) -> remote::Credential {
+    match c {
+        remote::Credential::Password(p) => {
+            remote::Credential::Password(SecretString::from(p.expose_secret().to_owned()))
+        }
+        remote::Credential::Key { pem, passphrase } => remote::Credential::Key {
+            pem: SecretString::from(pem.expose_secret().to_owned()),
+            passphrase: passphrase
+                .as_ref()
+                .map(|p| SecretString::from(p.expose_secret().to_owned())),
+        },
+        remote::Credential::Certificate { key, certificate } => remote::Credential::Certificate {
+            key: SecretString::from(key.expose_secret().to_owned()),
+            certificate: certificate.clone(),
+        },
+    }
+}
+
 fn server(
     host: &str,
     port: Option<u16>,
     user: Option<&str>,
-    password: &str,
+    login: &Login<'_>,
     host_key: Option<&str>,
     allow_local: bool,
     errors: &mut Vec<FieldError>,
@@ -619,13 +672,47 @@ fn server(
             "Use the login name on the server.",
         ));
     }
-    if password.is_empty() || password.len() > 1024 {
-        errors.push(FieldError::new(
-            "password",
-            "invalid_password",
-            "Give the server's password.",
-        ));
-    }
+    let credential = match login.method.unwrap_or("password") {
+        "ssh_key" => match login
+            .key
+            .filter(|k| !k.trim().is_empty() && k.len() <= 16 * 1024)
+        {
+            Some(k) => Some(remote::Credential::Key {
+                pem: SecretString::from(k.to_owned()),
+                passphrase: login
+                    .passphrase
+                    .filter(|p| !p.is_empty())
+                    .map(|p| SecretString::from(p.to_owned())),
+            }),
+            None => {
+                errors.push(FieldError::new(
+                    "ssh_key",
+                    "invalid_key",
+                    "Give the private key (OpenSSH or PEM text).",
+                ));
+                None
+            }
+        },
+        "password" if !login.password.is_empty() && login.password.len() <= 1024 => Some(
+            remote::Credential::Password(SecretString::from(login.password.to_owned())),
+        ),
+        "password" => {
+            errors.push(FieldError::new(
+                "password",
+                "invalid_password",
+                "Give the server's password.",
+            ));
+            None
+        }
+        _ => {
+            errors.push(FieldError::new(
+                "auth_method",
+                "invalid_login",
+                "Use password or ssh_key.",
+            ));
+            None
+        }
+    };
     let host_key = host_key.map(str::trim).filter(|k| !k.is_empty());
     if let Some(k) = host_key
         && (!k.starts_with("SHA256:") || k.len() > 80)
@@ -636,11 +723,12 @@ fn server(
             "Use the fingerprint as SHA256:...",
         ));
     }
-    errors.is_empty().then(|| remote::Source {
+    let credential = credential.filter(|_| errors.is_empty())?;
+    Some(remote::Source {
         host: host.to_owned(),
         port,
         user: user.to_owned(),
-        credential: remote::Credential::Password(SecretString::from(password.to_owned())),
+        credential,
         host_key: host_key.map(str::to_owned),
         path: String::new(),
         allow_local,
@@ -788,7 +876,12 @@ async fn scan(
         &req.host,
         req.ssh_port,
         req.ssh_user.as_deref(),
-        &req.password,
+        &Login {
+            method: req.auth_method.as_deref(),
+            password: &req.password,
+            key: req.ssh_key.as_deref(),
+            passphrase: req.ssh_key_passphrase.as_deref(),
+        },
         req.host_key_sha256.as_deref(),
         state.allow_local_sources,
         &mut errors,
@@ -906,7 +999,12 @@ async fn import(
         &req.host,
         req.ssh_port,
         req.ssh_user.as_deref(),
-        &req.password,
+        &Login {
+            method: req.auth_method.as_deref(),
+            password: &req.password,
+            key: req.ssh_key.as_deref(),
+            passphrase: req.ssh_key_passphrase.as_deref(),
+        },
         Some(&req.host_key_sha256),
         state.allow_local_sources,
         &mut errors,
@@ -1089,9 +1187,6 @@ async fn run_queue(
         allow_local,
         ..
     } = source;
-    let remote::Credential::Password(password) = credential else {
-        return;
-    };
     let _ = tokio::fs::create_dir_all(state.spool_dir.join("migration")).await;
     for (t, account) in queue {
         // A transfer cancelled while it waited is left alone.
@@ -1123,9 +1218,7 @@ async fn run_queue(
             host: host.clone(),
             port,
             user: user.clone(),
-            credential: remote::Credential::Password(SecretString::from(
-                password.expose_secret().to_owned(),
-            )),
+            credential: same_credential(&credential),
             host_key: host_key.clone(),
             path: String::new(),
             allow_local,

@@ -113,6 +113,8 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
   const { toast } = useToast();
   const [host, setHost] = useState("");
   const [user, setUser] = useState("root");
+  const [method, setMethod] = useState<"password" | "ssh_key">("password");
+  const [key, setKey] = useState("");
   const [password, setPassword] = useState("");
   const [port, setPort] = useState("22");
   const [scan, setScan] = useState<WebuzoScan | null>(null);
@@ -126,11 +128,11 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
     host: host.trim(),
     ssh_port: Number(port) || 22,
     ...(panel !== "webuzo" ? { ssh_user: user.trim() || "root" } : {}),
-    password,
+    ...(method === "ssh_key" ? { auth_method: "ssh_key" as const, ssh_key: key } : { password }),
   });
 
   const run = async (hostKey?: string) => {
-    if (!host.trim() || !password) {
+    if (!host.trim() || (method === "password" ? !password : !key.trim())) {
       setError(t("importMenu.needServer"));
       return;
     }
@@ -174,6 +176,7 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
       );
       toast({ title: t("common.success"), description: t("importMenu.started", { count: picked.length }) });
       setPassword("");
+      setKey("");
       setScan(null);
       onStarted();
     } catch (err) {
@@ -207,17 +210,38 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
               <span className="block text-xs text-muted-foreground">{t("importMenu.whmUserHelp")}</span>
             </label>
           )}
-          <label className="space-y-1.5 text-sm">
-            <span className="font-medium">{t("importMenu.password")}</span>
-            <Input
-              type="password"
-              autoComplete="off"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              data-testid="webuzo-password"
-            />
+          <div className="space-y-1.5 text-sm">
+            <span className="flex items-center justify-between font-medium">
+              {method === "password" ? t("importMenu.password") : t("importMenu.sshKey")}
+              <select
+                className="h-7 rounded-md border border-input bg-background px-2 text-xs font-normal"
+                value={method}
+                onChange={(e) => setMethod(e.target.value as "password" | "ssh_key")}
+                data-testid="login-method"
+              >
+                <option value="password">{t("importMenu.withPassword")}</option>
+                <option value="ssh_key">{t("importMenu.withKey")}</option>
+              </select>
+            </span>
+            {method === "password" ? (
+              <Input
+                type="password"
+                autoComplete="off"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                data-testid="webuzo-password"
+              />
+            ) : (
+              <textarea
+                className="h-24 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                data-testid="login-key"
+              />
+            )}
             <span className="block text-xs text-muted-foreground">{t("importMenu.passwordHelp")}</span>
-          </label>
+          </div>
           {panel !== "cwp" && (
           <label className="space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.method")}</span>
