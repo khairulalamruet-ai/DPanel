@@ -5,7 +5,9 @@
 #   sudo ./release/deploy.sh [--bin-dir ./bin] [--web-dir ./web]
 #
 # Order: keep the old binaries, install the new ones, apply migrations, restart, wait until the
-# panel is ready. When it does not become ready the old binaries are put back and restarted
+# panel is ready, then restart this server's own node services (the privileged helper, the root
+# login helper and the node agent, the ones that are installed here) on their new binaries. When
+# something does not come back the old binaries are put back and restarted
 # (migrations only add; the previous version runs on the migrated database - a release that
 # breaks that rule must say so in its changelog and is not deployed with this script).
 set -euo pipefail
@@ -22,11 +24,33 @@ done
 for b in builtpanel-control-api bpctl; do [ -x "$BIN_DIR/$b" ] || { echo "deploy.sh: $BIN_DIR/$b is missing" >&2; exit 1; }; done
 KEEP="/var/lib/builtpanel/previous-release"
 install -d -m 0700 "$KEEP"
-for b in builtpanel-control-api bpctl; do [ -f /usr/local/bin/$b ] && cp -p /usr/local/bin/$b "$KEEP/$b"; done
+# This server's node binaries: replaced only where they are installed and the release has them.
+NODE_BINS=""
+for b in builtpanel-priv-helper builtpanel-root-auth builtpanel-agent; do
+    [ -f "/usr/local/bin/$b" ] && [ -x "$BIN_DIR/$b" ] && NODE_BINS="$NODE_BINS $b"
+done
+# Their services, in the order they start (the helpers before the agent that uses them).
+node_units() {
+    for u in builtpanel-priv-helper builtpanel-root-auth builtpanel-agent; do
+        systemctl is-enabled --quiet "$u" 2> /dev/null && echo "$u"
+    done
+}
+restart_nodes() {
+    local u ok=0
+    for u in $(node_units); do
+        systemctl restart "$u" || ok=1
+    done
+    sleep 3
+    for u in $(node_units); do
+        systemctl is-active --quiet "$u" || { echo "deploy.sh: $u did not start" >&2; ok=1; }
+    done
+    return $ok
+}
+for b in builtpanel-control-api bpctl $NODE_BINS; do [ -f /usr/local/bin/$b ] && cp -p /usr/local/bin/$b "$KEEP/$b"; done
 ready() { for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8080/api/v1/public/ready > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 
 echo "==> installing the new binaries"
-for b in builtpanel-control-api bpctl; do install -m 0755 -o root -g root "$BIN_DIR/$b" "/usr/local/bin/$b.new" && mv -f "/usr/local/bin/$b.new" "/usr/local/bin/$b"; done
+for b in builtpanel-control-api bpctl $NODE_BINS; do install -m 0755 -o root -g root "$BIN_DIR/$b" "/usr/local/bin/$b.new" && mv -f "/usr/local/bin/$b.new" "/usr/local/bin/$b"; done
 # The web interface, when the server has one (it was installed with one) and the release brings it.
 WEB_ROOT=/usr/share/builtpanel/web
 if [ -n "$WEB_DIR" ] && [ -d "$WEB_ROOT" ]; then
@@ -46,15 +70,21 @@ runuser -u builtpanel -- env BUILTPANEL_CONFIG=/etc/builtpanel/control.toml /usr
 echo "==> restarting the control plane"
 systemctl restart builtpanel-control-api
 if ready; then
-    rm -rf "$WEB_ROOT/client.old" "$WEB_ROOT/admin.old"
-    echo "==> the new version is up"
-    exit 0
+    if [ -n "$NODE_BINS" ]; then echo "==> restarting this server's node services:$NODE_BINS"; fi
+    if [ -z "$NODE_BINS" ] || restart_nodes; then
+        rm -rf "$WEB_ROOT/client.old" "$WEB_ROOT/admin.old"
+        echo "==> the new version is up"
+        exit 0
+    fi
+    echo "deploy.sh: a node service did not start on the new version; putting the old one back" >&2
+else
+    echo "deploy.sh: the new version did not become ready; putting the old one back" >&2
 fi
-echo "deploy.sh: the new version did not become ready; putting the old one back" >&2
 for app in client admin; do
     [ -d "$WEB_ROOT/$app.old" ] && { rm -rf "$WEB_ROOT/$app"; mv "$WEB_ROOT/$app.old" "$WEB_ROOT/$app"; }
 done
-for b in builtpanel-control-api bpctl; do [ -f "$KEEP/$b" ] && install -m 0755 "$KEEP/$b" "/usr/local/bin/$b"; done
+for b in builtpanel-control-api bpctl $NODE_BINS; do [ -f "$KEEP/$b" ] && install -m 0755 "$KEEP/$b" "/usr/local/bin/$b"; done
 systemctl restart builtpanel-control-api
+[ -z "$NODE_BINS" ] || restart_nodes || true
 ready && echo "deploy.sh: the old version is running again" >&2 || echo "deploy.sh: the old version does not answer either: journalctl -u builtpanel-control-api" >&2
 exit 1

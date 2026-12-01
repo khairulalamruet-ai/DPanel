@@ -522,11 +522,27 @@ impl Run<'_> {
                 if let Some(plan) = self.account_plan().await? {
                     body["plan_id"] = json!(plan);
                 }
-                let answer = self
+                let mut answer = self
                     .state
                     .loopback
-                    .call(&who, "POST", "/api/v1/admin/users", Some(body))
+                    .call(&who, "POST", "/api/v1/admin/users", Some(body.clone()))
                     .await?;
+                // The address belongs to another account here (one being deleted, too): the
+                // account is made with a stand-in address, to be set by its owner.
+                if code_of(&answer) == "email_taken" {
+                    body["email"] = json!(format!("{username}@import.invalid"));
+                    answer = self
+                        .state
+                        .loopback
+                        .call(&who, "POST", "/api/v1/admin/users", Some(body))
+                        .await?;
+                    if answer.0 == StatusCode::CREATED {
+                        self.log(format!(
+                            "The address {email} is already used here: the account got {username}@import.invalid; set its real address."
+                        ))
+                        .await;
+                    }
+                }
                 let _ = self
                     .state
                     .sessions
