@@ -14,11 +14,15 @@ export const IMPORT_SOURCES = [
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
 
 /** The ones that can be imported from today. */
-export const READY_SOURCES: ImportSource[] = ["webuzo"];
+export const READY_SOURCES: ImportSource[] = ["webuzo", "cpanel"];
+
+/** The panels whose servers are scanned over SSH. */
+export type ScanPanel = "webuzo" | "cpanel";
 
 export interface WebuzoServer {
   host: string;
   ssh_port: number;
+  ssh_user?: string;
   password: string;
   host_key_sha256?: string;
 }
@@ -70,16 +74,17 @@ export interface Transfer {
   updated_at: string;
 }
 
-export function scanWebuzo(server: WebuzoServer): Promise<WebuzoScan> {
-  return apiFetch("/api/v1/admin/migration/webuzo/scan", { method: "POST", body: JSON.stringify(server) });
+export function scanServer(panel: ScanPanel, server: WebuzoServer): Promise<WebuzoScan> {
+  return apiFetch(`/api/v1/admin/migration/${panel}/scan`, { method: "POST", body: JSON.stringify(server) });
 }
 
-export function importFromWebuzo(
+export function importFromServer(
+  panel: ScanPanel,
   server: WebuzoServer & { host_key_sha256: string },
   accounts: WebuzoPick[],
   onConflict: "fail" | "rename" | "skip",
 ): Promise<Transfer[]> {
-  return apiFetch("/api/v1/admin/migration/webuzo/import", {
+  return apiFetch(`/api/v1/admin/migration/${panel}/import`, {
     method: "POST",
     body: JSON.stringify({ ...server, accounts, on_conflict: onConflict, dry_run: false }),
   });
@@ -96,4 +101,53 @@ export async function deleteTransfer(id: string): Promise<void> {
 
 export async function cancelTransfer(id: string): Promise<void> {
   await apiFetch(`/api/v1/admin/migration/transfers/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
+export interface PlanChoice {
+  id: string;
+  name: string;
+}
+
+export async function listPlans(): Promise<PlanChoice[]> {
+  const res = await apiFetch<{ items: PlanChoice[] }>("/api/v1/admin/plans");
+  return (res.items ?? []).map((p) => ({ id: p.id, name: p.name }));
+}
+
+/** "Create user with": the backup's plan (by name), a plan here, or the default plan. */
+export type PlanMode = "backup" | "existing" | "default";
+
+export const planFields = (mode: PlanMode, planId: string) => ({
+  account_plan_by_name: mode === "backup",
+  account_plan_id: mode === "existing" && planId ? planId : undefined,
+});
+
+export function importWithAccountLogin(body: {
+  host: string;
+  port?: number;
+  username: string;
+  password: string;
+  insecure_tls: boolean;
+  tenant_username?: string;
+  account_plan_by_name: boolean;
+  account_plan_id?: string;
+  on_conflict: "fail" | "rename" | "skip";
+}): Promise<Transfer> {
+  return apiFetch("/api/v1/admin/migration/cpanel/user-import", {
+    method: "POST",
+    body: JSON.stringify({ ...body, dry_run: false }),
+  });
+}
+
+export function importBackupFile(body: {
+  backup_file: string;
+  tenant_username: string;
+  target_domain: string;
+  account_plan_by_name: boolean;
+  account_plan_id?: string;
+  on_conflict: "fail" | "rename" | "skip";
+}): Promise<Transfer> {
+  return apiFetch("/api/v1/admin/migration/transfers", {
+    method: "POST",
+    body: JSON.stringify({ ...body, source_type: "cpanel", dry_run: false }),
+  });
 }

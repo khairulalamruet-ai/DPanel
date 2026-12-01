@@ -1095,6 +1095,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/migration/cpanel/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import accounts from a cPanel server (`pkgacct` over SSH): one transfer each, done one after the
+         *     other. Each account gets the plan here named like its cPanel package, when there is one.
+         */
+        post: operations["importFromCpanel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/migration/cpanel/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a cPanel server (Import multiple users): show its host key, then (once it is confirmed)
+         *     list its accounts. The login must be root (WHM's `root`).
+         */
+        post: operations["scanCpanelServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/migration/cpanel/user-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an import with the account's own cPanel login: the account's main domain is read at
+         *     once (so a wrong login fails here), then the backup is made, fetched and imported in the
+         *     background.
+         */
+        post: operations["importCpanelAccountWithItsLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/migration/transfers": {
         parameters: {
             query?: never;
@@ -7347,6 +7408,41 @@ export interface components {
             /** @description `pending`, `ready`, `failed` or `removing`. */
             status: string;
         };
+        /** @description An import with the account's own cPanel login. */
+        CpanelUserImport: {
+            /** @description Use the plan here named like its cPanel package, when there is one. */
+            account_plan_by_name?: boolean;
+            /**
+             * Format: uuid
+             * @description The plan the account gets here.
+             */
+            account_plan_id?: string | null;
+            /** @description Only plan (default `false`). */
+            dry_run?: boolean;
+            /** @description The cPanel server's host name or address. */
+            host: string;
+            /**
+             * @description Do not check the server's certificate (a self-signed one). The password is then sent to
+             *     whoever answers at that address.
+             */
+            insecure_tls?: boolean;
+            /** @description `fail` (default), `rename` or `skip`. */
+            on_conflict?: string | null;
+            /**
+             * Format: password
+             * @description Its password. Kept in memory while the backup is made and fetched, nowhere else.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description cPanel's HTTPS port (default 2083).
+             */
+            port?: number | null;
+            /** @description The account's name here (default: the same). */
+            tenant_username?: string | null;
+            /** @description The cPanel account's user name. */
+            username: string;
+        };
         /** @description New administrator. */
         CreateAdministrator: {
             /** @description Contact email address. */
@@ -7544,6 +7640,16 @@ export interface components {
          *     used for that one connection and is kept nowhere.
          */
         CreateTransfer: {
+            /**
+             * @description Use the plan here named like the account's plan in the backup, when there is one ("Create
+             *     with the backup's plan"); otherwise, and without either, the default plan.
+             */
+            account_plan_by_name?: boolean;
+            /**
+             * Format: uuid
+             * @description The plan the imported account gets ("Existing plan").
+             */
+            account_plan_id?: string | null;
             /** @description `password` or `ssh_key`. */
             auth_method?: string | null;
             /** @description The backup's file name in the import folder (not with `remote_host`). */
@@ -10180,6 +10286,99 @@ export interface components {
              * @example not_found
              */
             kind: string;
+        };
+        /** @description An account on the old server. */
+        PanelAccount: {
+            /**
+             * Format: int64
+             * @description When it was made (Unix seconds).
+             */
+            created?: number | null;
+            /** @description Its main domain. */
+            domain?: string | null;
+            /**
+             * Format: int32
+             * @description How many domains it has.
+             */
+            domains: number;
+            /** @description Its contact address. */
+            email?: string | null;
+            /** @description Whether an account of that name is already on this panel. */
+            exists_here: boolean;
+            /** @description The reseller or admin that owns it. */
+            owner?: string | null;
+            /** @description Its plan there. */
+            plan?: string | null;
+            /** @description The account's name there. */
+            username: string;
+        };
+        /** @description An import from another panel's server. */
+        PanelImport: {
+            /** @description The accounts. */
+            accounts: components["schemas"]["PanelPick"][];
+            /** @description Only plan (default `false`: the accounts are imported). */
+            dry_run?: boolean;
+            /** @description Host name or address. */
+            host: string;
+            /** @description The host key fingerprint the scan showed. */
+            host_key_sha256: string;
+            /** @description `fail` (default), `rename` or `skip`. */
+            on_conflict?: string | null;
+            /**
+             * Format: password
+             * @description The root password. Kept in memory until the accounts are fetched, nowhere else.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description SSH port (default 22).
+             */
+            ssh_port?: number | null;
+            /** @description The login (default `root`). */
+            ssh_user?: string | null;
+        };
+        /** @description One account to import. */
+        PanelPick: {
+            /** @description Its main domain here (normally the one it has there). */
+            target_domain: string;
+            /** @description Its name here (default: the same). */
+            tenant_username?: string | null;
+            /** @description The account's name there. */
+            username: string;
+        };
+        /** @description What a scan found. */
+        PanelScan: {
+            /** @description The accounts (empty when not confirmed). */
+            accounts: components["schemas"]["PanelAccount"][];
+            /**
+             * @description `false` when no fingerprint was given: the key is shown to be confirmed and nothing was
+             *     sent to the server.
+             */
+            confirmed: boolean;
+            /** @description The server's host key fingerprint. */
+            host_key: string;
+        };
+        /** @description A server and how to log in to it. */
+        PanelServer: {
+            /** @description Host name or address. */
+            host: string;
+            /**
+             * @description The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
+             *     the answer names the key the server showed, to be confirmed.
+             */
+            host_key_sha256?: string | null;
+            /**
+             * Format: password
+             * @description The password. Used for this request only and kept nowhere.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description SSH port (default 22).
+             */
+            ssh_port?: number | null;
+            /** @description The login (default `root`; the export needs root). */
+            ssh_user?: string | null;
         };
         /** @description One stored part of a backup. */
         PartView: {
@@ -13102,95 +13301,6 @@ export interface components {
              * @example https://webmail.example.com/?_dhsignon=...
              */
             url: string;
-        };
-        /** @description An account on the Webuzo server. */
-        WebuzoAccount: {
-            /**
-             * Format: int64
-             * @description When it was made (Unix seconds).
-             */
-            created?: number | null;
-            /** @description Its main domain. */
-            domain?: string | null;
-            /**
-             * Format: int32
-             * @description How many domains it has.
-             */
-            domains: number;
-            /** @description Its contact address. */
-            email?: string | null;
-            /** @description Whether an account of that name is already on this panel. */
-            exists_here: boolean;
-            /** @description The reseller or admin that owns it. */
-            owner?: string | null;
-            /** @description Its plan on Webuzo. */
-            plan?: string | null;
-            /** @description The account's name on Webuzo. */
-            username: string;
-        };
-        /** @description An import from a Webuzo server. */
-        WebuzoImport: {
-            /** @description The accounts. */
-            accounts: components["schemas"]["WebuzoPick"][];
-            /** @description Only plan (default `false`: the accounts are imported). */
-            dry_run?: boolean;
-            /** @description Host name or address. */
-            host: string;
-            /** @description The host key fingerprint the scan showed. */
-            host_key_sha256: string;
-            /** @description `fail` (default), `rename` or `skip`. */
-            on_conflict?: string | null;
-            /**
-             * Format: password
-             * @description The root password. Kept in memory until the accounts are fetched, nowhere else.
-             */
-            password: string;
-            /**
-             * Format: int32
-             * @description SSH port (default 22).
-             */
-            ssh_port?: number | null;
-        };
-        /** @description One account to import. */
-        WebuzoPick: {
-            /** @description Its main domain here (normally the one it has on Webuzo). */
-            target_domain: string;
-            /** @description Its name here (default: the same). */
-            tenant_username?: string | null;
-            /** @description The account's name on Webuzo. */
-            username: string;
-        };
-        /** @description What a scan found. */
-        WebuzoScan: {
-            /** @description The accounts (empty when not confirmed). */
-            accounts: components["schemas"]["WebuzoAccount"][];
-            /**
-             * @description `false` when no fingerprint was given: the key is shown to be confirmed and nothing was
-             *     sent to the server.
-             */
-            confirmed: boolean;
-            /** @description The server's host key fingerprint. */
-            host_key: string;
-        };
-        /** @description A Webuzo server and how to log in to it (as `root`). */
-        WebuzoServer: {
-            /** @description Host name or address. */
-            host: string;
-            /**
-             * @description The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
-             *     the answer names the key the server showed, to be confirmed.
-             */
-            host_key_sha256?: string | null;
-            /**
-             * Format: password
-             * @description The root password. Used for this request only and kept nowhere.
-             */
-            password: string;
-            /**
-             * Format: int32
-             * @description SSH port (default 22).
-             */
-            ssh_port?: number | null;
         };
         /** @description The answer of a WordPress action. */
         WpAnswer: {
@@ -17439,6 +17549,132 @@ export interface operations {
             };
         };
     };
+    importFromCpanel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelImport"];
+            };
+        };
+        responses: {
+            /** @description The transfers, waiting their turn */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"][];
+                };
+            };
+            /** @description `import_unavailable`: this panel cannot run imports */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    scanCpanelServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelServer"];
+            };
+        };
+        responses: {
+            /** @description The host key, and the accounts once it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelScan"];
+                };
+            };
+            /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_cpanel` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importCpanelAccountWithItsLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CpanelUserImport"];
+            };
+        };
+        responses: {
+            /** @description The transfer, under way */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"];
+                };
+            };
+            /** @description `login_refused`, `certificate_not_trusted`, `server_unreachable` or `import_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listMigrationTransfers: {
         parameters: {
             query?: never;
@@ -17672,7 +17908,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WebuzoImport"];
+                "application/json": components["schemas"]["PanelImport"];
             };
         };
         responses: {
@@ -17714,7 +17950,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WebuzoServer"];
+                "application/json": components["schemas"]["PanelServer"];
             };
         };
         responses: {
@@ -17724,7 +17960,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WebuzoScan"];
+                    "application/json": components["schemas"]["PanelScan"];
                 };
             };
             /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_webuzo` */

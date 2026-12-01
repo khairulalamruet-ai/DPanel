@@ -3953,7 +3953,6 @@
     "subtitle": "Bring accounts over from a {{name}} server: files, databases, domains, DNS and cron jobs.",
     "coming": "Importing from {{name}} is coming next. Webuzo works today.",
     "tabImport": "Import {{name}}",
-    "tabLogs": "Logs",
     "server": "Remote server",
     "host": "Server IP",
     "password": "Server root password (remote)",
@@ -3968,7 +3967,7 @@
     "hostKeyHelp": "This is the SSH host key the server showed. Check that it is your server's key (on the server: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub), then trust it to log in.",
     "trust": "Trust this key and scan",
     "accounts": "Accounts on the server ({{count}})",
-    "noAccounts": "There are no Webuzo accounts on this server.",
+    "noAccounts": "There are no {{name}} accounts on this server.",
     "all": "Choose all",
     "user": "User",
     "domain": "Domain",
@@ -3994,6 +3993,45 @@
       "completed": "Completed",
       "failed": "Failed",
       "cancelled": "Cancelled"
-    }
+    },
+    "tabMultiple": "Import multiple users",
+    "tab": {
+      "enduser": "Import with enduser credentials",
+      "backup": "Import from backup",
+      "live": "Disable Live Transfer",
+      "logs": "Logs"
+    },
+    "cpanelHost": "cPanel server address",
+    "whmUser": "WHM user name",
+    "whmUserHelp": "root: pkgacct and the account list need it.",
+    "liveTransfer": "Live transfer",
+    "liveTransferOption": "Enable live transfer (zero-downtime migration)",
+    "liveTransferLater": "Not available yet: the account is copied once.",
+    "importIps": "Import IPs",
+    "importIpsOption": "Import the server's IPs (as inactive)",
+    "importIpsLater": "Not available yet.",
+    "scanCpanel": "Scan cPanel server",
+    "noteCpanel": "The panel logs in to the cPanel server as root over SSH, packs each chosen account with pkgacct and brings it here. Each account gets the plan here with its cPanel package's name, or the default plan.",
+    "whatComesCpanel": "Files, MySQL and PostgreSQL databases, database users, domains, DNS zones and cron jobs come over. Mailboxes are listed but not imported yet.",
+    "createWith": "Create user with:",
+    "planMode": {
+      "backup": "The backup's plan (a plan here with the same name)",
+      "existing": "Existing plan",
+      "default": "No plan (the default plan)"
+    },
+    "choosePlan": "Choose a plan",
+    "needAccount": "Give the server, the user name and the password.",
+    "cpanelHostRequired": "cPanel server address (required)",
+    "userNameRequired": "User name (required)",
+    "accountPassword": "Password",
+    "selfSigned": "The server's certificate is self-signed (do not check it)",
+    "selfSignedHelp": "Only when you trust the network between the servers: the password is sent to whoever answers.",
+    "startImport": "Start import",
+    "enduserNote": "No root needed: the panel logs in to the account's cPanel (port 2083), has cPanel make a full backup, downloads it, removes it from the server and imports it.",
+    "needBackup": "Give the backup file, the account name and the domain.",
+    "backupFile": "cPanel backup file",
+    "backupFileHelp": "The file's name in the panel's import folder (/var/lib/builtpanel/spool/imports/migration): a cpmove or full backup.",
+    "liveHelp": "Live transfer keeps the old account serving until the move is done. It is not available yet, so there is nothing to disable.",
+    "noLive": "No active live transfers found."
   }
 }

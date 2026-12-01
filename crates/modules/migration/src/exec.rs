@@ -519,6 +519,9 @@ impl Run<'_> {
                 {
                     body["locale"] = json!(locale);
                 }
+                if let Some(plan) = self.account_plan().await? {
+                    body["plan_id"] = json!(plan);
+                }
                 let answer = self
                     .state
                     .loopback
@@ -564,6 +567,25 @@ impl Run<'_> {
             "The account has no password anyone knows: its owner uses \"forgot password\"."
                 .to_owned(),
         ))
+    }
+
+    /// The plan the new account gets: the one chosen, or the plan here named like the old one (when
+    /// asked for and there is one), or none (the default plan).
+    async fn account_plan(&self) -> Result<Option<Uuid>, String> {
+        if let Some(id) = self.transfer.account_plan_id {
+            return Ok(Some(id));
+        }
+        if !self.transfer.account_plan_by_name {
+            return Ok(None);
+        }
+        let Some(name) = self.model().account.plan.as_deref().and_then(plan_name) else {
+            return Ok(None);
+        };
+        sqlx::query_scalar("SELECT id FROM plans WHERE name = $1")
+            .bind(&name)
+            .fetch_optional(&self.state.db)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn domain_id(&self, fqdn: &str) -> Result<Option<Uuid>, String> {
@@ -1060,6 +1082,20 @@ impl Run<'_> {
     }
 }
 
+/// The name a plan of another panel would have here (`Gold Plan` is `gold_plan`), when it can have one.
+fn plan_name(old: &str) -> Option<String> {
+    let mut name: String = old
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .skip_while(|c| !c.is_ascii_lowercase())
+        .collect();
+    name.truncate(32);
+    let name = name.trim_end_matches('_').to_owned();
+    (name.len() >= 2).then_some(name)
+}
+
 /// Writes to a file and hashes what it writes.
 struct HashingWriter {
     inner: std::fs::File,
@@ -1109,4 +1145,21 @@ pub async fn end_interrupted(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::plan_name;
+
+    #[test]
+    fn old_plan_names_become_names_here() {
+        assert_eq!(plan_name("Gold Plan").as_deref(), Some("gold_plan"));
+        assert_eq!(
+            plan_name("reseller_Basic-1").as_deref(),
+            Some("reseller_basic_1")
+        );
+        assert_eq!(plan_name("1GB").as_deref(), Some("gb"));
+        assert_eq!(plan_name("default"), Some("default".to_owned()));
+        assert_eq!(plan_name("  "), None);
+    }
 }

@@ -73,7 +73,7 @@ impl russh::server::Handler for Ssh {
         let handle = session.handle();
         let content = self.content.clone();
         tokio::spawn(async move {
-            let status = if command.contains("BP-NOT-WEBUZO") {
+            let status = if command.contains("BP-NOT-PANEL") {
                 let line = r#"BP-ACCOUNT {"user":"alice","domain":"example.com","email":"a@example.org","plan":"Gold","owner":"","created":1700000000,"domains":2}"#;
                 let _ = handle.data(id, format!("{line}\n").into_bytes()).await;
                 0

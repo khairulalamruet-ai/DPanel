@@ -127,4 +127,79 @@ describe("Import menu", () => {
     expect(await screen.findByTestId("import-log-text")).toHaveTextContent("Dumping database: alice_wp");
     expect(screen.queryByText("t2")).toBeNull();
   });
+
+  it("has the cPanel tabs, scans with the WHM login and imports with the account's own login", async () => {
+    mockApiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path === "/api/v1/admin/plans") return { items: [{ id: "p1", name: "gold" }] };
+      if (path.endsWith("/cpanel/scan")) return { host_key: KEY, confirmed: false, accounts: [] };
+      if (path.endsWith("/cpanel/user-import")) return { id: "t1" };
+      if (path.endsWith("/migration/transfers")) return opts?.body ? { id: "t2" } : [];
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<ImportPage source="cpanel" />);
+    for (const tab of ["import", "enduser", "backup", "live", "logs"]) {
+      expect(screen.getByTestId(`import-tab-${tab}`)).toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "cp.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "rootpw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/cpanel/scan");
+    expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toMatchObject({ host: "cp.example.com", ssh_user: "root" });
+
+    fireEvent.click(screen.getByTestId("import-tab-enduser"));
+    fireEvent.change(screen.getByTestId("enduser-host"), { target: { value: "cp.example.com" } });
+    fireEvent.change(screen.getByTestId("enduser-user"), { target: { value: "Alice" } });
+    fireEvent.change(screen.getByTestId("enduser-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("plan-existing"));
+    await waitFor(() => expect(screen.getByTestId("plan-select")).toHaveTextContent("gold"));
+    fireEvent.change(screen.getByTestId("plan-select"), { target: { value: "p1" } });
+    fireEvent.click(screen.getByTestId("enduser-start"));
+    await waitFor(() => expect(mockApiFetch.mock.calls.some(([p]) => p.endsWith("/user-import"))).toBe(true));
+    const [, sent] = mockApiFetch.mock.calls.find(([p]) => p.endsWith("/user-import"))!;
+    expect(JSON.parse(sent.body)).toEqual({
+      host: "cp.example.com",
+      username: "alice",
+      password: "pw",
+      insecure_tls: false,
+      on_conflict: "fail",
+      account_plan_by_name: false,
+      account_plan_id: "p1",
+      dry_run: false,
+    });
+    expect(await screen.findByTestId("import-logs")).toBeInTheDocument();
+  });
+
+  it("imports a backup file with the backup's plan", async () => {
+    mockApiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path === "/api/v1/admin/plans") return { items: [] };
+      if (path.endsWith("/migration/transfers")) return opts?.body ? { id: "t2" } : [];
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<ImportPage source="cpanel" />);
+    fireEvent.click(screen.getByTestId("import-tab-backup"));
+    fireEvent.change(screen.getByTestId("backup-file"), { target: { value: "cpmove-alice.tar.gz" } });
+    fireEvent.change(screen.getByTestId("backup-user"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByTestId("backup-domain"), { target: { value: "Example.com" } });
+    fireEvent.click(screen.getByTestId("backup-start"));
+    await waitFor(() =>
+      expect(mockApiFetch.mock.calls.some(([p, o]) => p.endsWith("/migration/transfers") && o?.method === "POST")).toBe(true),
+    );
+    const [, sent] = mockApiFetch.mock.calls.find(([p, o]) => p.endsWith("/migration/transfers") && o?.method === "POST")!;
+    expect(JSON.parse(sent.body)).toEqual({
+      backup_file: "cpmove-alice.tar.gz",
+      tenant_username: "alice",
+      target_domain: "example.com",
+      on_conflict: "fail",
+      account_plan_by_name: true,
+      source_type: "cpanel",
+      dry_run: false,
+    });
+  });
+
+  it("says live transfer is not offered", () => {
+    render(<ImportPage source="cpanel" />);
+    fireEvent.click(screen.getByTestId("import-tab-live"));
+    expect(screen.getByTestId("import-live")).toHaveTextContent("importMenu.noLive");
+  });
 });

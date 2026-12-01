@@ -6011,6 +6011,177 @@
         ]
       }
     },
+    "/api/v1/admin/migration/cpanel/import": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Import accounts from a cPanel server (`pkgacct` over SSH): one transfer each, done one after the\nother. Each account gets the plan here named like its cPanel package, when there is one.",
+        "operationId": "importFromCpanel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The transfers, waiting their turn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MigrationTransferView"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_unavailable`: this panel cannot run imports",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/migration/cpanel/scan": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Scan a cPanel server (Import multiple users): show its host key, then (once it is confirmed)\nlist its accounts. The login must be root (WHM's `root`).",
+        "operationId": "scanCpanelServer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The host key, and the accounts once it is confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelScan"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`host_key_changed`, `login_refused`, `server_unreachable` or `not_cpanel`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/migration/cpanel/user-import": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Start an import with the account's own cPanel login: the account's main domain is read at\nonce (so a wrong login fails here), then the backup is made, fetched and imported in the\nbackground.",
+        "operationId": "importCpanelAccountWithItsLogin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CpanelUserImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The transfer, under way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationTransferView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`login_refused`, `certificate_not_trusted`, `server_unreachable` or `import_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/migration/transfers": {
       "get": {
         "tags": [
@@ -6328,7 +6499,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WebuzoImport"
+                "$ref": "#/components/schemas/PanelImport"
               }
             }
           },
@@ -6387,7 +6558,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WebuzoServer"
+                "$ref": "#/components/schemas/PanelServer"
               }
             }
           },
@@ -6399,7 +6570,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WebuzoScan"
+                  "$ref": "#/components/schemas/PanelScan"
                 }
               }
             }
@@ -31461,6 +31632,73 @@
           }
         }
       },
+      "CpanelUserImport": {
+        "type": "object",
+        "description": "An import with the account's own cPanel login.",
+        "required": [
+          "host",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "account_plan_by_name": {
+            "type": "boolean",
+            "description": "Use the plan here named like its cPanel package, when there is one."
+          },
+          "account_plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The plan the account gets here."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only plan (default `false`)."
+          },
+          "host": {
+            "type": "string",
+            "description": "The cPanel server's host name or address."
+          },
+          "insecure_tls": {
+            "type": "boolean",
+            "description": "Do not check the server's certificate (a self-signed one). The password is then sent to\nwhoever answers at that address."
+          },
+          "on_conflict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`fail` (default), `rename` or `skip`."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "Its password. Kept in memory while the backup is made and fetched, nowhere else."
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "cPanel's HTTPS port (default 2083).",
+            "minimum": 0
+          },
+          "tenant_username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account's name here (default: the same)."
+          },
+          "username": {
+            "type": "string",
+            "description": "The cPanel account's user name."
+          }
+        }
+      },
       "CreateAdministrator": {
         "type": "object",
         "description": "New administrator.",
@@ -31831,6 +32069,18 @@
           "target_domain"
         ],
         "properties": {
+          "account_plan_by_name": {
+            "type": "boolean",
+            "description": "Use the plan here named like the account's plan in the backup, when there is one (\"Create\nwith the backup's plan\"); otherwise, and without either, the default plan."
+          },
+          "account_plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The plan the imported account gets (\"Existing plan\")."
+          },
           "auth_method": {
             "type": [
               "string",
@@ -37010,6 +37260,219 @@
             "type": "string",
             "description": "`suspended_domain`, `suspended_account`, `not_found` or `bad_gateway`.",
             "example": "not_found"
+          }
+        }
+      },
+      "PanelAccount": {
+        "type": "object",
+        "description": "An account on the old server.",
+        "required": [
+          "username",
+          "domains",
+          "exists_here"
+        ],
+        "properties": {
+          "created": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it was made (Unix seconds)."
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its main domain."
+          },
+          "domains": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many domains it has.",
+            "minimum": 0
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its contact address."
+          },
+          "exists_here": {
+            "type": "boolean",
+            "description": "Whether an account of that name is already on this panel."
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reseller or admin that owns it."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its plan there."
+          },
+          "username": {
+            "type": "string",
+            "description": "The account's name there."
+          }
+        }
+      },
+      "PanelImport": {
+        "type": "object",
+        "description": "An import from another panel's server.",
+        "required": [
+          "host",
+          "password",
+          "host_key_sha256",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PanelPick"
+            },
+            "description": "The accounts."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only plan (default `false`: the accounts are imported)."
+          },
+          "host": {
+            "type": "string",
+            "description": "Host name or address."
+          },
+          "host_key_sha256": {
+            "type": "string",
+            "description": "The host key fingerprint the scan showed."
+          },
+          "on_conflict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`fail` (default), `rename` or `skip`."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "The root password. Kept in memory until the accounts are fetched, nowhere else."
+          },
+          "ssh_port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "SSH port (default 22).",
+            "minimum": 0
+          },
+          "ssh_user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login (default `root`)."
+          }
+        }
+      },
+      "PanelPick": {
+        "type": "object",
+        "description": "One account to import.",
+        "required": [
+          "username",
+          "target_domain"
+        ],
+        "properties": {
+          "target_domain": {
+            "type": "string",
+            "description": "Its main domain here (normally the one it has there)."
+          },
+          "tenant_username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name here (default: the same)."
+          },
+          "username": {
+            "type": "string",
+            "description": "The account's name there."
+          }
+        }
+      },
+      "PanelScan": {
+        "type": "object",
+        "description": "What a scan found.",
+        "required": [
+          "host_key",
+          "confirmed",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PanelAccount"
+            },
+            "description": "The accounts (empty when not confirmed)."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "`false` when no fingerprint was given: the key is shown to be confirmed and nothing was\nsent to the server."
+          },
+          "host_key": {
+            "type": "string",
+            "description": "The server's host key fingerprint."
+          }
+        }
+      },
+      "PanelServer": {
+        "type": "object",
+        "description": "A server and how to log in to it.",
+        "required": [
+          "host",
+          "password"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Host name or address."
+          },
+          "host_key_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:\nthe answer names the key the server showed, to be confirmed."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "The password. Used for this request only and kept nowhere."
+          },
+          "ssh_port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "SSH port (default 22).",
+            "minimum": 0
+          },
+          "ssh_user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login (default `root`; the export needs root)."
           }
         }
       },
@@ -43166,205 +43629,6 @@
             "type": "string",
             "description": "Open this address (it works once).",
             "example": "https://webmail.example.com/?_dhsignon=..."
-          }
-        }
-      },
-      "WebuzoAccount": {
-        "type": "object",
-        "description": "An account on the Webuzo server.",
-        "required": [
-          "username",
-          "domains",
-          "exists_here"
-        ],
-        "properties": {
-          "created": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "When it was made (Unix seconds)."
-          },
-          "domain": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its main domain."
-          },
-          "domains": {
-            "type": "integer",
-            "format": "int32",
-            "description": "How many domains it has.",
-            "minimum": 0
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its contact address."
-          },
-          "exists_here": {
-            "type": "boolean",
-            "description": "Whether an account of that name is already on this panel."
-          },
-          "owner": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The reseller or admin that owns it."
-          },
-          "plan": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its plan on Webuzo."
-          },
-          "username": {
-            "type": "string",
-            "description": "The account's name on Webuzo."
-          }
-        }
-      },
-      "WebuzoImport": {
-        "type": "object",
-        "description": "An import from a Webuzo server.",
-        "required": [
-          "host",
-          "password",
-          "host_key_sha256",
-          "accounts"
-        ],
-        "properties": {
-          "accounts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WebuzoPick"
-            },
-            "description": "The accounts."
-          },
-          "dry_run": {
-            "type": "boolean",
-            "description": "Only plan (default `false`: the accounts are imported)."
-          },
-          "host": {
-            "type": "string",
-            "description": "Host name or address."
-          },
-          "host_key_sha256": {
-            "type": "string",
-            "description": "The host key fingerprint the scan showed."
-          },
-          "on_conflict": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`fail` (default), `rename` or `skip`."
-          },
-          "password": {
-            "type": "string",
-            "format": "password",
-            "description": "The root password. Kept in memory until the accounts are fetched, nowhere else."
-          },
-          "ssh_port": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "SSH port (default 22).",
-            "minimum": 0
-          }
-        }
-      },
-      "WebuzoPick": {
-        "type": "object",
-        "description": "One account to import.",
-        "required": [
-          "username",
-          "target_domain"
-        ],
-        "properties": {
-          "target_domain": {
-            "type": "string",
-            "description": "Its main domain here (normally the one it has on Webuzo)."
-          },
-          "tenant_username": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its name here (default: the same)."
-          },
-          "username": {
-            "type": "string",
-            "description": "The account's name on Webuzo."
-          }
-        }
-      },
-      "WebuzoScan": {
-        "type": "object",
-        "description": "What a scan found.",
-        "required": [
-          "host_key",
-          "confirmed",
-          "accounts"
-        ],
-        "properties": {
-          "accounts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WebuzoAccount"
-            },
-            "description": "The accounts (empty when not confirmed)."
-          },
-          "confirmed": {
-            "type": "boolean",
-            "description": "`false` when no fingerprint was given: the key is shown to be confirmed and nothing was\nsent to the server."
-          },
-          "host_key": {
-            "type": "string",
-            "description": "The server's host key fingerprint."
-          }
-        }
-      },
-      "WebuzoServer": {
-        "type": "object",
-        "description": "A Webuzo server and how to log in to it (as `root`).",
-        "required": [
-          "host",
-          "password"
-        ],
-        "properties": {
-          "host": {
-            "type": "string",
-            "description": "Host name or address."
-          },
-          "host_key_sha256": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:\nthe answer names the key the server showed, to be confirmed."
-          },
-          "password": {
-            "type": "string",
-            "format": "password",
-            "description": "The root password. Used for this request only and kept nowhere."
-          },
-          "ssh_port": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "SSH port (default 22).",
-            "minimum": 0
           }
         }
       },

@@ -15,9 +15,10 @@
 
 use std::{fs::File, io::BufReader, path::PathBuf};
 
+pub mod cpanel_user;
 pub mod exec;
+pub mod panels;
 pub mod remote;
-pub mod webuzo;
 
 use axum::{
     Json, Router,
@@ -90,7 +91,8 @@ pub fn admin_router() -> Router<MigrationState> {
             "/api/v1/admin/migration/transfers/{id}/cancel",
             post(cancel),
         )
-        .merge(webuzo::routes())
+        .merge(panels::routes())
+        .merge(cpanel_user::routes())
 }
 
 fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> AppError {
@@ -510,6 +512,15 @@ fn remote_source(
     })
 }
 
+/// Whether a plan exists.
+pub(crate) async fn plan_exists(db: &PgPool, id: Uuid) -> Result<bool, AppError> {
+    sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM plans WHERE id = $1)")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .map_err(internal)
+}
+
 /// Fetches the backup of a transfer, then plans (and for a real import, runs) it.
 async fn fetch_then_start(state: MigrationState, t: Transfer, source: remote::Source) {
     let dest = state.spool_dir.join("migration").join(&t.backup_file);
@@ -645,6 +656,13 @@ pub struct CreateTransfer {
     /// server: the transfer fails and says which fingerprint the server showed.
     #[serde(default)]
     pub host_key_sha256: Option<String>,
+    /// The plan the imported account gets ("Existing plan").
+    #[serde(default)]
+    pub account_plan_id: Option<Uuid>,
+    /// Use the plan here named like the account's plan in the backup, when there is one ("Create
+    /// with the backup's plan"); otherwise, and without either, the default plan.
+    #[serde(default)]
+    pub account_plan_by_name: bool,
 }
 
 fn yes() -> bool {
@@ -711,6 +729,15 @@ pub async fn create(
             "Use fail, rename or skip.",
         ));
     }
+    if let Some(plan) = req.account_plan_id
+        && !plan_exists(&state.db, plan).await?
+    {
+        errors.push(FieldError::new(
+            "account_plan_id",
+            "unknown_plan",
+            "There is no such plan.",
+        ));
+    }
     if !errors.is_empty() {
         return Err(AppError::validation(errors));
     }
@@ -736,6 +763,8 @@ pub async fn create(
             dry_run: req.dry_run,
             on_conflict: policy,
             created_by: who.account_id(),
+            account_plan_id: req.account_plan_id,
+            account_plan_by_name: req.account_plan_by_name,
         },
     )
     .await
@@ -921,10 +950,15 @@ pub async fn remove(
 /// OpenAPI description of the module.
 #[derive(OpenApi)]
 #[openapi(
-    paths(list, show, create, retry, cancel, remove, webuzo::scan, webuzo::import),
+    paths(
+        list, show, create, retry, cancel, remove,
+        panels::webuzo_scan, panels::webuzo_import, panels::cpanel_scan, panels::cpanel_import,
+        cpanel_user::start_route
+    ),
     components(schemas(
         MigrationTransferView, StepView, CreateTransfer,
-        webuzo::WebuzoServer, webuzo::WebuzoScan, webuzo::WebuzoAccount, webuzo::WebuzoPick, webuzo::WebuzoImport
+        panels::PanelServer, panels::PanelScan, panels::PanelAccount, panels::PanelPick, panels::PanelImport,
+        cpanel_user::CpanelUserImport
     )),
     tags((name = "migration", description = "Bring an account over from another hosting panel"))
 )]

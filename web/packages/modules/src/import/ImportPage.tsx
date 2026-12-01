@@ -2,16 +2,23 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { Button, Input, useToast } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
-import { FileInput, KeyRound, RefreshCw, ScanSearch, Trash2 } from "lucide-react";
+import { FileInput, KeyRound, RefreshCw, ScanSearch, Trash2, Upload } from "lucide-react";
 import { Failed, Loading, Panel, UtilityHeader } from "../server-utilities/parts";
 import {
   IMPORT_SOURCES,
   READY_SOURCES,
   deleteTransfer,
-  importFromWebuzo,
+  importBackupFile,
+  importFromServer,
+  importWithAccountLogin,
+  listPlans,
   listTransfers,
-  scanWebuzo,
+  planFields,
+  scanServer,
   type ImportSource,
+  type PlanChoice,
+  type PlanMode,
+  type ScanPanel,
   type Transfer,
   type WebuzoScan,
 } from "./api";
@@ -35,7 +42,12 @@ const errorText = (err: unknown) => {
 /** A name that can be an account here: lower-case letters and digits, starting with a letter. */
 const hereName = (webuzo: string) => webuzo.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 32);
 
-type Tab = "import" | "logs";
+type Tab = "import" | "enduser" | "backup" | "live" | "logs";
+
+const TABS: Record<string, Tab[]> = {
+  webuzo: ["import", "live", "logs"],
+  cpanel: ["import", "enduser", "backup", "live", "logs"],
+};
 
 /** Import > Import from <panel>. */
 export function ImportPage({ source: given }: { source?: string } = {}) {
@@ -45,6 +57,15 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
   const name = NAMES[source] ?? source;
   const [tab, setTab] = useState<Tab>("import");
   const ready = READY_SOURCES.includes(source);
+  const tabs = TABS[source] ?? ["import", "logs"];
+  useEffect(() => setTab("import"), [source]);
+
+  const label = (k: Tab) =>
+    k === "import"
+      ? source === "cpanel"
+        ? t("importMenu.tabMultiple")
+        : t("importMenu.tabImport", { name })
+      : t(`importMenu.tab.${k}`);
 
   return (
     <div className="space-y-6">
@@ -59,8 +80,8 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
         </div>
       ) : (
         <>
-          <div className="flex gap-1 border-b" role="tablist">
-            {(["import", "logs"] as Tab[]).map((k) => (
+          <div className="flex flex-wrap gap-1 border-b" role="tablist">
+            {tabs.map((k) => (
               <button
                 key={k}
                 role="tab"
@@ -71,21 +92,26 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
                 }`}
                 data-testid={`import-tab-${k}`}
               >
-                {k === "import" ? t("importMenu.tabImport", { name }) : t("importMenu.tabLogs")}
+                {label(k)}
               </button>
             ))}
           </div>
-          {tab === "import" ? <WebuzoForm onStarted={() => setTab("logs")} /> : <TransferLogs source={source} />}
+          {tab === "import" && <ServerForm key={source} panel={source as ScanPanel} onStarted={() => setTab("logs")} />}
+          {tab === "enduser" && <AccountLoginForm onStarted={() => setTab("logs")} />}
+          {tab === "backup" && <BackupFileForm onStarted={() => setTab("logs")} />}
+          {tab === "live" && <LiveTransfers />}
+          {tab === "logs" && <TransferLogs source={source} />}
         </>
       )}
     </div>
   );
 }
 
-function WebuzoForm({ onStarted }: { onStarted: () => void }) {
+function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [host, setHost] = useState("");
+  const [user, setUser] = useState("root");
   const [password, setPassword] = useState("");
   const [port, setPort] = useState("22");
   const [scan, setScan] = useState<WebuzoScan | null>(null);
@@ -95,7 +121,12 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
   const [names, setNames] = useState<Record<string, string>>({});
   const [onConflict, setOnConflict] = useState<"fail" | "rename" | "skip">("fail");
 
-  const server = () => ({ host: host.trim(), ssh_port: Number(port) || 22, password });
+  const server = () => ({
+    host: host.trim(),
+    ssh_port: Number(port) || 22,
+    ...(panel === "cpanel" ? { ssh_user: user.trim() || "root" } : {}),
+    password,
+  });
 
   const run = async (hostKey?: string) => {
     if (!host.trim() || !password) {
@@ -105,7 +136,7 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await scanWebuzo({ ...server(), host_key_sha256: hostKey });
+      const res = await scanServer(panel, { ...server(), host_key_sha256: hostKey });
       setScan(res);
       if (res.confirmed) {
         setChosen({});
@@ -119,7 +150,7 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
   };
 
   // A new address or port means another server: its key must be confirmed again.
-  useEffect(() => setScan(null), [host, port]);
+  useEffect(() => setScan(null), [host, port, user]);
 
   const picked = useMemo(
     () => (scan?.accounts ?? []).filter((a) => chosen[a.username] && a.domain),
@@ -130,7 +161,8 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
     if (!scan || picked.length === 0) return;
     setBusy(true);
     try {
-      await importFromWebuzo(
+      await importFromServer(
+        panel,
         { ...server(), host_key_sha256: scan.host_key },
         picked.map((a) => ({
           username: a.username,
@@ -158,9 +190,16 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
       <Panel title={t("importMenu.server")}>
         <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-1.5 text-sm">
-            <span className="font-medium">{t("importMenu.host")}</span>
+            <span className="font-medium">{panel === "cpanel" ? t("importMenu.cpanelHost") : t("importMenu.host")}</span>
             <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="203.0.113.10" data-testid="webuzo-host" />
           </label>
+          {panel === "cpanel" && (
+            <label className="space-y-1.5 text-sm">
+              <span className="font-medium">{t("importMenu.whmUser")}</span>
+              <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="cpanel-user" />
+              <span className="block text-xs text-muted-foreground">{t("importMenu.whmUserHelp")}</span>
+            </label>
+          )}
           <label className="space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.password")}</span>
             <Input
@@ -180,14 +219,32 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
             <span className="font-medium">{t("importMenu.port")}</span>
             <Input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} data-testid="webuzo-port" />
           </label>
+          <div className="space-y-1.5 text-sm">
+            <span className="font-medium">{t("importMenu.liveTransfer")}</span>
+            <label className="flex items-center gap-2 text-muted-foreground">
+              <input type="checkbox" disabled /> {t("importMenu.liveTransferOption")}
+            </label>
+            <span className="block text-xs text-muted-foreground">{t("importMenu.liveTransferLater")}</span>
+          </div>
+          {panel === "cpanel" && (
+            <div className="space-y-1.5 text-sm">
+              <span className="font-medium">{t("importMenu.importIps")}</span>
+              <label className="flex items-center gap-2 text-muted-foreground">
+                <input type="checkbox" disabled /> {t("importMenu.importIpsOption")}
+              </label>
+              <span className="block text-xs text-muted-foreground">{t("importMenu.importIpsLater")}</span>
+            </div>
+          )}
         </div>
         <div className="mt-5 flex justify-center">
           <Button onClick={() => void run()} disabled={busy} data-testid="webuzo-scan">
             <ScanSearch className="mr-1.5 h-4 w-4" />
-            {t("importMenu.scan")}
+            {panel === "cpanel" ? t("importMenu.scanCpanel") : t("importMenu.scan")}
           </Button>
         </div>
-        <p className="mt-4 text-center text-sm text-muted-foreground">{t("importMenu.note")}</p>
+        <p className="mt-4 text-center text-sm text-muted-foreground">
+          {panel === "cpanel" ? t("importMenu.noteCpanel") : t("importMenu.note")}
+        </p>
       </Panel>
 
       {error && <Failed message={error} />}
@@ -208,7 +265,7 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
       {scan?.confirmed && (
         <Panel title={t("importMenu.accounts", { count: all.length })} testId="webuzo-accounts">
           {all.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("importMenu.noAccounts")}</p>
+            <p className="text-sm text-muted-foreground">{t("importMenu.noAccounts", { name: NAMES[panel] })}</p>
           ) : (
             <>
               <div className="overflow-x-auto">
@@ -288,12 +345,214 @@ function WebuzoForm({ onStarted }: { onStarted: () => void }) {
                   {t("importMenu.importChosen", { count: picked.length })}
                 </Button>
               </div>
-              <p className="mt-3 text-center text-xs text-muted-foreground">{t("importMenu.whatComes")}</p>
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                {panel === "cpanel" ? t("importMenu.whatComesCpanel") : t("importMenu.whatComes")}
+              </p>
             </>
           )}
         </Panel>
       )}
     </div>
+  );
+}
+
+/** "Create user with": the backup's plan, a plan here, or the default plan. */
+function PlanPicker({
+  mode,
+  onMode,
+  planId,
+  onPlan,
+}: {
+  mode: PlanMode;
+  onMode: (m: PlanMode) => void;
+  planId: string;
+  onPlan: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [plans, setPlans] = useState<PlanChoice[]>([]);
+  useEffect(() => {
+    listPlans()
+      .then(setPlans)
+      .catch(() => setPlans([]));
+  }, []);
+  return (
+    <fieldset className="space-y-2 text-sm">
+      <legend className="mb-1 font-medium">{t("importMenu.createWith")}</legend>
+      {(["backup", "existing", "default"] as PlanMode[]).map((m) => (
+        <label key={m} className="flex items-center gap-2">
+          <input type="radio" name="plan-mode" checked={mode === m} onChange={() => onMode(m)} data-testid={`plan-${m}`} />
+          {t(`importMenu.planMode.${m}`)}
+        </label>
+      ))}
+      {mode === "existing" && (
+        <select
+          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+          value={planId}
+          onChange={(e) => onPlan(e.target.value)}
+          data-testid="plan-select"
+        >
+          <option value="">{t("importMenu.choosePlan")}</option>
+          {plans.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </fieldset>
+  );
+}
+
+/** Import from cPanel > Import with enduser credentials. */
+function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const [host, setHost] = useState("");
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [selfSigned, setSelfSigned] = useState(false);
+  const [mode, setMode] = useState<PlanMode>("backup");
+  const [planId, setPlanId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    if (!host.trim() || !user.trim() || !password) {
+      toast({ title: t("common.error"), description: t("importMenu.needAccount"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await importWithAccountLogin({
+        host: host.trim(),
+        username: user.trim().toLowerCase(),
+        password,
+        insecure_tls: selfSigned,
+        on_conflict: "fail",
+        ...planFields(mode, planId),
+      });
+      toast({ title: t("common.success"), description: t("importMenu.started", { count: 1 }) });
+      setPassword("");
+      onStarted();
+    } catch (err) {
+      toast({ title: t("common.error"), description: errorText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title={t("importMenu.tab.enduser")} testId="cpanel-enduser">
+      <div className="grid gap-4 md:grid-cols-2">
+        <label className="space-y-1.5 text-sm">
+          <span className="font-medium">{t("importMenu.cpanelHostRequired")}</span>
+          <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="server.example.com" data-testid="enduser-host" />
+        </label>
+        <label className="space-y-1.5 text-sm">
+          <span className="font-medium">{t("importMenu.userNameRequired")}</span>
+          <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="enduser-user" />
+        </label>
+        <label className="space-y-1.5 text-sm">
+          <span className="font-medium">{t("importMenu.accountPassword")}</span>
+          <Input
+            type="password"
+            autoComplete="off"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            data-testid="enduser-password"
+          />
+          <span className="block text-xs text-muted-foreground">{t("importMenu.passwordHelp")}</span>
+        </label>
+        <PlanPicker mode={mode} onMode={setMode} planId={planId} onPlan={setPlanId} />
+        <label className="flex items-start gap-2 text-sm md:col-span-2">
+          <input type="checkbox" checked={selfSigned} onChange={(e) => setSelfSigned(e.target.checked)} className="mt-0.5" />
+          <span>
+            {t("importMenu.selfSigned")}
+            <span className="block text-xs text-muted-foreground">{t("importMenu.selfSignedHelp")}</span>
+          </span>
+        </label>
+      </div>
+      <div className="mt-5 flex justify-center">
+        <Button onClick={() => void start()} disabled={busy} data-testid="enduser-start">
+          {t("importMenu.startImport")}
+        </Button>
+      </div>
+      <p className="mt-4 text-center text-sm text-muted-foreground">{t("importMenu.enduserNote")}</p>
+    </Panel>
+  );
+}
+
+/** Import from cPanel > Import from backup: a cpmove or full backup in the panel's import folder. */
+function BackupFileForm({ onStarted }: { onStarted: () => void }) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const [file, setFile] = useState("");
+  const [user, setUser] = useState("");
+  const [domain, setDomain] = useState("");
+  const [mode, setMode] = useState<PlanMode>("backup");
+  const [planId, setPlanId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    if (!file.trim() || !user.trim() || !domain.trim()) {
+      toast({ title: t("common.error"), description: t("importMenu.needBackup"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await importBackupFile({
+        backup_file: file.trim(),
+        tenant_username: user.trim().toLowerCase(),
+        target_domain: domain.trim().toLowerCase(),
+        on_conflict: "fail",
+        ...planFields(mode, planId),
+      });
+      toast({ title: t("common.success"), description: t("importMenu.started", { count: 1 }) });
+      onStarted();
+    } catch (err) {
+      toast({ title: t("common.error"), description: errorText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title={t("importMenu.tab.backup")} testId="cpanel-backup">
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-4">
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium">{t("importMenu.backupFile")}</span>
+            <Input value={file} onChange={(e) => setFile(e.target.value)} placeholder="cpmove-alice.tar.gz" data-testid="backup-file" />
+            <span className="block text-xs text-muted-foreground">{t("importMenu.backupFileHelp")}</span>
+          </label>
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium">{t("importMenu.nameHere")}</span>
+            <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="backup-user" />
+          </label>
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium">{t("importMenu.domain")}</span>
+            <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" data-testid="backup-domain" />
+          </label>
+        </div>
+        <PlanPicker mode={mode} onMode={setMode} planId={planId} onPlan={setPlanId} />
+      </div>
+      <div className="mt-5 flex justify-center">
+        <Button onClick={() => void start()} disabled={busy} data-testid="backup-start">
+          <Upload className="mr-1.5 h-4 w-4" />
+          {t("importMenu.startImport")}
+        </Button>
+      </div>
+    </Panel>
+  );
+}
+
+/** Disable Live Transfer: there are none, as live transfer is not offered yet. */
+function LiveTransfers() {
+  const { t } = useTranslation();
+  return (
+    <Panel title={t("importMenu.tab.live")} testId="import-live">
+      <p className="text-sm text-muted-foreground">{t("importMenu.liveHelp")}</p>
+      <div className="mt-4 rounded-md border bg-muted/40 p-3 text-sm">{t("importMenu.noLive")}</div>
+    </Panel>
   );
 }
 
@@ -356,7 +615,7 @@ function TransferLogs({ source }: { source: string }) {
   const current = items.find((x) => x.id === picked) ?? null;
 
   return (
-    <Panel title={t("importMenu.tabLogs")} testId="import-logs">
+    <Panel title={t("importMenu.tab.logs")} testId="import-logs">
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("importMenu.noTransfers")}</p>
       ) : (

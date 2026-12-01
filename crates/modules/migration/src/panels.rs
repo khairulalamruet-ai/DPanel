@@ -1,18 +1,27 @@
-//! Importing accounts from a Webuzo server (Import > Import From Webuzo).
+//! Importing accounts from another panel's server over SSH (Import > Import from Webuzo, Import
+//! from cPanel > Import multiple users).
 //!
 //! | Method | Path | Needs |
 //! |---|---|---|
 //! | POST | `/api/v1/admin/migration/webuzo/scan` | `admin.migration.manage` |
 //! | POST | `/api/v1/admin/migration/webuzo/import` | `admin.migration.manage` |
+//! | POST | `/api/v1/admin/migration/cpanel/scan` | `admin.migration.manage` |
+//! | POST | `/api/v1/admin/migration/cpanel/import` | `admin.migration.manage` |
 //!
-//! The administrator gives the server's address, SSH port and root password. A scan first shows
+//! The administrator gives the server's address, SSH port, login (root) and password. A scan first shows
 //! the server's host key (nothing is sent before it is confirmed), then logs in and lists the
-//! Webuzo accounts. An import makes one transfer per chosen account; they are done one after the
-//! other in the background: the panel logs in, builds an export of the account on the server (its
-//! metadata, a dump of each database, the DNS zones, the crontab and the home folder, read from
-//! where Webuzo keeps them) and streams it here, where the usual import reads it
-//! ([`builtpanel_import::webuzo`]) and carries it out. Nothing is written on the Webuzo server
-//! except a temporary folder under `/root` that the export removes when it ends.
+//! accounts. An import makes one transfer per chosen account; they are done one after the other in
+//! the background: the panel logs in, builds an export of the account on the server and streams it
+//! here, where the usual import reads it and carries it out.
+//!
+//! - Webuzo: a script reads the account's metadata from where Webuzo keeps it, dumps each
+//!   database, copies the DNS zones and the crontab and packs the home folder
+//!   ([`builtpanel_import::webuzo`] reads it).
+//! - cPanel: `/scripts/pkgacct` makes the account's `cpmove` archive, which is streamed back
+//!   ([`builtpanel_import::cpanel`] reads it).
+//!
+//! Nothing is written on the old server except a temporary folder under `/root` that the export
+//! removes when it ends.
 //!
 //! The password lives in memory only, for as long as the accounts are being fetched; it is never
 //! stored, logged or sent anywhere but to that server.
@@ -35,12 +44,14 @@ const MAX_ACCOUNTS: usize = 200;
 /// The routes.
 pub fn routes() -> Router<MigrationState> {
     Router::new()
-        .route("/api/v1/admin/migration/webuzo/scan", post(scan))
-        .route("/api/v1/admin/migration/webuzo/import", post(import))
+        .route("/api/v1/admin/migration/webuzo/scan", post(webuzo_scan))
+        .route("/api/v1/admin/migration/webuzo/import", post(webuzo_import))
+        .route("/api/v1/admin/migration/cpanel/scan", post(cpanel_scan))
+        .route("/api/v1/admin/migration/cpanel/import", post(cpanel_import))
 }
 
-/// Lists the accounts of the Webuzo server: one `BP-ACCOUNT <json>` line each.
-const SCAN_SCRIPT: &str = r#"[ -d /var/webuzo/users ] || { echo BP-NOT-WEBUZO; exit 0; }
+/// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
+const WEBUZO_SCAN: &str = r#"[ -d /var/webuzo/users ] || { echo BP-NOT-PANEL; exit 0; }
 PHP=/usr/local/emps/bin/php
 [ -x "$PHP" ] || PHP=$(command -v php) || { echo BP-NO-PHP; exit 0; }
 "$PHP" <<'BPEOF'
@@ -63,7 +74,7 @@ BPEOF
 
 /// Exports one account (`__USER__`) as a tar.gz on standard output; says what it does on standard
 /// error, as `BP-LOG` lines. Its temporary folder is removed however it ends.
-const EXPORT_SCRIPT: &str = r#"set -u
+const WEBUZO_EXPORT: &str = r#"set -u
 U='__USER__'
 W="/var/webuzo/users/$U"
 say() { printf 'BP-LOG %s\n' "$*" >&2; }
@@ -176,7 +187,103 @@ s=$?
 say "The export is complete"
 "#;
 
-/// A Webuzo account name, as Webuzo allows them (and safe in the export script).
+/// Lists the accounts of a cPanel server (from `/var/cpanel/users`): one `BP-ACCOUNT <json>` line
+/// each. cPanel always has Perl, and JSON::PP is part of it.
+const CPANEL_SCAN: &str = r#"[ -d /var/cpanel/users ] || { echo BP-NOT-PANEL; exit 0; }
+perl -MJSON::PP -e '
+for my $f (sort glob "/var/cpanel/users/*") {
+    next unless -f $f;
+    open my $h, "<", $f or next;
+    my (%v, $n);
+    while (my $l = <$h>) {
+        chomp $l;
+        my ($k, $x) = split /=/, $l, 2;
+        next unless defined $x;
+        $v{$k} = $x;
+        $n++ if $k =~ /^DNS\d*$/;
+    }
+    (my $u = $f) =~ s{.*/}{};
+    print "BP-ACCOUNT ", JSON::PP->new->canonical->encode({
+        user => $u, domain => $v{DNS}, email => $v{CONTACTEMAIL}, plan => $v{PLAN},
+        owner => $v{OWNER}, created => $v{STARTDATE}, domains => $n || 0,
+    }), "\n";
+}'
+"#;
+
+/// Packs one cPanel account (`__USER__`) with `pkgacct` and writes the archive to standard output;
+/// what pkgacct says goes to standard error as `BP-LOG` lines. Its folder is removed however it ends.
+const CPANEL_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+[ -f "/var/cpanel/users/$U" ] || { say "ERROR: $U is not a cPanel account on this server"; exit 3; }
+[ -x /scripts/pkgacct ] || { say "ERROR: /scripts/pkgacct was not found: is this a cPanel server?"; exit 3; }
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+cd /
+say "Packaging the account with pkgacct"
+/scripts/pkgacct "$U" "$T" 2>&1 | while IFS= read -r l; do printf 'BP-LOG %s\n' "$l"; done >&2
+F=""
+for f in "$T/cpmove-$U.tar.gz" "$T"/*.tar.gz "$T"/*.tar; do
+    if [ -s "$f" ]; then F="$f"; break; fi
+done
+[ -n "$F" ] || { say "ERROR: pkgacct made no archive"; exit 6; }
+say "Streaming the archive ($(du -h "$F" | cut -f1))"
+cat "$F" || exit 7
+say "The export is complete"
+"#;
+
+/// A panel whose accounts are fetched over SSH.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    /// Webuzo.
+    Webuzo,
+    /// cPanel & WHM.
+    Cpanel,
+}
+
+impl Panel {
+    /// The transfers' `source_type`.
+    #[must_use]
+    pub const fn source_type(self) -> &'static str {
+        match self {
+            Self::Webuzo => "webuzo",
+            Self::Cpanel => "cpanel",
+        }
+    }
+
+    /// Its name for people.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Webuzo => "Webuzo",
+            Self::Cpanel => "cPanel",
+        }
+    }
+
+    const fn scan_script(self) -> &'static str {
+        match self {
+            Self::Webuzo => WEBUZO_SCAN,
+            Self::Cpanel => CPANEL_SCAN,
+        }
+    }
+
+    /// The export script for one account (only plain account names reach it).
+    fn export_script(self, user: &str) -> Option<String> {
+        let script = match self {
+            Self::Webuzo => WEBUZO_EXPORT,
+            Self::Cpanel => CPANEL_EXPORT,
+        };
+        valid_account(user).then(|| script.replace("__USER__", user))
+    }
+
+    /// Whether the plan of the old account is looked for here by name.
+    const fn plan_by_name(self) -> bool {
+        matches!(self, Self::Cpanel | Self::Webuzo)
+    }
+}
+
+/// An account name as Webuzo and cPanel allow them (and safe in the export scripts).
 fn valid_account(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
@@ -184,20 +291,18 @@ fn valid_account(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// The export script for one account.
-fn export_script(user: &str) -> Option<String> {
-    valid_account(user).then(|| EXPORT_SCRIPT.replace("__USER__", user))
-}
-
-/// A Webuzo server and how to log in to it (as `root`).
+/// A server and how to log in to it.
 #[derive(Deserialize, ToSchema)]
-pub struct WebuzoServer {
+pub struct PanelServer {
     /// Host name or address.
     pub host: String,
     /// SSH port (default 22).
     #[serde(default)]
     pub ssh_port: Option<u16>,
-    /// The root password. Used for this request only and kept nowhere.
+    /// The login (default `root`; the export needs root).
+    #[serde(default)]
+    pub ssh_user: Option<String>,
+    /// The password. Used for this request only and kept nowhere.
     #[schema(format = Password)]
     pub password: String,
     /// The host key fingerprint (`SHA256:...`) the server must show. Without it nothing is sent:
@@ -206,16 +311,16 @@ pub struct WebuzoServer {
     pub host_key_sha256: Option<String>,
 }
 
-/// An account on the Webuzo server.
+/// An account on the old server.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct WebuzoAccount {
-    /// The account's name on Webuzo.
+pub struct PanelAccount {
+    /// The account's name there.
     pub username: String,
     /// Its main domain.
     pub domain: Option<String>,
     /// Its contact address.
     pub email: Option<String>,
-    /// Its plan on Webuzo.
+    /// Its plan there.
     pub plan: Option<String>,
     /// The reseller or admin that owns it.
     pub owner: Option<String>,
@@ -229,43 +334,46 @@ pub struct WebuzoAccount {
 
 /// What a scan found.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct WebuzoScan {
+pub struct PanelScan {
     /// The server's host key fingerprint.
     pub host_key: String,
     /// `false` when no fingerprint was given: the key is shown to be confirmed and nothing was
     /// sent to the server.
     pub confirmed: bool,
     /// The accounts (empty when not confirmed).
-    pub accounts: Vec<WebuzoAccount>,
+    pub accounts: Vec<PanelAccount>,
 }
 
 /// One account to import.
 #[derive(Deserialize, ToSchema)]
-pub struct WebuzoPick {
-    /// The account's name on Webuzo.
+pub struct PanelPick {
+    /// The account's name there.
     pub username: String,
     /// Its name here (default: the same).
     #[serde(default)]
     pub tenant_username: Option<String>,
-    /// Its main domain here (normally the one it has on Webuzo).
+    /// Its main domain here (normally the one it has there).
     pub target_domain: String,
 }
 
-/// An import from a Webuzo server.
+/// An import from another panel's server.
 #[derive(Deserialize, ToSchema)]
-pub struct WebuzoImport {
+pub struct PanelImport {
     /// Host name or address.
     pub host: String,
     /// SSH port (default 22).
     #[serde(default)]
     pub ssh_port: Option<u16>,
+    /// The login (default `root`).
+    #[serde(default)]
+    pub ssh_user: Option<String>,
     /// The root password. Kept in memory until the accounts are fetched, nowhere else.
     #[schema(format = Password)]
     pub password: String,
     /// The host key fingerprint the scan showed.
     pub host_key_sha256: String,
     /// The accounts.
-    pub accounts: Vec<WebuzoPick>,
+    pub accounts: Vec<PanelPick>,
     /// `fail` (default), `rename` or `skip`.
     #[serde(default)]
     pub on_conflict: Option<String>,
@@ -278,6 +386,7 @@ pub struct WebuzoImport {
 fn server(
     host: &str,
     port: Option<u16>,
+    user: Option<&str>,
     password: &str,
     host_key: Option<&str>,
     allow_local: bool,
@@ -304,11 +413,26 @@ fn server(
             "Use a port from 1 to 65535.",
         ));
     }
+    let user = user
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .unwrap_or("root");
+    if user.len() > 64
+        || !user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        errors.push(FieldError::new(
+            "ssh_user",
+            "invalid_user",
+            "Use the login name on the server.",
+        ));
+    }
     if password.is_empty() || password.len() > 1024 {
         errors.push(FieldError::new(
             "password",
             "invalid_password",
-            "Give the server's root password.",
+            "Give the server's password.",
         ));
     }
     let host_key = host_key.map(str::trim).filter(|k| !k.is_empty());
@@ -324,7 +448,7 @@ fn server(
     errors.is_empty().then(|| remote::Source {
         host: host.to_owned(),
         port,
-        user: "root".to_owned(),
+        user: user.to_owned(),
         credential: remote::Credential::Password(SecretString::from(password.to_owned())),
         host_key: host_key.map(str::to_owned),
         path: String::new(),
@@ -346,7 +470,7 @@ fn fetch_error(e: &remote::FetchError) -> AppError {
     }
 }
 
-fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<WebuzoAccount> {
+fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<PanelAccount> {
     let v: Value = serde_json::from_str(line.strip_prefix("BP-ACCOUNT ")?).ok()?;
     let text = |k: &str| {
         v.get(k)
@@ -361,7 +485,7 @@ fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<
         Some(Value::String(s)) => s.trim().parse().ok(),
         _ => None,
     };
-    Some(WebuzoAccount {
+    Some(PanelAccount {
         exists_here: taken.contains(&username),
         domain: text("domain").map(|d| d.to_ascii_lowercase()),
         email: text("email"),
@@ -379,22 +503,51 @@ fn account_of(line: &str, taken: &std::collections::BTreeSet<String>) -> Option<
 #[utoipa::path(
     post, path = "/api/v1/admin/migration/webuzo/scan", tag = "migration",
     operation_id = "scanWebuzoServer", security(("session" = [])),
-    request_body = WebuzoServer,
+    request_body = PanelServer,
     responses(
-        (status = 200, description = "The host key, and the accounts once it is confirmed", body = WebuzoScan),
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = PanelScan),
         (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_webuzo`", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
     )
 )]
-pub async fn scan(
+pub async fn webuzo_scan(
     State(state): State<MigrationState>,
     Require(_who, _): Require<MigrationManage>,
-    Json(req): Json<WebuzoServer>,
-) -> Result<Json<WebuzoScan>, AppError> {
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Webuzo, req).await
+}
+
+/// Scan a cPanel server (Import multiple users): show its host key, then (once it is confirmed)
+/// list its accounts. The login must be root (WHM's `root`).
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/cpanel/scan", tag = "migration",
+    operation_id = "scanCpanelServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_cpanel`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn cpanel_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Cpanel, req).await
+}
+
+async fn scan(
+    state: &MigrationState,
+    panel: Panel,
+    req: PanelServer,
+) -> Result<Json<PanelScan>, AppError> {
     let mut errors = Vec::new();
     let Some(source) = server(
         &req.host,
         req.ssh_port,
+        req.ssh_user.as_deref(),
         &req.password,
         req.host_key_sha256.as_deref(),
         state.allow_local_sources,
@@ -406,7 +559,7 @@ pub async fn scan(
         let key = remote::probe_host_key(&source.host, source.port, source.allow_local)
             .await
             .map_err(|e| fetch_error(&e))?;
-        return Ok(Json(WebuzoScan {
+        return Ok(Json(PanelScan {
             host_key: key,
             confirmed: false,
             accounts: Vec::new(),
@@ -414,17 +567,23 @@ pub async fn scan(
     }
     let host_key = source.host_key.clone().unwrap_or_default();
     let mut lines = Vec::new();
-    remote::run(source, SCAN_SCRIPT, |l| {
+    remote::run(source, panel.scan_script(), |l| {
         if lines.len() < 100_000 {
             lines.push(l.to_owned());
         }
     })
     .await
     .map_err(|e| fetch_error(&e))?;
-    if lines.iter().any(|l| l == "BP-NOT-WEBUZO") {
+    if lines.iter().any(|l| l == "BP-NOT-PANEL") {
         return Err(AppError::conflict(
-            "not_webuzo",
-            "Webuzo is not installed on this server.",
+            match panel {
+                Panel::Webuzo => "not_webuzo",
+                Panel::Cpanel => "not_cpanel",
+            },
+            format!(
+                "{} is not installed on this server (or the login cannot read its accounts: use root).",
+                panel.title()
+            ),
         ));
     }
     if lines.iter().any(|l| l == "BP-NO-PHP") {
@@ -439,10 +598,10 @@ pub async fn scan(
         .usernames
         .into_iter()
         .collect();
-    let mut accounts: Vec<WebuzoAccount> =
+    let mut accounts: Vec<PanelAccount> =
         lines.iter().filter_map(|l| account_of(l, &taken)).collect();
     accounts.sort_by(|a, b| a.username.cmp(&b.username));
-    Ok(Json(WebuzoScan {
+    Ok(Json(PanelScan {
         host_key,
         confirmed: true,
         accounts,
@@ -453,17 +612,46 @@ pub async fn scan(
 #[utoipa::path(
     post, path = "/api/v1/admin/migration/webuzo/import", tag = "migration",
     operation_id = "importFromWebuzo", security(("session" = [])),
-    request_body = WebuzoImport,
+    request_body = PanelImport,
     responses(
         (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
         (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
     )
 )]
-pub async fn import(
+pub async fn webuzo_import(
     State(state): State<MigrationState>,
     Require(who, _): Require<MigrationManage>,
-    Json(req): Json<WebuzoImport>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Webuzo, &who, req).await
+}
+
+/// Import accounts from a cPanel server (`pkgacct` over SSH): one transfer each, done one after the
+/// other. Each account gets the plan here named like its cPanel package, when there is one.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/cpanel/import", tag = "migration",
+    operation_id = "importFromCpanel", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn cpanel_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Cpanel, &who, req).await
+}
+
+async fn import(
+    state: &MigrationState,
+    panel: Panel,
+    who: &builtpanel_rbac::Principal,
+    req: PanelImport,
 ) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
     let mut errors = Vec::new();
     if req.host_key_sha256.trim().is_empty() {
@@ -476,6 +664,7 @@ pub async fn import(
     let source = server(
         &req.host,
         req.ssh_port,
+        req.ssh_user.as_deref(),
         &req.password,
         Some(&req.host_key_sha256),
         state.allow_local_sources,
@@ -496,7 +685,7 @@ pub async fn import(
             errors.push(FieldError::new(
                 format!("accounts[{i}].username"),
                 "invalid_account",
-                "Not a Webuzo account name, or given twice.",
+                "Not an account name of the old panel, or given twice.",
             ));
             continue;
         }
@@ -543,12 +732,12 @@ pub async fn import(
     }
     let mut queue = Vec::new();
     let mut out = Vec::new();
-    for (webuzo_user, here, domain) in picks {
-        let file = format!("webuzo-{}.tar.gz", Uuid::new_v4().simple());
+    for (old_user, here, domain) in picks {
+        let file = format!("{}-{}.tar.gz", panel.source_type(), Uuid::new_v4().simple());
         let t = store::insert(
             &state.db,
             &NewTransfer {
-                source_type: "webuzo",
+                source_type: panel.source_type(),
                 source_host: Some(&source.host),
                 backup_file: &file,
                 tenant_username: &here,
@@ -556,6 +745,8 @@ pub async fn import(
                 dry_run: req.dry_run,
                 on_conflict: policy,
                 created_by: who.account_id(),
+                account_plan_id: None,
+                account_plan_by_name: panel.plan_by_name(),
             },
         )
         .await
@@ -579,22 +770,34 @@ pub async fn import(
             &state.db,
             t.id,
             &[format!(
-                "Admin import started: Webuzo account {webuzo_user} on {} becomes {here}.",
+                "Admin import started: {} account {old_user} on {} becomes {here}.",
+                panel.title(),
                 source.host
             )],
         )
         .await;
-        builtpanel_audit::insert(&state.db, &audit("migration.webuzo_import", &who, t.id))
-            .await
-            .map_err(internal)?;
+        builtpanel_audit::insert(
+            &state.db,
+            &audit(
+                if panel == Panel::Webuzo {
+                    "migration.webuzo_import"
+                } else {
+                    "migration.cpanel_import"
+                },
+                who,
+                t.id,
+            ),
+        )
+        .await
+        .map_err(internal)?;
         let done = store::get(&state.db, t.id)
             .await
             .map_err(internal)?
             .ok_or_else(|| AppError::not_found("transfer"))?;
         out.push(view(done));
-        queue.push((t, webuzo_user));
+        queue.push((t, old_user));
     }
-    tokio::spawn(run_queue(state.clone(), source, queue));
+    tokio::spawn(run_queue(state.clone(), panel, source, queue));
     Ok((StatusCode::CREATED, Json(out)))
 }
 
@@ -630,7 +833,12 @@ fn log_line(line: &str) -> Option<String> {
 }
 
 /// Fetches the accounts one after the other, and starts each import once it is here.
-async fn run_queue(state: MigrationState, source: remote::Source, queue: Vec<(Transfer, String)>) {
+async fn run_queue(
+    state: MigrationState,
+    panel: Panel,
+    source: remote::Source,
+    queue: Vec<(Transfer, String)>,
+) {
     let remote::Source {
         host,
         port,
@@ -650,8 +858,8 @@ async fn run_queue(state: MigrationState, source: remote::Source, queue: Vec<(Tr
             Ok(Some(now)) if now.status == "running" => {}
             _ => continue,
         }
-        let Some(script) = export_script(&account) else {
-            exec::fail_transfer(&state, &t, "not a Webuzo account name").await;
+        let Some(script) = panel.export_script(&account) else {
+            exec::fail_transfer(&state, &t, "not an account name").await;
             continue;
         };
         let _ = store::set_progress(
@@ -660,7 +868,7 @@ async fn run_queue(state: MigrationState, source: remote::Source, queue: Vec<(Tr
             &Progress {
                 status: "running",
                 progress_percent: 0,
-                current_step: "Fetching the account from the Webuzo server",
+                current_step: "Fetching the account from the old server",
                 size_bytes: None,
                 steps: &json!([]),
                 plan: None,
@@ -727,9 +935,16 @@ mod tests {
 
     #[test]
     fn only_plain_account_names_reach_the_script() {
-        assert!(export_script("alice_1").unwrap().contains("U='alice_1'"));
-        for bad in ["", "Alice", "a'b", "a b", "a;rm", "../x", &"a".repeat(33)] {
-            assert!(export_script(bad).is_none(), "{bad}");
+        for panel in [Panel::Webuzo, Panel::Cpanel] {
+            assert!(
+                panel
+                    .export_script("alice_1")
+                    .unwrap()
+                    .contains("U='alice_1'")
+            );
+            for bad in ["", "Alice", "a'b", "a b", "a;rm", "../x", &"a".repeat(33)] {
+                assert!(panel.export_script(bad).is_none(), "{bad}");
+            }
         }
     }
 

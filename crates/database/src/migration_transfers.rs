@@ -45,6 +45,10 @@ pub struct Transfer {
     pub error_message: Option<String>,
     /// Who started it.
     pub created_by: Option<Uuid>,
+    /// The plan the imported account gets (none: see `account_plan_by_name`, then the default).
+    pub account_plan_id: Option<Uuid>,
+    /// Whether the plan here with the old panel's plan name is used, when there is one.
+    pub account_plan_by_name: bool,
     /// Unix seconds.
     pub created_at: i64,
     /// Unix seconds.
@@ -53,7 +57,7 @@ pub struct Transfer {
 
 const COLUMNS: &str = "id, source_type, source_host, backup_file, tenant_username, target_domain, \
     dry_run, on_conflict, status, progress_percent, current_step, size_bytes, steps, logs, plan, \
-    error_message, created_by, \
+    error_message, created_by, account_plan_id, account_plan_by_name, \
     extract(epoch FROM created_at)::bigint AS created_at, \
     extract(epoch FROM updated_at)::bigint AS updated_at";
 
@@ -76,6 +80,8 @@ fn row(r: &PgRow) -> Result<Transfer, sqlx::Error> {
         plan: r.try_get("plan")?,
         error_message: r.try_get("error_message")?,
         created_by: r.try_get("created_by")?,
+        account_plan_id: r.try_get("account_plan_id")?,
+        account_plan_by_name: r.try_get("account_plan_by_name")?,
         created_at: r.try_get("created_at")?,
         updated_at: r.try_get("updated_at")?,
     })
@@ -100,6 +106,10 @@ pub struct NewTransfer<'a> {
     pub on_conflict: &'a str,
     /// Who.
     pub created_by: Uuid,
+    /// The plan the imported account gets.
+    pub account_plan_id: Option<Uuid>,
+    /// Use the plan here with the old panel's plan name, when there is one.
+    pub account_plan_by_name: bool,
 }
 
 /// Records a transfer (`pending`).
@@ -109,8 +119,8 @@ pub struct NewTransfer<'a> {
 pub async fn insert(pool: &PgPool, new: &NewTransfer<'_>) -> Result<Transfer, sqlx::Error> {
     let sql = format!(
         "INSERT INTO migration_transfers (source_type, source_host, backup_file, tenant_username, \
-         target_domain, dry_run, on_conflict, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {COLUMNS}"
+         target_domain, dry_run, on_conflict, created_by, account_plan_id, account_plan_by_name) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {COLUMNS}"
     );
     let r = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(new.source_type)
@@ -121,6 +131,8 @@ pub async fn insert(pool: &PgPool, new: &NewTransfer<'_>) -> Result<Transfer, sq
         .bind(new.dry_run)
         .bind(new.on_conflict)
         .bind(new.created_by)
+        .bind(new.account_plan_id)
+        .bind(new.account_plan_by_name)
         .fetch_one(pool)
         .await?;
     row(&r)

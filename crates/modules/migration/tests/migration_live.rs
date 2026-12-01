@@ -7,7 +7,7 @@ mod common;
 use std::{io::Write as _, path::PathBuf, sync::Arc};
 
 use axum::{
-    Router,
+    Json, Router,
     body::Body,
     http::{Request, StatusCode, header},
 };
@@ -454,6 +454,8 @@ async fn a_failed_import_goes_on_from_its_step_and_a_dry_run_starts_over(pool: P
             dry_run: false,
             on_conflict: "fail",
             created_by: admin,
+            account_plan_id: None,
+            account_plan_by_name: false,
         },
     )
     .await
@@ -778,4 +780,202 @@ async fn webuzo_accounts_are_scanned_and_fetched_with_the_login_kept_nowhere(poo
             .unwrap();
         assert_eq!(hits, 0, "{table} holds the password");
     }
+}
+
+/// A cPanel stand-in on plain HTTP: login, the domain, a backup that appears in the home folder.
+async fn fake_cpanel(backup: Vec<u8>) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::{
+        extract::{Form, Query},
+        http::HeaderMap,
+        response::IntoResponse,
+        routing::{get, post},
+    };
+    use std::collections::HashMap;
+    let calls: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let backup = Arc::new(backup);
+    const NAME: &str = "backup-12.2.2026_10-00-00_alice.tar.gz";
+    let authed = |h: &HeaderMap| {
+        h.get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.contains("cpsession=s3cr3t"))
+    };
+    let (c1, c2, s1, s2, b1) = (
+        calls.clone(),
+        calls.clone(),
+        started.clone(),
+        started.clone(),
+        backup.clone(),
+    );
+    let app = Router::new()
+        .route(
+            "/login/",
+            post(|Form(f): Form<HashMap<String, String>>| async move {
+                if f.get("user").map(String::as_str) == Some("alice")
+                    && f.get("pass").map(String::as_str) == Some("cp-pass")
+                {
+                    (
+                        [("set-cookie", "cpsession=s3cr3t; path=/; HttpOnly")],
+                        Json(json!({"status": 1, "security_token": "/cpsess42"})),
+                    )
+                        .into_response()
+                } else {
+                    (StatusCode::UNAUTHORIZED, Json(json!({"status": 0}))).into_response()
+                }
+            }),
+        )
+        .route(
+            "/cpsess42/execute/{module}/{func}",
+            get(move |h: HeaderMap, axum::extract::Path((m, f)): axum::extract::Path<(String, String)>| {
+                let (calls, started, size) = (c1.clone(), s1.clone(), backup.len());
+                async move {
+                    if !authed(&h) {
+                        return (StatusCode::UNAUTHORIZED, Json(json!({}))).into_response();
+                    }
+                    calls.lock().unwrap().push(format!("{m}::{f}"));
+                    let data = match (m.as_str(), f.as_str()) {
+                        ("DomainInfo", "list_domains") => json!({"main_domain": "example.com"}),
+                        ("Variables", "get_user_information") => json!({"home": "/home/alice"}),
+                        ("Backup", "fullbackup_to_homedir") => {
+                            started.store(true, std::sync::atomic::Ordering::SeqCst);
+                            json!({"pid": "1"})
+                        }
+                        ("Fileman", "list_files") => {
+                            if started.load(std::sync::atomic::Ordering::SeqCst) {
+                                json!([{"file": NAME, "size": size, "type": "file"}, {"file": "public_html", "type": "dir"}])
+                            } else {
+                                json!([{"file": "public_html", "type": "dir"}])
+                            }
+                        }
+                        _ => return Json(json!({"status": 0, "errors": ["no"]})).into_response(),
+                    };
+                    Json(json!({"status": 1, "data": data})).into_response()
+                }
+            }),
+        )
+        .route(
+            "/cpsess42/download",
+            get(move |h: HeaderMap, Query(q): Query<HashMap<String, String>>| {
+                let (b, ok) = (b1.clone(), s2.load(std::sync::atomic::Ordering::SeqCst));
+                async move {
+                    if !authed(&h) || !ok || q.get("file").map(String::as_str) != Some(&format!("/home/alice/{NAME}")) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    b.as_ref().clone().into_response()
+                }
+            }),
+        )
+        .route(
+            "/cpsess42/json-api/cpanel",
+            get(move |h: HeaderMap, Query(q): Query<HashMap<String, String>>| {
+                let calls = c2.clone();
+                async move {
+                    if authed(&h) {
+                        calls.lock().unwrap().push(format!(
+                            "remove {}",
+                            q.get("sourcefiles").cloned().unwrap_or_default()
+                        ));
+                    }
+                    Json(json!({"cpanelresult": {"event": {"result": 1}}}))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (port, calls)
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL (DATABASE_URL)"]
+async fn a_cpanel_account_comes_over_with_its_own_login(pool: PgPool) {
+    let e = env_with(&pool, true).await;
+    let root = e
+        .sign_in(account(&pool, "admin", "rootuser", &["super_admin"]).await)
+        .await;
+    let (port, calls) = fake_cpanel(cpmove()).await;
+    let path = "/api/v1/admin/migration/cpanel/user-import";
+    let body = |pass: &str| json!({"host": "127.0.0.1", "port": port, "username": "alice", "password": pass, "dry_run": true});
+
+    let (status, got) = e.call(&root, "POST", path, Some(body("wrong"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(code(&got), "login_refused");
+
+    let (status, made) = e.call(&root, "POST", path, Some(body("cp-pass"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["source_type"], "cpanel");
+    assert_eq!(made["target_domain"], "example.com");
+    assert_eq!(made["tenant_username"], "alice");
+    let done = wait_for_end(&e, &root, made["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["plan"]["ok"], true, "{done}");
+    let logs = done["logs"].to_string();
+    assert!(logs.contains("removed from the cPanel server"), "{logs}");
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls.contains(&"Backup::fullbackup_to_homedir".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "remove /home/alice/backup-12.2.2026_10-00-00_alice.tar.gz"),
+        "{calls:?}"
+    );
+    for table in ["migration_transfers", "audit_logs"] {
+        let sql = format!("SELECT count(*) FROM {table} t WHERE row_to_json(t)::text LIKE $1");
+        let hits: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind("%cp-pass%")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hits, 0, "{table} holds the password");
+    }
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL (DATABASE_URL)"]
+async fn the_cpanel_server_scan_lists_its_accounts(pool: PgPool) {
+    let e = env_with(&pool, true).await;
+    let root = e
+        .sign_in(account(&pool, "admin", "rootuser", &["super_admin"]).await)
+        .await;
+    let (port, fingerprint) = common::serve(cpmove()).await;
+    let body = json!({"host": "127.0.0.1", "ssh_port": port, "password": common::PASSWORD, "host_key_sha256": fingerprint});
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/cpanel/scan",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["accounts"][0]["username"], "alice");
+
+    let mut import = body;
+    import["dry_run"] = json!(true);
+    import["accounts"] = json!([{"username": "alice", "target_domain": "example.com"}]);
+    let (status, made) = e
+        .call(
+            &root,
+            "POST",
+            "/api/v1/admin/migration/cpanel/import",
+            Some(import),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made[0]["source_type"], "cpanel");
+    let done = wait_for_end(&e, &root, made[0]["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["plan"]["model"]["source"]["kind"], "cpanel", "{done}");
+    assert!(
+        done["logs"]
+            .to_string()
+            .contains("Admin import started: cPanel account alice")
+    );
 }
