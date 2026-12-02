@@ -63,6 +63,8 @@ pub fn routes() -> Router<MigrationState> {
             "/api/v1/admin/migration/vestacp/import",
             post(vestacp_import),
         )
+        .route("/api/v1/admin/migration/plesk/scan", post(plesk_scan))
+        .route("/api/v1/admin/migration/plesk/import", post(plesk_import))
 }
 
 /// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
@@ -661,6 +663,196 @@ s=$?
 say "The export is complete"
 "#;
 
+/// Lists the subscriptions of a Plesk server (from its `psa` database, read as Plesk's MySQL
+/// administrator): one `BP-TSV` line each (system user, main domain, customer email, service
+/// plan, customer, created).
+const PLESK_SCAN: &str = r#"PSA=/usr/local/psa
+[ -d "$PSA" ] || PSA=/opt/psa
+MYSQL=$(command -v mariadb || command -v mysql || true)
+[ -d "$PSA" ] && [ -n "$MYSQL" ] || { echo BP-NOT-PANEL; exit 0; }
+PW=$("$PSA/bin/admin" --show-password 2>/dev/null) || PW=""
+[ -n "$PW" ] || PW=$(cat /etc/psa/.psa.shadow 2>/dev/null) || PW=""
+export MYSQL_PWD="$PW"
+q() { "$MYSQL" -uadmin -N -B psa -e "$1"; }
+q "SELECT 1 FROM domains LIMIT 1" > /dev/null 2>&1 || { echo BP-NOT-PANEL; exit 0; }
+PLAN="''"
+q "SELECT 1 FROM Subscriptions s JOIN PlansSubscriptions p ON p.subscription_id = s.id JOIN Templates t ON t.id = p.plan_id LIMIT 1" > /dev/null 2>&1 \
+  && PLAN="COALESCE((SELECT t.name FROM Subscriptions s JOIN PlansSubscriptions p ON p.subscription_id = s.id JOIN Templates t ON t.id = p.plan_id WHERE s.object_type = 'domain' AND s.object_id = d.id AND t.type = 'domain' LIMIT 1), '')"
+q "SELECT su.login, d.name, COALESCE(c.email, ''), $PLAN, IF(c.type = 'admin', '', COALESCE(c.login, '')), COALESCE(UNIX_TIMESTAMP(d.cr_date), 0) FROM domains d JOIN hosting h ON h.dom_id = d.id JOIN sys_users su ON su.id = h.sys_user_id LEFT JOIN clients c ON c.id = d.cl_id WHERE d.webspace_id = 0 ORDER BY 1" \
+  | awk '{ print "BP-TSV\t" $0 }'
+"#;
+
+/// Exports one Plesk subscription (its system user `__USER__`) as a tar.gz on standard output:
+/// its rows of Plesk's `psa` database (tab-separated), a dump of each database with the grants,
+/// the DNS zones, the crontab, the vhost folder (the main domain's document root as the web
+/// root) and each mailbox's Maildir (packed as `homedir/mail/<domain>/<box>`). Mailbox
+/// passwords are read with Plesk's `mail_auth_view` and hashed here (SHA-512 crypt), so no
+/// password leaves the server. It says what it does on standard error, as `BP-LOG` lines; its
+/// temporary folder is removed however it ends.
+const PLESK_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+PSA=/usr/local/psa
+[ -d "$PSA" ] || PSA=/opt/psa
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+[ -d "$PSA" ] && [ -n "$MYSQL" ] || { say "ERROR: Plesk was not found on this server"; exit 3; }
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+# Plesk's MySQL administrator, in a file only root reads.
+CNF="$T/my.cnf"
+PW=$("$PSA/bin/admin" --show-password 2>/dev/null) || PW=""
+[ -n "$PW" ] || PW=$(cat /etc/psa/.psa.shadow 2>/dev/null) || PW=""
+{ echo "[client]"; echo "user=admin"; printf 'password="%s"\n' "$(printf '%s' "$PW" | sed 's/[\\"]/\\&/g')"; } > "$CNF"
+PW=""
+q() { "$MYSQL" --defaults-extra-file="$CNF" -N -B psa -e "$1"; }
+hascol() { [ "$(q "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'psa' AND TABLE_NAME = '$1' AND COLUMN_NAME = '$2'" 2>/dev/null)" = "1" ]; }
+q "SELECT 1 FROM domains LIMIT 1" > /dev/null 2>&1 || { say "ERROR: Plesk's database (psa) cannot be read"; exit 3; }
+SID=$(q "SELECT id FROM sys_users WHERE login = '$U' LIMIT 1")
+case "$SID" in ''|*[!0-9]*) say "ERROR: $U is not a Plesk subscription on this server"; exit 3 ;; esac
+MID=$(q "SELECT d.id FROM domains d JOIN hosting h ON h.dom_id = d.id WHERE h.sys_user_id = $SID AND d.webspace_id = 0 ORDER BY d.id LIMIT 1")
+case "$MID" in ''|*[!0-9]*) say "ERROR: $U has no subscription on this server"; exit 3 ;; esac
+H=$(q "SELECT home FROM sys_users WHERE id = $SID")
+[ -n "$H" ] && [ -d "$H" ] || H=$(getent passwd "$U" | cut -d: -f6)
+[ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the vhost folder of $U was not found"; exit 3; }
+H=${H%/}
+B=$(basename "$H")
+P=$(dirname "$H")
+case "$B" in *[!A-Za-z0-9._-]*|mailnames) say "ERROR: the vhost folder's name cannot be used"; exit 3 ;; esac
+X="$T/x"
+mkdir -p "$X/plesk" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the subscription's metadata"
+printf '%s\n' "$U" > "$X/plesk/user"
+printf '%s\n' "$H" > "$X/plesk/home"
+PLAN="''"
+q "SELECT 1 FROM Subscriptions s JOIN PlansSubscriptions p ON p.subscription_id = s.id JOIN Templates t ON t.id = p.plan_id LIMIT 1" > /dev/null 2>&1 \
+  && PLAN="COALESCE((SELECT t.name FROM Subscriptions s JOIN PlansSubscriptions p ON p.subscription_id = s.id JOIN Templates t ON t.id = p.plan_id WHERE s.object_type = 'domain' AND s.object_id = d.id AND t.type = 'domain' LIMIT 1), '')"
+# The subscription: user, main domain, customer email, plan, created (Unix).
+q "SELECT '$U', d.name, COALESCE(c.email, ''), $PLAN, COALESCE(UNIX_TIMESTAMP(d.cr_date), 0) FROM domains d LEFT JOIN clients c ON c.id = d.cl_id WHERE d.id = $MID" > "$X/plesk/account.tsv" \
+  || { say "ERROR: the subscription could not be read"; exit 5; }
+# Its domains: id, name, parent (a subdomain's domain), document root, hosting type.
+PARENT=0
+hascol domains parentDomainId && PARENT="COALESCE(d.parentDomainId, 0)"
+q "SELECT d.id, d.name, $PARENT, COALESCE(h.www_root, ''), d.htype FROM domains d LEFT JOIN hosting h ON h.dom_id = d.id WHERE d.id = $MID OR d.webspace_id = $MID ORDER BY d.id" > "$X/plesk/domains.tsv" \
+  || { say "ERROR: the domains could not be read"; exit 5; }
+IDS=$(cut -f1 "$X/plesk/domains.tsv" | grep -E '^[0-9]+$' | paste -sd, -)
+touch "$X/plesk/aliases.tsv" "$X/plesk/mail.tsv" "$X/plesk/forwarders.tsv" "$X/plesk/db_users.tsv"
+q "SELECT a.name, d.name FROM domain_aliases a JOIN domains d ON d.id = a.dom_id WHERE a.dom_id IN ($IDS)" > "$X/plesk/aliases.tsv" \
+  || say "WARNING: the domain aliases could not be read"
+# Mail: local part, domain, quota (bytes), whether it keeps mail, the password's crypt hash.
+q "SELECT m.mail_name, d.name, COALESCE(m.mbox_quota, -1), m.postbox, COALESCE(IF(a.type = 'crypt', a.password, ''), '') FROM mail m JOIN domains d ON d.id = m.dom_id LEFT JOIN accounts a ON a.id = m.account_id WHERE m.dom_id IN ($IDS)" > "$T/mail.tsv" \
+  || say "WARNING: the mail accounts could not be read"
+: > "$T/auth"
+if [ -x "$PSA/admin/bin/mail_auth_view" ]; then
+    "$PSA/admin/bin/mail_auth_view" 2>/dev/null | awk '/^\| *[^ |]+@[^ |]+ +\|/ {
+        l = $0; sub(/^\| */, "", l); sub(/ *\|[ \t\r]*$/, "", l)
+        i = index(l, "|"); a = substr(l, 1, i - 1); sub(/ +$/, "", a)
+        r = substr(l, i + 1); j = index(r, "|"); p = substr(r, j + 1); sub(/^ /, "", p)
+        print tolower(a) "\t" p }' > "$T/auth"
+fi
+command -v openssl > /dev/null || say "WARNING: openssl was not found: mailbox passwords cannot be carried over"
+while IFS="$(printf '\t')" read -r box dom quota postbox hash; do
+    box=$(printf '%s' "$box" | tr 'A-Z' 'a-z'); dom=$(printf '%s' "$dom" | tr 'A-Z' 'a-z')
+    pw=$(awk -F'\t' -v k="$box@$dom" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }' "$T/auth")
+    if [ -n "$pw" ] && command -v openssl > /dev/null; then
+        hash=$(printf '%s\n' "$pw" | openssl passwd -6 -stdin 2>/dev/null) || hash=""
+    fi
+    case "$hash" in '$'*) ;; *) hash="" ;; esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$box" "$dom" "$quota" "$postbox" "$hash" >> "$X/plesk/mail.tsv"
+done < "$T/mail.tsv"
+pw=""
+: > "$T/auth"
+# Forwarding: the single redirect, the group of addresses and the other names of a box.
+{
+    hascol mail redir_addr && q "SELECT m.mail_name, d.name, m.redir_addr FROM mail m JOIN domains d ON d.id = m.dom_id WHERE m.dom_id IN ($IDS) AND m.redirect = 'true' AND m.redir_addr <> ''"
+    q "SELECT m.mail_name, d.name, r.address FROM mail_redir r JOIN mail m ON m.id = r.mn_id JOIN domains d ON d.id = m.dom_id WHERE m.dom_id IN ($IDS)"
+    q "SELECT a.alias, d.name, CONCAT(m.mail_name, '@', d.name) FROM mail_aliases a JOIN mail m ON m.id = a.mn_id JOIN domains d ON d.id = m.dom_id WHERE m.dom_id IN ($IDS)"
+} > "$X/plesk/forwarders.tsv" 2> "$T/err" || say "WARNING: some forwarders could not be read: $(head -c 300 "$T/err" | tr '\n' ' ')"
+# Databases: name and kind; their users.
+q "SELECT db.name, db.type FROM data_bases db WHERE db.dom_id IN ($IDS)" > "$T/dbs.tsv" || say "WARNING: the databases could not be read"
+q "SELECT u.login, db.name, db.type FROM db_users u JOIN data_bases db ON db.id = u.db_id WHERE db.dom_id IN ($IDS)" > "$X/plesk/db_users.tsv" \
+  || say "WARNING: the database users could not be read"
+: > "$X/mysql.sql"
+while IFS="$(printf '\t')" read -r db ty; do
+    printf '%s' "$db" | grep -Eq '^[A-Za-z0-9_-]{1,64}$' || { say "WARNING: the database $db has a name that cannot be used"; continue; }
+    if [ "$ty" = postgresql ]; then
+        if command -v pg_dump > /dev/null; then
+            say "Dumping database: $db"
+            runuser -u postgres -- pg_dump --no-owner --no-privileges "$db" > "$X/psql/$db.sql" 2> "$T/err" \
+                || { say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"; rm -f "$X/psql/$db.sql"; }
+        else
+            say "WARNING: pg_dump was not found: the database $db cannot be copied"
+        fi
+        continue
+    fi
+    [ -n "$DUMP" ] || { say "WARNING: mysqldump was not found: the database $db cannot be copied"; continue; }
+    say "Dumping database: $db"
+    if "$DUMP" --defaults-extra-file="$CNF" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$db" > "$X/mysql/$db.sql" 2> "$T/err"; then :; else
+        say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"
+        rm -f "$X/mysql/$db.sql"
+    fi
+done < "$T/dbs.tsv"
+awk -F'\t' '$3 != "postgresql" { print $1 }' "$X/plesk/db_users.tsv" | grep -E '^[A-Za-z0-9_-]{1,64}$' | sort -u > "$T/users.list"
+while IFS= read -r du; do
+    for host in localhost '%' 127.0.0.1; do
+        q "SHOW GRANTS FOR '$du'@'$host'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql"
+    done
+done < "$T/users.list"
+# DNS zones: Plesk's BIND files, else written from its own records.
+{ cut -f2 "$X/plesk/domains.tsv"; cut -f1 "$X/plesk/aliases.tsv"; } | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9][a-z0-9.-]{0,252}$' | sort -u > "$T/domains.list"
+while IFS= read -r z; do
+    done_zone=""
+    for f in "/var/named/run-root/var/$z" "/var/named/$z" "/var/lib/bind/$z" "/etc/bind/$z"; do
+        if [ -f "$f" ]; then cp "$f" "$X/dnszones/$z.db"; done_zone=1; break; fi
+    done
+    [ -n "$done_zone" ] && continue
+    q "SELECT r.host, r.type, COALESCE(r.opt, ''), r.val FROM dns_recs r JOIN dns_zone dz ON dz.id = r.dns_zone_id WHERE dz.name = '$z'" 2>/dev/null \
+      | awk -F'\t' 'BEGIN { OFS = " " }
+        $2 == "TXT" { v = $4; gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); print $1, "IN", "TXT", "\"" v "\""; next }
+        $2 == "MX" || $2 == "SRV" { print $1, "IN", $2, $3, $4; next }
+        $2 ~ /^(A|AAAA|CNAME|NS|CAA|PTR)$/ { print $1, "IN", $2, $4 }' > "$T/zone"
+    [ -s "$T/zone" ] && cp "$T/zone" "$X/dnszones/$z.db"
+done < "$T/domains.list"
+for f in "/var/spool/cron/crontabs/$U" "/var/spool/cron/$U"; do
+    if [ -f "$f" ]; then cp "$f" "$X/cron/$U"; break; fi
+done
+# Files: the main domain's document root becomes the web root; each mailbox's Maildir goes to
+# homedir/mail/<domain>/<box>.
+esc() { printf '%s' "$1" | sed 's/[.[\*^$|]/\\&/g'; }
+XF=""
+: > "$T/mail.args"
+while IFS="$(printf '\t')" read -r box dom _quota postbox _hash; do
+    [ "$postbox" = true ] || continue
+    printf '%s' "$box" | grep -Eq '^[a-z0-9._+-]{1,64}$' || continue
+    printf '%s' "$dom" | grep -Eq '^[a-z0-9][a-z0-9.-]{0,252}$' || continue
+    rel="mailnames/$dom/$box/Maildir"
+    if [ -d "/var/qmail/$rel" ]; then
+        printf '%s\n' "$rel" >> "$T/mail.args"
+        XF="$XF;s|^$(esc "$rel")/|homedir/mail/$dom/$box/|;s|^$(esc "$rel")\$|homedir/mail/$dom/$box|"
+    else
+        say "WARNING: no mail folder was found for $box@$dom"
+    fi
+done < "$X/plesk/mail.tsv"
+ROOT=$(awk -F'\t' -v m="$MID" '$1 == m { print $4 }' "$X/plesk/domains.tsv")
+ROOT=${ROOT%/}
+case "$ROOT" in
+    "$H"/*) R=${ROOT#"$H"/}
+        XF="s|^$(esc "$B/$R")/|homedir/public_html/|;s|^$(esc "$B/$R")\$|homedir/public_html|$XF" ;;
+esac
+XF="$XF;s|^$(esc "$B")/|homedir/|;s|^$(esc "$B")\$|homedir|"
+set --
+while IFS= read -r rel; do set -- "$@" "$rel"; done < "$T/mail.args"
+say "Streaming the subscription's files and mail"
+tar -czf - --numeric-owner --ignore-failed-read --anchored --exclude="$B/logs" --exclude="$B/tmp" \
+    --transform="${XF#;}" -C "$X" plesk mysql psql dnszones cron mysql.sql -C "$P" "$B" ${1+-C /var/qmail} "$@"
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
 /// A panel whose accounts are fetched over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -674,6 +866,8 @@ pub enum Panel {
     Directadmin,
     /// VestaCP (and HestiaCP).
     Vestacp,
+    /// Plesk (one subscription is one account).
+    Plesk,
 }
 
 impl Panel {
@@ -686,6 +880,7 @@ impl Panel {
             Self::Cwp => "cwp",
             Self::Directadmin => "directadmin",
             Self::Vestacp => "vestacp",
+            Self::Plesk => "plesk",
         }
     }
 
@@ -698,6 +893,7 @@ impl Panel {
             Self::Cwp => "CWP",
             Self::Directadmin => "DirectAdmin",
             Self::Vestacp => "VestaCP",
+            Self::Plesk => "Plesk",
         }
     }
 
@@ -708,6 +904,7 @@ impl Panel {
             Self::Cwp => CWP_SCAN,
             Self::Directadmin => DIRECTADMIN_SCAN,
             Self::Vestacp => VESTACP_SCAN,
+            Self::Plesk => PLESK_SCAN,
         }
     }
 
@@ -719,6 +916,7 @@ impl Panel {
             Self::Cwp => CWP_EXPORT,
             Self::Directadmin => DIRECTADMIN_EXPORT,
             Self::Vestacp => VESTACP_EXPORT,
+            Self::Plesk => PLESK_EXPORT,
         };
         valid_account(user).then(|| script.replace("__USER__", user))
     }
@@ -727,17 +925,37 @@ impl Panel {
     const fn plan_by_name(self) -> bool {
         matches!(
             self,
-            Self::Cpanel | Self::Webuzo | Self::Cwp | Self::Directadmin | Self::Vestacp
+            Self::Cpanel
+                | Self::Webuzo
+                | Self::Cwp
+                | Self::Directadmin
+                | Self::Vestacp
+                | Self::Plesk
         )
     }
 }
 
-/// An account name as Webuzo and cPanel allow them (and safe in the export scripts).
+/// An account name as the panels allow them (Plesk's system users may hold `-` and `.`), and
+/// safe in the export scripts: it starts with a letter or digit and has no quote, slash or space.
 fn valid_account(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')
+        })
+}
+
+/// The name an account gets here when none is chosen: the old name without the characters
+/// ours do not allow.
+fn default_name(old: &str) -> String {
+    old.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .take(32)
+        .collect()
 }
 
 /// A server and how to log in to it.
@@ -1203,6 +1421,45 @@ pub async fn vestacp_import(
     import(&state, Panel::Vestacp, &who, req).await
 }
 
+/// Scan a Plesk server: show its host key, then (once it is confirmed) list its subscriptions
+/// (one account each). The login must be root.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/plesk/scan", tag = "migration",
+    operation_id = "scanPleskServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the subscriptions once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_plesk`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn plesk_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Plesk, req).await
+}
+
+/// Import subscriptions from a Plesk server: one transfer each, done one after the other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/plesk/import", tag = "migration",
+    operation_id = "importFromPlesk", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn plesk_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Plesk, &who, req).await
+}
+
 async fn scan(
     state: &MigrationState,
     panel: Panel,
@@ -1252,6 +1509,7 @@ async fn scan(
                 Panel::Cwp => "not_cwp",
                 Panel::Directadmin => "not_directadmin",
                 Panel::Vestacp => "not_vestacp",
+                Panel::Plesk => "not_plesk",
             },
             format!(
                 "{} is not installed on this server (or the login cannot read its accounts: use root).",
@@ -1372,8 +1630,7 @@ async fn import(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(name)
-            .to_ascii_lowercase();
+            .map_or_else(|| default_name(name), str::to_ascii_lowercase);
         if builtpanel_domain::TenantUsername::parse(&here).is_err() {
             errors.push(FieldError::new(
                 format!("accounts[{i}].tenant_username"),
@@ -1463,6 +1720,7 @@ async fn import(
                     Panel::Cwp => "migration.cwp_import",
                     Panel::Directadmin => "migration.directadmin_import",
                     Panel::Vestacp => "migration.vestacp_import",
+                    Panel::Plesk => "migration.plesk_import",
                 },
                 who,
                 t.id,
@@ -1616,6 +1874,7 @@ mod tests {
             Panel::Cwp,
             Panel::Directadmin,
             Panel::Vestacp,
+            Panel::Plesk,
         ] {
             assert!(
                 panel
@@ -1623,10 +1882,32 @@ mod tests {
                     .unwrap()
                     .contains("U='alice_1'")
             );
-            for bad in ["", "Alice", "a'b", "a b", "a;rm", "../x", &"a".repeat(33)] {
+            assert!(
+                panel
+                    .export_script("shop-1.example")
+                    .unwrap()
+                    .contains("U='shop-1.example'")
+            );
+            for bad in [
+                "",
+                "Alice",
+                "a'b",
+                "a b",
+                "a;rm",
+                "../x",
+                "..",
+                "-x",
+                &"a".repeat(33),
+            ] {
                 assert!(panel.export_script(bad).is_none(), "{bad}");
             }
         }
+    }
+
+    #[test]
+    fn default_names_drop_what_ours_do_not_allow() {
+        assert_eq!(default_name("shop-1.example"), "shop1example");
+        assert_eq!(default_name("bob"), "bob");
     }
 
     #[test]

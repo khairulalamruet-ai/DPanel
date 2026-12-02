@@ -248,6 +248,7 @@ fn kind_name(kind: SourceKind) -> &'static str {
         SourceKind::Cwp => "cwp",
         SourceKind::Directadmin => "directadmin",
         SourceKind::Vestacp => "vestacp",
+        SourceKind::Plesk => "plesk",
     }
 }
 
@@ -1002,6 +1003,7 @@ pub async fn remove(
         panels::webuzo_scan, panels::webuzo_import, panels::cpanel_scan, panels::cpanel_import,
         panels::cwp_scan, panels::cwp_import, panels::directadmin_scan, panels::directadmin_import,
         panels::vestacp_scan, panels::vestacp_import,
+        panels::plesk_scan, panels::plesk_import,
         cpanel_user::start_route, directadmin::start_route
     ),
     components(schemas(

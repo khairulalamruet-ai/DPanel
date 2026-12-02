@@ -75,6 +75,8 @@ pub enum SourceKind {
     Directadmin,
     /// VestaCP or HestiaCP (an account exported by this panel over SSH).
     Vestacp,
+    /// Plesk (a subscription exported by this panel over SSH).
+    Plesk,
 }
 
 /// Where the backup came from.

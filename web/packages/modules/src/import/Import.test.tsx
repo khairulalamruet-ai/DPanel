@@ -49,8 +49,8 @@ describe("Import menu", () => {
   });
 
   it("says that the other panels come later", () => {
-    render(<ImportPage source="plesk" />);
-    expect(screen.getByTestId("import-coming")).toHaveTextContent("importMenu.coming name=Plesk");
+    render(<ImportPage source="interworx" />);
+    expect(screen.getByTestId("import-coming")).toHaveTextContent("importMenu.coming name=InterWorx");
   });
 
   it("confirms the host key, lists the accounts and starts the import", async () => {
@@ -304,6 +304,26 @@ describe("Import menu", () => {
     expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toEqual({
       host: "vesta.example.com",
       ssh_port: 22,
+      ssh_user: "root",
+      password: "pw",
+    });
+  });
+
+  it("scans a Plesk server", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="plesk" />);
+    expect(screen.getByTestId("import-tab-import")).toHaveTextContent("importMenu.tabMultiple");
+    expect(screen.getByTestId("import-tab-logs")).toBeInTheDocument();
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.scanPlesk");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "plesk.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.change(screen.getByTestId("webuzo-port"), { target: { value: "2222" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/plesk/scan");
+    expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toEqual({
+      host: "plesk.example.com",
+      ssh_port: 2222,
       ssh_user: "root",
       password: "pw",
     });

@@ -1168,6 +1168,110 @@ fn a_vestacp_export_becomes_the_common_model() {
     assert_eq!(fwd("*").destinations, vec!["boss@gmail.com"]);
 }
 
+/// What the panel's export script makes on a Plesk server.
+fn plesk_export() -> Vec<u8> {
+    tar_gz(&[
+        ("plesk/user", "alice-web\n"),
+        ("plesk/home", "/var/www/vhosts/example.com\n"),
+        (
+            "plesk/account.tsv",
+            "alice-web\texample.com\talice@example.org\tDefault Domain\t1706572800\n",
+        ),
+        (
+            "plesk/domains.tsv",
+            "3\texample.com\t0\t/var/www/vhosts/example.com/httpdocs\tvrt_hst\n\
+             4\tblog.example.com\t3\t/var/www/vhosts/example.com/blog.example.com\tvrt_hst\n\
+             5\tshop.net\t0\t/var/www/vhosts/example.com/httpdocs/shop\tvrt_hst\n\
+             6\tgo.example.net\t0\t\tstd_fwd\n",
+        ),
+        ("plesk/aliases.tsv", "example.org\texample.com\n"),
+        (
+            "plesk/mail.tsv",
+            "info\texample.com\t536870912\ttrue\t$6$saltsalt$hash\n\
+             ops\texample.com\t-1\ttrue\t\n\
+             sales\texample.com\t-1\tfalse\t\n",
+        ),
+        (
+            "plesk/forwarders.tsv",
+            "ops\texample.com\tteam@gmail.com\n\
+             sales\texample.com\tinfo@example.com\n\
+             sales\texample.com\tboss@gmail.com\n\
+             hello\texample.com\tinfo@example.com\n",
+        ),
+        (
+            "plesk/db_users.tsv",
+            "wpuser\twp_main\tmysql\npguser\tpg_app\tpostgresql\n",
+        ),
+        ("mysql/wp_main.sql", "CREATE TABLE t (id int);\n"),
+        ("psql/pg_app.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "mysql.sql",
+            "GRANT USAGE ON *.* TO `wpuser`@`localhost` IDENTIFIED BY PASSWORD '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19';\n\
+             GRANT ALL PRIVILEGES ON `wp_main`.* TO `wpuser`@`localhost`;\n",
+        ),
+        ("dnszones/example.com.db", ZONE),
+        ("cron/alice-web", "*/5 * * * * php httpdocs/cron.php\n"),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/blog.example.com/index.html", "blog"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_plesk_export_becomes_the_common_model() {
+    let m = read_backup(plesk_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Plesk);
+    assert_eq!(m.account.username, "alice-web");
+    assert_eq!(m.account.plan.as_deref(), Some("Default Domain"));
+    assert_eq!(m.account.email.as_deref(), Some("alice@example.org"));
+    assert_eq!(m.account.created_at, Some(1_706_572_800));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").kind, DomainKind::Main);
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("blog.example.com").docroot.as_deref(),
+        Some("blog.example.com")
+    );
+    assert_eq!(d("shop.net").kind, DomainKind::Addon);
+    assert_eq!(d("shop.net").docroot.as_deref(), Some("public_html/shop"));
+    assert_eq!(d("go.example.net").docroot, None);
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert!(m.warnings.iter().any(|w| w.code == "domain_forwarding"));
+    assert_eq!(m.databases.len(), 2);
+    let wp = m.db_users.iter().find(|u| u.name == "wpuser").unwrap();
+    assert_eq!(
+        wp.password_hash.as_deref(),
+        Some("*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19")
+    );
+    assert_eq!(wp.grants.len(), 1);
+    let pg = m.db_users.iter().find(|u| u.name == "pguser").unwrap();
+    assert_eq!(pg.engine, Engine::Postgres);
+    assert_eq!(pg.grants[0].database, "pg_app");
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert_eq!(m.mailboxes.len(), 2);
+    let info = m.mailboxes.iter().find(|b| b.local == "info").unwrap();
+    assert_eq!(info.password_hash.as_deref(), Some("$6$saltsalt$hash"));
+    assert_eq!(info.quota_mb, Some(512));
+    assert!(info.maildir.is_some());
+    let ops = m.mailboxes.iter().find(|b| b.local == "ops").unwrap();
+    assert_eq!((ops.quota_mb, ops.password_hash.as_deref()), (None, None));
+    assert!(m.warnings.iter().any(|w| w.code == "mail_password_missing"));
+    assert!(m.warnings.iter().any(|w| w.code == "forward_copy"));
+    let fwd = |l: &str| m.forwarders.iter().find(|f| f.local == l).unwrap();
+    assert_eq!(
+        fwd("sales").destinations,
+        vec!["info@example.com", "boss@gmail.com"]
+    );
+    assert_eq!(fwd("hello").destinations, vec!["info@example.com"]);
+    assert_eq!(fwd("ops").destinations, vec!["team@gmail.com"]);
+}
+
 /// Reads a real export or backup named by `BP_IMPORT_FILE` and prints its model (a check of a
 /// file made on a real or stand-in server).
 #[test]

@@ -50,6 +50,7 @@ const TABS: Record<string, Tab[]> = {
   cwp: ["import", "logs"],
   directadmin: ["import", "enduser", "backup", "logs"],
   vestacp: ["import", "logs"],
+  plesk: ["import", "logs"],
 };
 
 /** The panels whose accounts can come with their own login, or from a backup file. */
@@ -70,7 +71,7 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
     k === "import"
       ? source === "vestacp"
         ? t("importMenu.tabServer")
-        : source === "cpanel" || source === "cwp" || source === "directadmin"
+        : source === "cpanel" || source === "cwp" || source === "directadmin" || source === "plesk"
         ? t("importMenu.tabMultiple")
         : t("importMenu.tabImport", { name })
       : t(`importMenu.tab.${k}`);
@@ -212,7 +213,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                     ? t("importMenu.daHost")
                     : panel === "vestacp"
                       ? t("importMenu.vestaHost")
-                      : t("importMenu.host")}
+                      : panel === "plesk"
+                        ? t("importMenu.pleskHost")
+                        : t("importMenu.host")}
             </span>
             <Input
               value={host}
@@ -306,7 +309,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                   ? t("importMenu.scanDa")
                   : panel === "vestacp"
                     ? t("importMenu.scanUsers")
-                    : t("importMenu.scan")}
+                    : panel === "plesk"
+                      ? t("importMenu.scanPlesk")
+                      : t("importMenu.scan")}
           </Button>
         </div>
         <p className="mt-4 text-center text-sm text-muted-foreground">
@@ -318,7 +323,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                 ? t("importMenu.noteDa")
                 : panel === "vestacp"
                   ? t("importMenu.noteVesta")
-                  : t("importMenu.note")}
+                  : panel === "plesk"
+                    ? t("importMenu.notePlesk")
+                    : t("importMenu.note")}
         </p>
       </Panel>
 

@@ -14,10 +14,10 @@ export const IMPORT_SOURCES = [
 export type ImportSource = (typeof IMPORT_SOURCES)[number];
 
 /** The ones that can be imported from today. */
-export const READY_SOURCES: ImportSource[] = ["webuzo", "cpanel", "cwp", "directadmin", "vestacp"];
+export const READY_SOURCES: ImportSource[] = ["webuzo", "cpanel", "cwp", "directadmin", "vestacp", "plesk"];
 
 /** The panels whose servers are scanned over SSH. */
-export type ScanPanel = "webuzo" | "cpanel" | "cwp" | "directadmin" | "vestacp";
+export type ScanPanel = "webuzo" | "cpanel" | "cwp" | "directadmin" | "vestacp" | "plesk";
 
 export interface WebuzoServer {
   host: string;

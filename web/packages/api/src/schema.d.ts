@@ -1251,6 +1251,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/migration/plesk/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import subscriptions from a Plesk server: one transfer each, done one after the other. */
+        post: operations["importFromPlesk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/migration/plesk/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan a Plesk server: show its host key, then (once it is confirmed) list its subscriptions
+         *     (one account each). The login must be root.
+         */
+        post: operations["scanPleskServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/migration/transfers": {
         parameters: {
             query?: never;
@@ -18223,6 +18260,90 @@ export interface operations {
                 };
             };
             /** @description `login_refused`, `certificate_not_trusted`, `server_unreachable`, `no_backup` or `import_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importFromPlesk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelImport"];
+            };
+        };
+        responses: {
+            /** @description The transfers, waiting their turn */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"][];
+                };
+            };
+            /** @description `import_unavailable`: this panel cannot run imports */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    scanPleskServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelServer"];
+            };
+        };
+        responses: {
+            /** @description The host key, and the subscriptions once it is confirmed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelScan"];
+                };
+            };
+            /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_plesk` */
             409: {
                 headers: {
                     [name: string]: unknown;
