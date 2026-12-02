@@ -65,6 +65,14 @@ if [ -n "$WEB_DIR" ] && [ -d "$WEB_ROOT" ]; then
         mv "$WEB_ROOT/$app.new" "$WEB_ROOT/$app"
     done
 fi
+# A Podman node: its network definitions are kept where Podman's rootless network namespace sees
+# them (nodes installed before this fix had them under /var/lib, where no tenant could start).
+AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/agent"
+if [ "$(cat /etc/builtpanel/node-engine 2> /dev/null || true)" = podman ] && id builtpanel-agent > /dev/null 2>&1 \
+    && [ -x "$AGENT_DIR/podman-networks.sh" ]; then
+    echo "==> the agent's Podman networks"
+    "$AGENT_DIR/podman-networks.sh" builtpanel-agent || echo "deploy.sh: the Podman network folder could not be set up" >&2
+fi
 echo "==> migrating the database"
 runuser -u builtpanel -- env BUILTPANEL_CONFIG=/etc/builtpanel/control.toml /usr/local/bin/bpctl migrate
 echo "==> restarting the control plane"

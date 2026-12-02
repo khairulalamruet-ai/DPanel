@@ -41,6 +41,8 @@ const NODE_WAIT: Duration = Duration::from_secs(60 * 60);
 const POLL: Duration = Duration::from_secs(2);
 /// The size of one uploaded piece (the API takes at most 8 MiB).
 const CHUNK: usize = 8 * 1024 * 1024;
+/// The account's web directory in its files: domains' document roots are relative to it.
+const WEB_DIR: &str = "www";
 /// Where the packed home folder waits in the account's files while it is unpacked.
 const HOLDING: &str = ".bp-import/home.tar.gz";
 
@@ -1245,14 +1247,15 @@ impl Run<'_> {
             let prefix = format!("{home}/");
             builtpanel_import::repack(
                 std::io::BufReader::new(file),
+                // Into the web directory (`www`), which document roots here are relative to.
                 |p| {
                     let rel = p.strip_prefix(&prefix)?;
                     if let Some(rest) = rel.strip_prefix("public_html/") {
-                        return Some(rest.to_owned());
+                        return Some(format!("{WEB_DIR}/{rest}"));
                     }
                     keep.iter()
                         .any(|k| rel == k || rel.starts_with(&format!("{k}/")))
-                        .then(|| rel.to_owned())
+                        .then(|| format!("{WEB_DIR}/{rel}"))
                 },
                 std::io::BufWriter::new(out),
             )

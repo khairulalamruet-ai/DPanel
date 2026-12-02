@@ -287,6 +287,8 @@ if [ "$rootless" -eq 1 ]; then
       done
       [ "$agent_was_active" -eq 0 ] || systemctl start builtpanel-agent || true
     fi
+    # Network definitions outside /var/lib, where Podman's rootless network namespace sees them.
+    "$HERE/podman-networks.sh" "$AGENT_USER" >/dev/null || die "the agent's Podman network folder could not be set up"
     as_agent systemctl --user enable --now podman.socket >/dev/null 2>&1 || die "podman.socket did not start for $AGENT_USER"
     as_agent systemctl --user enable podman-restart.service >/dev/null 2>&1 || true
     for _ in $(seq 1 30); do

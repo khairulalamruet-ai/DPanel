@@ -157,6 +157,12 @@ pub(super) fn download(
         .build()
         .into();
     let have = std::fs::metadata(path).map_or(0, |m| m.len()).min(size);
+    // A whole file from an earlier try (the step after the download failed): nothing to fetch.
+    // Asking for the bytes after its end would only be answered 416.
+    if size > 0 && have == size {
+        readable_by_group(path)?;
+        return Ok(());
+    }
     let mut request = agent
         .get(url)
         .header("Authorization", &format!("Bearer {token}"));
@@ -170,6 +176,11 @@ pub(super) fn download(
     let start = match (have, status) {
         (0, 200) | (_, 200) => 0,
         (h, 206) => h,
+        // The kept part does not fit the file any more: start over.
+        (_, 416) => {
+            let _ = std::fs::remove_file(path);
+            return Err(failed("the kept part of the download was out of date").retryable());
+        }
         (_, 401 | 403 | 404 | 410) => {
             return Err(failed("the control plane refused the download"));
         }
@@ -185,6 +196,9 @@ pub(super) fn download(
         .mode(0o660)
         .open(path)
         .map_err(|e| failed(&format!("cannot keep the dump: {}", e.kind())).retryable())?;
+    // The unit's umask (0077) would leave the file to the agent alone; the privileged helper, which
+    // places it among a tenant's files, reads it through the group.
+    readable_by_group(path)?;
     out.seek(SeekFrom::Start(start))
         .map_err(|e| failed(&format!("cannot keep the dump: {}", e.kind())))?;
     let mut body = response.body_mut().as_reader();
@@ -210,6 +224,14 @@ pub(super) fn download(
         return Err(failed("the download broke off").retryable());
     }
     Ok(())
+}
+
+/// Gives the file mode 0660 whatever the umask: the privileged helper reads downloads through
+/// the agent's group.
+fn readable_by_group(path: &Path) -> Result<(), AgentError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))
+        .map_err(|e| failed(&format!("cannot keep the dump: {}", e.kind())).retryable())
 }
 
 pub(super) fn sha256_of(path: &Path) -> std::io::Result<String> {
