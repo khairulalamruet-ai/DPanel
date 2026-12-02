@@ -1109,84 +1109,110 @@ async fn fake_directadmin(backup: Vec<u8>) -> (u16, Arc<std::sync::Mutex<Vec<Str
         started.clone(),
         backup.clone(),
     );
-    let app = Router::new()
-        .route(
-            "/CMD_API_SHOW_DOMAINS",
-            get(move |h: HeaderMap| async move {
-                if !authed(&h) {
-                    return StatusCode::UNAUTHORIZED.into_response();
-                }
-                "list[]=example.com".into_response()
-            }),
-        )
-        .route(
-            "/CMD_API_SITE_BACKUP",
-            axum::routing::post(
-                move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
-                    let (calls, started) = (c1.clone(), s1.clone());
+    let app =
+        Router::new()
+            .route(
+                "/CMD_API_SHOW_DOMAINS",
+                get(move |h: HeaderMap| async move {
+                    if !authed(&h) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    "list[]=example.com".into_response()
+                }),
+            )
+            .route(
+                "/CMD_API_SITE_BACKUP",
+                axum::routing::post(
+                    move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
+                        let (calls, started) = (c1.clone(), s1.clone());
+                        async move {
+                            if !authed(&h) {
+                                return StatusCode::UNAUTHORIZED.into_response();
+                            }
+                            calls.lock().unwrap().push(format!(
+                                "backup {} {}",
+                                f.get("action").cloned().unwrap_or_default(),
+                                f.get("select11").cloned().unwrap_or_default()
+                            ));
+                            started.store(true, std::sync::atomic::Ordering::SeqCst);
+                            "error=0&text=Backup%20creation%20added%20to%20queue".into_response()
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/CMD_API_FILE_MANAGER",
+                get(move |h: HeaderMap| {
+                    let (started, size) = (s2.clone(), backup.len());
                     async move {
                         if !authed(&h) {
                             return StatusCode::UNAUTHORIZED.into_response();
                         }
-                        calls.lock().unwrap().push(format!(
-                            "backup {} {}",
-                            f.get("action").cloned().unwrap_or_default(),
-                            f.get("select11").cloned().unwrap_or_default()
-                        ));
-                        started.store(true, std::sync::atomic::Ordering::SeqCst);
-                        "error=0&text=Backup%20creation%20added%20to%20queue".into_response()
+                        if started.load(std::sync::atomic::Ordering::SeqCst) {
+                            format!("%2Fbackups%2F{NAME}=size%3D{size}%26type%3Dfile")
+                                .into_response()
+                        } else {
+                            String::new().into_response()
+                        }
                     }
-                },
-            ),
-        )
-        .route(
-            "/CMD_API_FILE_MANAGER",
-            get(move |h: HeaderMap| {
-                let (started, size) = (s2.clone(), backup.len());
-                async move {
+                })
+                .post(
+                    move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
+                        let calls = c2.clone();
+                        async move {
+                            if authed(&h) {
+                                calls.lock().unwrap().push(format!(
+                                    "{} {}",
+                                    f.get("button").cloned().unwrap_or_default(),
+                                    f.get("select0").cloned().unwrap_or_default()
+                                ));
+                            }
+                            "error=0".into_response()
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/CMD_FILE_MANAGER",
+                get(
+                    move |h: HeaderMap,
+                          axum::extract::Query(q): axum::extract::Query<
+                        HashMap<String, String>,
+                    >| {
+                        let (b, ok, calls) = (
+                            b1.clone(),
+                            s3.load(std::sync::atomic::Ordering::SeqCst),
+                            c3.clone(),
+                        );
+                        async move {
+                            let want = format!("/backups/{NAME}");
+                            if !authed(&h) || !ok || q.get("path") != Some(&want) {
+                                return StatusCode::NOT_FOUND.into_response();
+                            }
+                            calls.lock().unwrap().push("download".to_owned());
+                            b.as_ref().clone().into_response()
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/CMD_API_DATABASES",
+                get(move |h: HeaderMap| async move {
                     if !authed(&h) {
                         return StatusCode::UNAUTHORIZED.into_response();
                     }
-                    if started.load(std::sync::atomic::Ordering::SeqCst) {
-                        format!("%2Fbackups%2F{NAME}=size%3D{size}%26type%3Dfile").into_response()
-                    } else {
-                        String::new().into_response()
+                    "list[]=alice_da_wp&list[]=alice_da_shop".into_response()
+                }),
+            )
+            .route(
+                "/CMD_API_POP",
+                get(move |h: HeaderMap| async move {
+                    if !authed(&h) {
+                        return StatusCode::UNAUTHORIZED.into_response();
                     }
-                }
-            })
-            .post(
-                move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
-                    let calls = c2.clone();
-                    async move {
-                        if authed(&h) {
-                            calls.lock().unwrap().push(format!(
-                                "{} {}",
-                                f.get("button").cloned().unwrap_or_default(),
-                                f.get("select0").cloned().unwrap_or_default()
-                            ));
-                        }
-                        "error=0".into_response()
-                    }
-                },
-            ),
-        )
-        .route(
-            &format!("/CMD_FILE_MANAGER/backups/{NAME}"),
-            get(move |h: HeaderMap| {
-                let (b, ok, calls) = (
-                    b1.clone(),
-                    s3.load(std::sync::atomic::Ordering::SeqCst),
-                    c3.clone(),
-                );
-                async move {
-                    if !authed(&h) || !ok {
-                        return StatusCode::NOT_FOUND.into_response();
-                    }
-                    calls.lock().unwrap().push("download".to_owned());
-                    b.as_ref().clone().into_response()
-                }
-            }),
-        );
+                    "list[]=info".into_response()
+                }),
+            );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -1226,6 +1252,11 @@ async fn a_directadmin_account_comes_over_with_its_own_login(pool: PgPool) {
         "{logs}"
     );
     assert!(logs.contains("Converted the backup"), "{logs}");
+    // The fake lists a database the backup has no dump of.
+    assert!(
+        logs.contains("the backup has no dump of: alice_da_shop"),
+        "{logs}"
+    );
     let calls = calls.lock().unwrap().clone();
     assert!(
         calls.contains(&"backup backup database_data".to_owned()),

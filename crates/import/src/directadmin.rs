@@ -285,6 +285,10 @@ pub struct Converted {
     pub entries: u64,
     /// Bytes of file content written.
     pub bytes: u64,
+    /// The databases whose dump is in the backup.
+    pub databases: BTreeSet<String>,
+    /// The mailboxes (`local@domain`) the backup lists.
+    pub mailboxes: BTreeSet<String>,
 }
 
 fn convert_error(e: impl std::fmt::Display) -> ImportError {
@@ -542,6 +546,8 @@ pub fn convert_backup<R: Read, W: Write>(
     };
     let mut domains: BTreeSet<String> = main.iter().cloned().collect();
     let mut grants = String::new();
+    // Databases with settings in the backup: each should have its dump too.
+    let mut db_confs: BTreeSet<String> = BTreeSet::new();
     let mut crontab: Option<String> = None;
     let mut notes: BTreeSet<String> = BTreeSet::new();
     let mut made_dirs: BTreeSet<String> = BTreeSet::new();
@@ -615,7 +621,11 @@ pub fn convert_backup<R: Read, W: Write>(
                         if let Some(db) = file.strip_suffix(".conf")
                             && crate::model::valid_identifier(db)
                         {
-                            grants.push_str(&grants_of(db, &text));
+                            let g = grants_of(db, &text);
+                            if !g.is_empty() || text.contains("db_collation") {
+                                db_confs.insert(db.to_owned());
+                            }
+                            grants.push_str(&g);
                         }
                     }
                     _ => {}
@@ -662,13 +672,41 @@ pub fn convert_backup<R: Read, W: Write>(
                 header.set_mode(mode);
                 header.set_mtime(mtime);
                 header.set_size(size);
-                builder
-                    .append_data(&mut header, &new, &mut entry)
-                    .map_err(convert_error)?;
+                if let Some(db) = new
+                    .strip_prefix("mysql/")
+                    .and_then(|f| f.strip_suffix(".sql"))
+                {
+                    done.databases.insert(db.to_owned());
+                }
+                // The mailbox list is read on the way, to tell what the backup holds.
+                if let Some(domain) = new
+                    .strip_prefix("directadmin/mail/")
+                    .and_then(|r| r.strip_suffix("/passwd"))
+                    && size <= MAX_META
+                {
+                    let mut buf = Vec::new();
+                    entry.read_to_end(&mut buf).map_err(convert_error)?;
+                    for (local, _) in colon_lines(&String::from_utf8_lossy(&buf)) {
+                        done.mailboxes
+                            .insert(format!("{}@{domain}", local.to_ascii_lowercase()));
+                    }
+                    builder
+                        .append_data(&mut header, &new, buf.as_slice())
+                        .map_err(convert_error)?;
+                } else {
+                    builder
+                        .append_data(&mut header, &new, &mut entry)
+                        .map_err(convert_error)?;
+                }
                 done.entries += 1;
                 done.bytes += size;
             }
         }
+    }
+    for db in db_confs.difference(&done.databases) {
+        notes.insert(format!(
+            "The database `{db}` has its users in the backup but no data (the backup was made without \"Database Data\")."
+        ));
     }
     let list: String = domains.iter().map(|d| format!("{d}\n")).collect();
     append_text(&mut builder, "directadmin/domains.list", &list)?;

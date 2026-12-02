@@ -69,6 +69,45 @@ const BACKUP_PARTS: [&str; 13] = [
     "email_data",
 ];
 
+/// What DirectAdmin listed for an account before its backup was made.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Expected {
+    databases: BTreeSet<String>,
+    mailboxes: BTreeSet<String>,
+}
+
+/// The lists of the transfers under way, until their backup is converted.
+static EXPECTED: std::sync::LazyLock<std::sync::Mutex<BTreeMap<Uuid, Expected>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What DirectAdmin lists that the backup does not hold.
+fn missing(expected: &Expected, got: &builtpanel_import::directadmin::Converted) -> Vec<String> {
+    let mut out = Vec::new();
+    let dbs: Vec<&str> = expected
+        .databases
+        .difference(&got.databases)
+        .map(String::as_str)
+        .collect();
+    if !dbs.is_empty() {
+        out.push(format!(
+            "Warning: DirectAdmin lists database(s) the backup has no dump of: {}.",
+            dbs.join(", ")
+        ));
+    }
+    let boxes: Vec<&str> = expected
+        .mailboxes
+        .difference(&got.mailboxes)
+        .map(String::as_str)
+        .collect();
+    if !boxes.is_empty() {
+        out.push(format!(
+            "Warning: DirectAdmin lists mailbox(es) the backup does not have: {}.",
+            boxes.join(", ")
+        ));
+    }
+    out
+}
+
 /// The route.
 pub fn routes() -> Router<MigrationState> {
     Router::new().route(
@@ -185,6 +224,25 @@ async fn convert(state: &MigrationState, t: &Transfer) -> Result<Option<Transfer
         ),
     )
     .await;
+    let expected = EXPECTED.lock().ok().and_then(|mut m| m.remove(&t.id));
+    if let Some(expected) = expected {
+        let gaps = missing(&expected, &done);
+        if gaps.is_empty() {
+            log(
+                state,
+                t.id,
+                format!(
+                    "The backup holds every database ({}) and mailbox ({}) DirectAdmin lists.",
+                    expected.databases.len(),
+                    expected.mailboxes.len()
+                ),
+            )
+            .await;
+        }
+        for line in gaps {
+            log(state, t.id, line).await;
+        }
+    }
     // A file this panel fetched does not stay twice; one the administrator put there does.
     if t.source_host.is_some() {
         let _ = tokio::fs::remove_file(&src).await;
@@ -364,15 +422,34 @@ fn is_backup_file(name: &str) -> bool {
 }
 
 /// The backups in a `CMD_API_FILE_MANAGER` answer for `/backups`: name to (size, time).
+///
+/// Each file is `<path>=path=<name>&type=file&size=<bytes>&date=<unix time>&...`; the
+/// attributes come URL-encoded inside the value, or (as some versions write it) as further
+/// top-level pairs after the path's. Both are read.
 fn backups_in(answer: &str) -> BTreeMap<String, (u64, i64)> {
-    form(answer)
+    let mut files: Vec<(String, BTreeMap<String, String>)> = Vec::new();
+    for (key, value) in form(answer) {
+        let attrs: BTreeMap<String, String> = form(&value).into_iter().collect();
+        let is_file_key = key.contains('/') || is_backup_file(&key);
+        if is_file_key {
+            files.push((key, attrs));
+        } else if let Some((_, last)) = files.last_mut() {
+            // A flat answer: this attribute belongs to the file named last.
+            last.insert(key, value);
+        }
+    }
+    files
         .into_iter()
-        .filter_map(|(path, attrs)| {
-            let name = path.strip_prefix("/backups/")?.to_owned();
+        .filter_map(|(key, attrs)| {
+            let from_key = key.rsplit('/').next().unwrap_or_default().to_owned();
+            let name = attrs
+                .get("path")
+                .map(|p| p.rsplit('/').next().unwrap_or_default().to_owned())
+                .filter(|p| is_backup_file(p))
+                .unwrap_or(from_key);
             if !is_backup_file(&name) {
                 return None;
             }
-            let attrs: BTreeMap<String, String> = form(&attrs).into_iter().collect();
             if attrs.get("type").is_some_and(|t| t != "file") {
                 return None;
             }
@@ -384,6 +461,23 @@ fn backups_in(answer: &str) -> BTreeMap<String, (u64, i64)> {
             Some((name, (size, time)))
         })
         .collect()
+}
+
+/// The values of `list[]` in an answer.
+fn list_of(text: &str) -> Vec<String> {
+    form(text)
+        .into_iter()
+        .filter(|(k, _)| k == "list[]" || k == "list")
+        .map(|(_, v)| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// Whether the start of a file is an archive (tar, gzip or zstd), not a page.
+fn looks_like_archive(head: &[u8]) -> bool {
+    head.starts_with(&[0x1f, 0x8b])
+        || head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd])
+        || head.get(257..262) == Some(b"ustar")
 }
 
 /// A DirectAdmin account's API.
@@ -478,12 +572,31 @@ impl Session {
     /// The account's domains (`CMD_API_SHOW_DOMAINS`); a wrong login fails here.
     fn domains(&self) -> Result<Vec<String>, DaError> {
         let text = self.get("CMD_API_SHOW_DOMAINS", &[])?;
-        Ok(form(&text)
+        Ok(list_of(&text)
             .into_iter()
-            .filter(|(k, _)| k == "list[]" || k == "list")
-            .map(|(_, v)| v.trim().to_ascii_lowercase())
-            .filter(|d| !d.is_empty())
+            .map(|d| d.to_ascii_lowercase())
             .collect())
+    }
+
+    /// What DirectAdmin lists for the account: its databases and mailboxes (`local@domain`).
+    /// Used to tell whether the backup holds all of it; `None` when the lists cannot be read.
+    fn expected(&self, domains: &[String]) -> Option<Expected> {
+        let databases = list_of(&self.get("CMD_API_DATABASES", &[]).ok()?)
+            .into_iter()
+            .collect();
+        let mut mailboxes = BTreeSet::new();
+        for d in domains {
+            let text = self
+                .get("CMD_API_POP", &[("action", "list"), ("domain", d)])
+                .ok()?;
+            for local in list_of(&text) {
+                mailboxes.insert(format!("{}@{d}", local.to_ascii_lowercase()));
+            }
+        }
+        Some(Expected {
+            databases,
+            mailboxes,
+        })
     }
 
     fn backups(&self) -> Result<BTreeMap<String, (u64, i64)>, DaError> {
@@ -495,27 +608,65 @@ impl Session {
         }
     }
 
+    /// Asks for a site backup with every part. DirectAdmin's versions take the form with and
+    /// without `form_version`; the second is tried when the first is refused.
     fn make_backup(&self, domain: &str) -> Result<(), DaError> {
         let selects: Vec<(String, &str)> = BACKUP_PARTS
             .iter()
             .enumerate()
             .map(|(i, p)| (format!("select{i}"), *p))
             .collect();
-        let mut params: Vec<(&str, &str)> = vec![
-            ("action", "backup"),
-            ("form_version", "4"),
-            ("domain", domain),
-        ];
-        params.extend(selects.iter().map(|(k, v)| (k.as_str(), *v)));
-        self.post("CMD_API_SITE_BACKUP", &params).map(|_| ())
+        let mut last = None;
+        for with_version in [true, false] {
+            let mut params: Vec<(&str, &str)> = vec![("action", "backup"), ("domain", domain)];
+            if with_version {
+                params.push(("form_version", "4"));
+            }
+            params.extend(selects.iter().map(|(k, v)| (k.as_str(), *v)));
+            match self.post("CMD_API_SITE_BACKUP", &params) {
+                Ok(_) => return Ok(()),
+                Err(DaError::Api(m)) => last = Some(DaError::Api(m)),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| DaError::Api("the backup was refused".to_owned())))
     }
 
-    /// Streams `~/backups/<name>` to `dest`.
+    /// Streams `~/backups/<name>` to `dest`: `CMD_FILE_MANAGER?path=` (what DirectAdmin's
+    /// documentation names), or the path after `CMD_FILE_MANAGER/` when that is refused.
     fn download(&self, name: &str, dest: &Path, max: u64) -> Result<u64, DaError> {
-        let mut resp = self
+        let path = format!("/backups/{name}");
+        match self.download_from(
+            &format!("{}/CMD_FILE_MANAGER", self.base),
+            Some(&path),
+            dest,
+            max,
+        ) {
+            Err(DaError::Api(_)) => self.download_from(
+                &format!("{}/CMD_FILE_MANAGER{path}", self.base),
+                None,
+                dest,
+                max,
+            ),
+            other => other,
+        }
+    }
+
+    fn download_from(
+        &self,
+        url: &str,
+        path: Option<&str>,
+        dest: &Path,
+        max: u64,
+    ) -> Result<u64, DaError> {
+        let mut req = self
             .agent
-            .get(format!("{}/CMD_FILE_MANAGER/backups/{name}", self.base))
-            .header("Authorization", self.auth.expose_secret())
+            .get(url)
+            .header("Authorization", self.auth.expose_secret());
+        if let Some(p) = path {
+            req = req.query("path", p);
+        }
+        let mut resp = req
             .config()
             .timeout_global(None)
             .timeout_recv_body(Some(REQUEST_TIMEOUT))
@@ -539,12 +690,17 @@ impl Session {
         let mut out = File::create(dest).map_err(|e| DaError::Local(e.to_string()))?;
         let mut buf = vec![0_u8; 256 * 1024];
         let mut saved = 0_u64;
+        let mut head: Vec<u8> = Vec::with_capacity(512);
         loop {
             let n = reader
                 .read(&mut buf)
                 .map_err(|e| DaError::Connect(e.to_string()))?;
             if n == 0 {
                 break;
+            }
+            if head.len() < 512 {
+                let take = (512 - head.len()).min(n);
+                head.extend_from_slice(&buf[..take]);
             }
             saved += n as u64;
             if saved > max {
@@ -554,6 +710,12 @@ impl Session {
                 .map_err(|e| DaError::Local(e.to_string()))?;
         }
         out.flush().map_err(|e| DaError::Local(e.to_string()))?;
+        // A page (the login page, an error) instead of the file.
+        if !looks_like_archive(&head) {
+            return Err(DaError::Api(
+                "the download is not a backup archive".to_owned(),
+            ));
+        }
         Ok(saved)
     }
 
@@ -720,14 +882,15 @@ pub async fn start_route(
     let session = Session::new(base.clone(), &user, &password, req.insecure_tls);
     let s = session.clone();
     let use_existing = req.use_existing_backup;
-    let (domains, existing) = blocking(move || {
+    let (domains, existing, expected) = blocking(move || {
         let d = s.domains()?;
         let b = if use_existing {
             s.backups()?
         } else {
             BTreeMap::new()
         };
-        Ok((d, b))
+        let e = s.expected(&d);
+        Ok((d, b, e))
     })
     .await
     .map_err(|e| da_error(&e))?;
@@ -791,6 +954,11 @@ pub async fn start_route(
         .await
         .map_err(internal)?
         .ok_or_else(|| AppError::not_found("transfer"))?;
+    if let Some(e) = expected
+        && let Ok(mut m) = EXPECTED.lock()
+    {
+        m.insert(t.id, e);
+    }
     let pick = use_existing.then(|| newest(&existing)).flatten();
     tokio::spawn(fetch_then_import(
         state.clone(),
@@ -963,6 +1131,36 @@ mod tests {
             Some(&(2048, 1_764_660_000))
         );
         assert_eq!(newest(&b).as_deref(), Some("backup-Dec-02-2026-1.tar.zst"));
+    }
+
+    #[test]
+    fn a_flat_listing_and_a_listing_named_by_path_are_read_too() {
+        let flat = "backups/backup-Dec-02-2026-1.tar.zst=path=backup-Dec-02-2026-1.tar.zst&type=file&size=99&date=1764660000&uid=alice&backups/tmp=path=tmp&type=dir&size=4096";
+        let b = backups_in(flat);
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert_eq!(
+            b.get("backup-Dec-02-2026-1.tar.zst"),
+            Some(&(99, 1_764_660_000))
+        );
+        assert!(looks_like_archive(&[0x28, 0xb5, 0x2f, 0xfd, 0]));
+        assert!(!looks_like_archive(b"<html><body>login</body></html>"));
+    }
+
+    #[test]
+    fn what_the_backup_lacks_is_named() {
+        let expected = Expected {
+            databases: ["alice_wp".to_owned(), "alice_shop".to_owned()].into(),
+            mailboxes: ["info@example.com".to_owned()].into(),
+        };
+        let got = builtpanel_import::directadmin::Converted {
+            databases: ["alice_wp".to_owned()].into(),
+            mailboxes: ["info@example.com".to_owned()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            missing(&expected, &got),
+            vec!["Warning: DirectAdmin lists database(s) the backup has no dump of: alice_shop."]
+        );
     }
 
     #[test]

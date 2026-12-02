@@ -990,6 +990,10 @@ fn directadmin_backup() -> Vec<u8> {
             "backup/alice_wp.conf",
             "accesshosts=0=localhost\nalice_wpu=alter_priv=Y&passwd=%2A2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19\n",
         ),
+        (
+            "backup/alice_old.conf",
+            "alice_old=passwd=%2A2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19\n",
+        ),
         ("backup/home.tar.gz", "not read"),
         ("domains/example.com/public_html/index.php", "<?php echo 1;"),
         ("domains/example.com/logs/access.log", "skipped"),
@@ -1019,6 +1023,11 @@ fn a_directadmin_backup_is_converted_then_read() {
     let done = directadmin::convert_backup(|| Ok(raw.as_slice()), &mut out).unwrap();
     assert_eq!(done.user, "alice");
     assert_eq!(done.main_domain.as_deref(), Some("example.com"));
+    assert!(done.databases.contains("alice_wp"));
+    assert_eq!(
+        done.mailboxes.iter().collect::<Vec<_>>(),
+        vec!["info@example.com"]
+    );
     let m = read_backup(out.as_slice(), Limits::default()).unwrap();
     assert_eq!(m.source.kind, SourceKind::Directadmin);
     let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
@@ -1042,6 +1051,13 @@ fn a_directadmin_backup_is_converted_then_read() {
     assert!(b.maildir.is_some());
     assert_eq!(m.forwarders.len(), 1);
     assert!(m.warnings.iter().any(|w| w.code == "backup_part_skipped"));
+    assert!(
+        m.warnings.iter().any(|w| w
+            .message
+            .contains("`alice_old` has its users in the backup but no data")),
+        "{:?}",
+        m.warnings
+    );
     // The files: the main domain's web root as `public_html`, the logs left behind.
     let mut names = Vec::new();
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(out.as_slice()));
