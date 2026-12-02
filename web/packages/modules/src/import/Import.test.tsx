@@ -221,4 +221,15 @@ describe("Import menu", () => {
       password: "pw",
     });
   });
+
+  it("scans a DirectAdmin server", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="directadmin" />);
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.scanDa");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "da.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/directadmin/scan");
+  });
 });

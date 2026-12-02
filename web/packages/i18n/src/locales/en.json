@@ -4038,6 +4038,9 @@
     "noteCwp": "The panel logs in to the CWP server as root over SSH, reads each chosen account from CWP's own database, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here.",
     "sshKey": "Private SSH key (root)",
     "withPassword": "Password",
-    "withKey": "SSH key"
+    "withKey": "SSH key",
+    "daHost": "DirectAdmin server address (required)",
+    "scanDa": "Scan DirectAdmin server",
+    "noteDa": "The panel logs in to the DirectAdmin server as root over SSH, reads each chosen account from DirectAdmin's data, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here."
   }
 }

@@ -879,3 +879,82 @@ fn a_cwp_export_becomes_the_common_model() {
     assert_eq!(f("*").domain, "shop.example.net", "a catch-all");
     assert!(m.files.is_some());
 }
+
+/// What the panel's export script makes on a DirectAdmin server.
+fn directadmin_export() -> Vec<u8> {
+    tar_gz(&[
+        (
+            "directadmin/user.conf",
+            "username=alice\ndomain=example.com\nemail=a@example.org\npackage=Gold\ndate_created=Tue Jan 30 12:00:00 2024\n",
+        ),
+        ("directadmin/home", "/home/alice\n"),
+        ("directadmin/domains.list", "example.com\nshop.net\n"),
+        ("directadmin/domains/example.com.subdomains", "blog\n"),
+        (
+            "directadmin/domains/example.com.pointers",
+            "example.org=type=alias\n",
+        ),
+        (
+            "directadmin/mail/example.com/passwd",
+            "info:$6$abcdefgh$xyz:5001:12::/home/alice/imap/example.com/info:/bin/false\n",
+        ),
+        ("directadmin/mail/example.com/quota", "info:536870912\n"),
+        (
+            "directadmin/mail/example.com/aliases",
+            "sales: info@example.com,boss@gmail.com\nbad: |/usr/bin/script\n",
+        ),
+        ("mysql/alice_wp.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "mysql.sql",
+            "GRANT ALL PRIVILEGES ON `alice_wp`.* TO `alice_wpu`@`localhost`;\n",
+        ),
+        ("dnszones/example.com.db", ZONE),
+        ("cron/alice", "*/5 * * * * php cron.php\n"),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/domains/shop.net/public_html/index.html", "shop"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_directadmin_export_becomes_the_common_model() {
+    let m = read_backup(directadmin_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Directadmin);
+    assert_eq!(m.account.username, "alice");
+    assert_eq!(m.account.plan.as_deref(), Some("Gold"));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("shop.net").kind, DomainKind::Addon);
+    assert_eq!(
+        d("shop.net").docroot.as_deref(),
+        Some("domains/shop.net/public_html")
+    );
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("blog.example.com").docroot.as_deref(),
+        Some("public_html/blog")
+    );
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert!(
+        m.databases
+            .iter()
+            .any(|db| db.name == "alice_wp" && db.dump.is_some())
+    );
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert_eq!(m.mailboxes.len(), 1);
+    let b = &m.mailboxes[0];
+    assert_eq!(b.password_hash.as_deref(), Some("$6$abcdefgh$xyz"));
+    assert_eq!(b.quota_mb, Some(512));
+    assert!(b.maildir.is_some());
+    assert_eq!(m.forwarders.len(), 1);
+    assert_eq!(
+        m.forwarders[0].destinations,
+        vec!["info@example.com", "boss@gmail.com"]
+    );
+    assert!(m.warnings.iter().any(|w| w.code == "forwarder_skipped"));
+}

@@ -13,6 +13,7 @@ mod archive;
 pub mod cpanel;
 pub mod cwp;
 pub mod cyberpanel;
+pub mod directadmin;
 mod extract;
 mod model;
 mod plan;
@@ -72,6 +73,8 @@ pub struct Cyberpanel;
 pub struct Webuzo;
 /// CWP (the export the panel makes on a CWP server).
 pub struct Cwp;
+/// DirectAdmin (the export the panel makes on a DirectAdmin server).
+pub struct Directadmin;
 
 impl ImportSource for Cpanel {
     fn kind(&self) -> SourceKind {
@@ -133,12 +136,28 @@ impl ImportSource for Cwp {
     }
 }
 
+impl ImportSource for Directadmin {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Directadmin
+    }
+    fn detect(&self, a: &Archive) -> bool {
+        directadmin::detect(a)
+    }
+    fn keep_home(&self, path: &str) -> bool {
+        directadmin::keep_home(path)
+    }
+    fn parse(&self, a: &Archive) -> Result<ImportModel, ImportError> {
+        directadmin::parse(a)
+    }
+}
+
 /// Every source this build can read.
 #[must_use]
 pub fn sources() -> Vec<Box<dyn ImportSource>> {
     vec![
         Box::new(Webuzo),
         Box::new(Cwp),
+        Box::new(Directadmin),
         Box::new(Cpanel),
         Box::new(Cyberpanel),
     ]
