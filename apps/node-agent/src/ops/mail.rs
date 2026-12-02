@@ -71,16 +71,69 @@ pub fn api_port() -> u16 {
     env_port("BUILTPANEL_AGENT_MAIL_API_PORT", DEFAULT_API_PORT)
 }
 
-/// The ports the mail server is published on for the world: SMTP (25), submission over TLS (465)
-/// and IMAP over TLS (993), or what `BUILTPANEL_AGENT_MAIL_SMTP_PORT`, `..._SUBMISSION_PORT` and
-/// `..._IMAP_PORT` say (a node whose Docker cannot bind the low ports, and tests).
+/// The host ports the mail server is published on: 10025, 10465 and 10993 (a rootless engine
+/// binds no port below 1024; the privileged helper sends 25, 465 and 993 there), or what
+/// `BUILTPANEL_AGENT_MAIL_SMTP_PORT`, `..._SUBMISSION_PORT` and `..._IMAP_PORT` say (tests).
 #[must_use]
 pub fn public_ports() -> [(u16, u16); 3] {
     [
-        (25, env_port("BUILTPANEL_AGENT_MAIL_SMTP_PORT", 25)),
-        (465, env_port("BUILTPANEL_AGENT_MAIL_SUBMISSION_PORT", 465)),
-        (993, env_port("BUILTPANEL_AGENT_MAIL_IMAP_PORT", 993)),
+        (
+            25,
+            env_port("BUILTPANEL_AGENT_MAIL_SMTP_PORT", DEFAULT_PUBLISHED[0]),
+        ),
+        (
+            465,
+            env_port(
+                "BUILTPANEL_AGENT_MAIL_SUBMISSION_PORT",
+                DEFAULT_PUBLISHED[1],
+            ),
+        ),
+        (
+            993,
+            env_port("BUILTPANEL_AGENT_MAIL_IMAP_PORT", DEFAULT_PUBLISHED[2]),
+        ),
     ]
+}
+
+/// Where SMTP, submission and IMAP are published unless the environment says otherwise; the
+/// helper's redirects (`set_mail_redirect`) are made for exactly these.
+const DEFAULT_PUBLISHED: [u16; 3] = [10025, 10465, 10993];
+
+/// Puts the helper's redirects of 25, 465 and 993 in place, when the mail server is published on
+/// the default ports (tests publish elsewhere and need none). Safe to repeat; the rules do not
+/// survive a reboot, so the agent asks again when it starts.
+///
+/// # Errors
+/// [`AgentError`] when the helper refuses or is away (retryable).
+pub async fn ensure_redirects(context: &TenantContext) -> Result<(), AgentError> {
+    let ports = public_ports();
+    if ports.iter().map(|(_, h)| *h).collect::<Vec<_>>() != DEFAULT_PUBLISHED {
+        return Ok(());
+    }
+    let socket = context.helper_socket.clone();
+    tokio::task::spawn_blocking(move || {
+        super::tenant::ask_helper(
+            &socket,
+            builtpanel_priv_helper::protocol::Action::SetMailRedirect { enabled: true },
+        )
+    })
+    .await
+    .map_err(|_| failed("the helper call was cancelled").retryable())?
+}
+
+/// At start: the redirects again when this node runs the mail server (they are lost on reboot).
+pub async fn restore_redirects(context: &TenantContext) {
+    let Ok(container) = name(CONTAINER) else {
+        return;
+    };
+    if context.docker.inspect(&container).await.is_ok()
+        && let Err(e) = ensure_redirects(context).await
+    {
+        eprintln!(
+            "builtpanel-agent: the mail ports could not be redirected: {}",
+            e.message
+        );
+    }
 }
 
 // ------------------------------------------------------------------ the management API
@@ -631,6 +684,8 @@ pub async fn ensure_server(
         admin
     };
     ensure_spam_rules(&admin).await?;
+    // The world reaches it on 25, 465 and 993.
+    ensure_redirects(context).await?;
     // The certificate: the one given, or a self-signed one when there is none at all.
     let have = admin.ids("Certificate", json!({})).await?;
     let wanted = match certificate {

@@ -40,6 +40,20 @@ fn port_text(rule: &PortRule) -> String {
     }
 }
 
+/// The port a usual mail port (`port`, in `range` when given) is published on, for a TCP rule:
+/// what arrives on the usual port is redirected there before this table sees it.
+fn mail_high(proto: &str, port: u16, range: Option<(u16, u16)>) -> Option<u16> {
+    if proto != "tcp" {
+        return None;
+    }
+    if let Some((from, to)) = range
+        && !(from..=to).contains(&port)
+    {
+        return None;
+    }
+    crate::mailports::high_port(port)
+}
+
 /// The whole ruleset for a checked policy and the ports SSH listens on (always open).
 #[must_use]
 pub fn ruleset(policy: &FirewallPolicy, ssh_ports: &[u16]) -> String {
@@ -71,6 +85,13 @@ pub fn ruleset(policy: &FirewallPolicy, ssh_ports: &[u16]) -> String {
             port = limit.port,
             n = limit.per_minute
         ));
+        // The mail ports arrive on the ports the mail server is published on (crate::mailports).
+        if let Some(high) = mail_high(&limit.proto, limit.port, None) {
+            text.push_str(&format!(
+                "        tcp dport {high} ct state new meter mailrate{i} {{ ip saddr limit rate over {n}/minute }} drop\n",
+                n = limit.per_minute
+            ));
+        }
     }
     for rule in &policy.open_ports {
         let from = if rule.from.is_empty() {
@@ -83,6 +104,17 @@ pub fn ruleset(policy: &FirewallPolicy, ssh_ports: &[u16]) -> String {
             rule.proto,
             port_text(rule)
         ));
+        for (low, high) in crate::mailports::PORTS {
+            if mail_high(
+                &rule.proto,
+                low,
+                Some((rule.port, rule.to.unwrap_or(rule.port))),
+            )
+            .is_some()
+            {
+                text.push_str(&format!("        {from}tcp dport {high} accept\n"));
+            }
+        }
     }
     if policy.default_deny {
         text.push_str("        meta nfproto ipv4 counter drop\n");
@@ -209,6 +241,62 @@ mod tests {
         // Without default_deny nothing drops what is not named.
         let open = ruleset(&FirewallPolicy::default(), &[22]);
         assert!(!open.contains("counter drop"));
+    }
+
+    #[test]
+    fn opening_a_mail_port_opens_the_port_it_is_redirected_to() {
+        let policy = FirewallPolicy {
+            default_deny: true,
+            always_allow: vec![],
+            allowed: vec![],
+            blocked: vec![],
+            open_ports: vec![
+                PortRule {
+                    port: 25,
+                    to: None,
+                    proto: "tcp".into(),
+                    from: vec![],
+                },
+                PortRule {
+                    port: 400,
+                    to: Some(1000),
+                    proto: "tcp".into(),
+                    from: vec!["10.0.0.0/8".into()],
+                },
+                PortRule {
+                    port: 25,
+                    to: None,
+                    proto: "udp".into(),
+                    from: vec![],
+                },
+            ],
+            rate_limits: vec![RateLimit {
+                port: 25,
+                proto: "tcp".into(),
+                per_minute: 30,
+            }],
+        };
+        let text = ruleset(&policy, &[22]);
+        assert!(
+            text.contains("        tcp dport 25 accept\n        tcp dport 10025 accept\n"),
+            "{text}"
+        );
+        // A range that holds 465 and 993 opens both, from the same addresses.
+        assert!(
+            text.contains("ip saddr { 10.0.0.0/8 } tcp dport 10465 accept"),
+            "{text}"
+        );
+        assert!(
+            text.contains("ip saddr { 10.0.0.0/8 } tcp dport 10993 accept"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("ip saddr { 10.0.0.0/8 } tcp dport 10025"),
+            "{text}"
+        );
+        // UDP has nothing redirected.
+        assert_eq!(text.matches("dport 10025 accept").count(), 1, "{text}");
+        assert!(text.contains("tcp dport 10025 ct state new meter mailrate0 { ip saddr limit rate over 30/minute } drop"), "{text}");
     }
 
     #[test]

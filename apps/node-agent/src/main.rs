@@ -336,6 +336,11 @@ fn run_command(state_dir: PathBuf, stream_url: Option<String>) -> ExitCode {
             tokio::spawn(builtpanel_node_agent::studiogate::serve_forever(
                 context.vhosts_root.clone(),
             ));
+            // The mail ports' redirects do not survive a reboot.
+            tokio::spawn({
+                let context = context.clone();
+                async move { builtpanel_node_agent::ops::mail::restore_redirects(&context).await }
+            });
             // The accounts' cron jobs (T10.02).
             tokio::spawn(builtpanel_node_agent::ops::cron::run_forever(context));
         }

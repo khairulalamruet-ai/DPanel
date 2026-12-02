@@ -158,7 +158,13 @@ async fn server_ready(db: &PgPool, node: Uuid, setting: &str) -> Result<bool, Ti
         node,
         None,
         &op,
-        &format!("mailserver:{node}:{:x}", short_hash(&hostname)),
+        // A new key every half hour while the server is not set up: a failure (an agent that
+        // could not do it yet, say) is tried again instead of being kept for good.
+        &format!(
+            "mailserver:{node}:{:x}:{}",
+            short_hash(&hostname),
+            retry_round()
+        ),
     )
     .await?
     {
@@ -547,4 +553,11 @@ async fn tell(db: &PgPool, domain: &MailDomain, reason: &str) -> Result<(), Tick
         .await?;
     }
     Ok(())
+}
+
+/// The current half hour: part of the key of work that is tried again until it is done.
+fn retry_round() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 1800)
 }

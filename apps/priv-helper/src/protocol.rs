@@ -22,6 +22,12 @@ pub struct SkeletonFile {
 pub enum Action {
     /// Does nothing; proves that the channel and the permission check work.
     Noop,
+    /// Sends the usual mail ports (25, 465, 993) to the ones the mail server is published on
+    /// (`enabled`), or stops doing so (see [`crate::mailports`]).
+    SetMailRedirect {
+        /// Whether the redirects are in place.
+        enabled: bool,
+    },
     /// Creates a tenant's directories, owned by the tenant's host id
     /// (see [`crate::tenant`]).
     PrepareTenant {
@@ -227,6 +233,7 @@ impl Action {
             Self::Noop => "noop",
             Self::PrepareTenant { .. } => "prepare_tenant",
             Self::SetStorageQuota { .. } => "set_storage_quota",
+            Self::SetMailRedirect { .. } => "set_mail_redirect",
             Self::SetDbFirewall { .. } => "set_db_firewall",
             Self::SetPgFirewall { .. } => "set_pg_firewall",
             Self::FileOp { .. } => "file_op",
@@ -356,6 +363,7 @@ fn allowed_fields(action: &str) -> Option<&'static [&'static str]> {
         "signal_host" => Some(&["type", "pid", "kill"]),
         "prepare_tenant" => Some(&["type", "tenant_id", "uid", "skeleton"]),
         "set_storage_quota" => Some(&["type", "tenant_id", "uid", "disk_bytes", "inodes"]),
+        "set_mail_redirect" => Some(&["type", "enabled"]),
         "set_db_firewall" => Some(&["type", "cidrs"]),
         "file_op" => Some(&["type", "tenant_id", "uid", "request"]),
         "place_file" => Some(&[
