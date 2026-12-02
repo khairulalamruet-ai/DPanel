@@ -121,6 +121,12 @@ jobs:
           for b in builtpanel-control-api bpctl builtpanel-agent builtpanel-priv-helper builtpanel-root-auth builtpanel-license-authority; do
             install -m 0755 "target/release/$b" dist/bin/
           done
+          # The update scripts travel with the programs, so the release key signs them too and an
+          # installed server takes the release's copies (deploy/release/server-deploy.sh).
+          install -m 0755 deploy/release/deploy.sh dist/bin/builtpanel-release-deploy.sh
+          install -m 0755 deploy/release/server-deploy.sh dist/bin/builtpanel-server-deploy.sh
+          install -m 0755 deploy/release/self-update.sh dist/bin/builtpanel-self-update.sh
+          install -m 0755 deploy/agent/podman-networks.sh dist/bin/builtpanel-podman-networks.sh
       - name: SBOM
         run: |
           cargo install --locked cargo-cyclonedx

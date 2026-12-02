@@ -67,11 +67,13 @@ if [ -n "$WEB_DIR" ] && [ -d "$WEB_ROOT" ]; then
 fi
 # A Podman node: its network definitions are kept where Podman's rootless network namespace sees
 # them (nodes installed before this fix had them under /var/lib, where no tenant could start).
-AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/agent"
+# The script comes signed in the release's bin folder; an unpacked release has it in agent/.
+PODMAN_NETWORKS="$BIN_DIR/builtpanel-podman-networks.sh"
+[ -f "$PODMAN_NETWORKS" ] || PODMAN_NETWORKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/agent/podman-networks.sh"
 if [ "$(cat /etc/builtpanel/node-engine 2> /dev/null || true)" = podman ] && id builtpanel-agent > /dev/null 2>&1 \
-    && [ -x "$AGENT_DIR/podman-networks.sh" ]; then
+    && [ -f "$PODMAN_NETWORKS" ]; then
     echo "==> the agent's Podman networks"
-    "$AGENT_DIR/podman-networks.sh" builtpanel-agent || echo "deploy.sh: the Podman network folder could not be set up" >&2
+    bash "$PODMAN_NETWORKS" builtpanel-agent || echo "deploy.sh: the Podman network folder could not be set up" >&2
 fi
 echo "==> migrating the database"
 runuser -u builtpanel -- env BUILTPANEL_CONFIG=/etc/builtpanel/control.toml /usr/local/bin/bpctl migrate

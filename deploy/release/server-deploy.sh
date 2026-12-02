@@ -9,7 +9,8 @@
 # programs are checked against the signed manifest with the release keys this server trusts
 # (bpctl release verify), and only then does the deploy script that is installed here, owned
 # by root, put them in place. A stolen deploy key therefore cannot make this server run
-# anything that the release key did not sign.
+# anything that the release key did not sign. The update scripts themselves (this one included)
+# travel signed in the release's bin folder and are replaced from there (see `refresh`).
 set -euo pipefail
 die() { echo "builtpanel-deploy: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run as root (through sudo)"
@@ -18,6 +19,8 @@ NAME="${1:-}"
 STATE="${BUILTPANEL_DEPLOY_STATE:-/var/lib/builtpanel-deploy}"
 KEYS="${BUILTPANEL_RELEASE_KEYS:-/etc/builtpanel/release-public-keys.txt}"
 DEPLOY="${BUILTPANEL_DEPLOY_SCRIPT:-/usr/local/lib/builtpanel/deploy.sh}"
+WRAPPER="${BUILTPANEL_WRAPPER_PATH:-/usr/local/sbin/builtpanel-deploy}"
+SELF_UPDATE="${BUILTPANEL_SELF_UPDATE_PATH:-/usr/local/sbin/builtpanel-self-update}"
 BPCTL="${BUILTPANEL_BPCTL:-/usr/local/bin/bpctl}"
 [ -r "$KEYS" ] || die "no trusted release keys at $KEYS"
 [ -x "$BPCTL" ] || die "bpctl is not installed at $BPCTL (install the panel first)"
@@ -57,7 +60,8 @@ cp "$BIN"/* "$STAGE"/
 [ -z "$WEB" ] || cp "$WEB"/* "$STAGE"/
 "$BPCTL" release verify --manifest "$work/release-manifest.json" --keys "$KEYS" --dir "$STAGE"
 # ...and what this server installs is among them (a manifest of other files will not do).
-python3 - "$work/release-manifest.json" "${WEB:+web}" <<'PY'
+# The names the manifest lists are kept: only those files were checked.
+SIGNED="$(python3 - "$work/release-manifest.json" "${WEB:+web}" <<'PY'
 import base64, json, sys
 doc = json.load(open(sys.argv[1]))
 payload = doc["payload"] + "=" * (-len(doc["payload"]) % 4)
@@ -68,7 +72,24 @@ if len(sys.argv) > 2 and sys.argv[2]:
 missing = needed - names
 if missing:
     sys.exit("builtpanel-deploy: the signed manifest does not list " + ", ".join(sorted(missing)))
+print("\n".join(sorted(names)))
 PY
+)"
+# The update scripts come signed with the release (in bin/, like the programs): this wrapper,
+# the deploy script and the self-update script are replaced by the release's copies before the
+# deploy script runs, so a fix to them reaches the server with the release that brings it.
+# Only a file the signed manifest lists is taken. Each is written next to its place and renamed,
+# so a copy that is running (this one, the self-update that called it) goes on undisturbed.
+refresh() { # NAME-IN-BIN DESTINATION
+    grep -qxF "$1" <<< "$SIGNED" || return 0
+    [ -f "$BIN/$1" ] && [ -e "$2" ] || return 0
+    cmp -s "$BIN/$1" "$2" && return 0
+    echo "==> updating $2 from the signed release"
+    install -m 0755 -o root -g root "$BIN/$1" "$2.new" && mv -f "$2.new" "$2"
+}
+refresh builtpanel-release-deploy.sh "$DEPLOY"
+refresh builtpanel-server-deploy.sh "$WRAPPER"
+refresh builtpanel-self-update.sh "$SELF_UPDATE"
 # Every program the deploy script installs is one of the checked files. (Not `exec`: the
 # working folder is removed when this ends.)
 "$DEPLOY" --bin-dir "$BIN" ${WEB:+--web-dir "$WEB"}

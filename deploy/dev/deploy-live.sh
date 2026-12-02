@@ -17,7 +17,11 @@ FAKE
 chmod +x "$T/fake-deploy.sh"
 "$BPCTL" release keygen --kid good-1 --out "$T/good.key" > "$T/keys.txt"
 "$BPCTL" release keygen --kid evil-1 --out "$T/evil.key" > /dev/null
-export BUILTPANEL_DEPLOY_STATE="$STATE" BUILTPANEL_RELEASE_KEYS="$T/keys.txt" BUILTPANEL_DEPLOY_SCRIPT="$T/fake-deploy.sh" BUILTPANEL_BPCTL="$BPCTL"
+cp "$T/fake-deploy.sh" "$T/fake-deploy.orig"
+printf '#!/bin/sh\necho old wrapper\n' > "$T/wrapper"; printf '#!/bin/sh\necho old self-update\n' > "$T/self-update"
+cp "$T/wrapper" "$T/wrapper.orig"
+export BUILTPANEL_DEPLOY_STATE="$STATE" BUILTPANEL_RELEASE_KEYS="$T/keys.txt" BUILTPANEL_DEPLOY_SCRIPT="$T/fake-deploy.sh" BUILTPANEL_BPCTL="$BPCTL" \
+    BUILTPANEL_WRAPPER_PATH="$T/wrapper" BUILTPANEL_SELF_UPDATE_PATH="$T/self-update"
 fail=0
 NAME=builtpanel-1.2.3-linux-x86_64
 
@@ -25,8 +29,15 @@ NAME=builtpanel-1.2.3-linux-x86_64
 build() { # label key kid [files-in-manifest]  (the web archives are in the release when WITH_WEB=1)
     rm -rf "$T/rel" "$STATE/incoming"/*; mkdir -p "$T/rel/$NAME/bin"
     printf 'api' > "$T/rel/$NAME/bin/builtpanel-control-api"; printf 'ctl' > "$T/rel/$NAME/bin/bpctl"
-    chmod +x "$T/rel/$NAME/bin"/*
     local files="builtpanel-control-api bpctl"
+    if [ "${WITH_SCRIPTS:-0}" != 0 ]; then
+        # The release's deploy script: the fake, with a mark that it is the new one.
+        { cat "$T/fake-deploy.orig"; echo "echo new-deploy-script >> \"$CALLED\""; } > "$T/rel/$NAME/bin/builtpanel-release-deploy.sh"
+        printf '#!/bin/sh\necho new wrapper\n' > "$T/rel/$NAME/bin/builtpanel-server-deploy.sh"
+        # Signed only when WITH_SCRIPTS=signed.
+        [ "$WITH_SCRIPTS" != signed ] || files="$files builtpanel-release-deploy.sh builtpanel-server-deploy.sh"
+    fi
+    chmod +x "$T/rel/$NAME/bin"/*
     if [ "${WITH_WEB:-0}" = 1 ]; then
         mkdir -p "$T/rel/$NAME/web" "$T/app"; printf '<html>client</html>' > "$T/app/index.html"
         tar -czf "$T/rel/$NAME/web/web-client" -C "$T/app" .; printf '<html>admin</html>' > "$T/app/index.html"
@@ -68,6 +79,14 @@ WITH_WEB=1 build web "$T/good.key" good-1; run; rc=$?; expect "a release with it
 grep -q "web-client" "$CALLED" && grep -q "web-admin" "$CALLED" && echo "ok    the web archives reached the deploy script" || { echo "FAIL  no web archives handed over"; fail=1; }
 WITH_WEB=1 build webtamper "$T/good.key" good-1; mkdir "$T/ex"; tar -xzf "$STATE/incoming/$NAME.tar.gz" -C "$T/ex"; printf 'EVIL' > "$T/ex/$NAME/web/web-admin"; tar -czf "$STATE/incoming/$NAME.tar.gz" -C "$T/ex" "$NAME"; rm -rf "$T/ex"; run; rc=$?; expect "a web archive changed after signing is refused" refuse
 WITH_WEB=1 build webmissing "$T/good.key" good-1 "builtpanel-control-api bpctl"; run; rc=$?; expect "web archives that the signed manifest does not list are refused" refuse
+
+# The update scripts come signed in bin/ and replace the installed ones before the deploy runs.
+WITH_SCRIPTS=unsigned build unsignedscripts "$T/good.key" good-1; run; rc=$?; expect "a release with scripts the manifest does not list is deployed" pass
+! grep -q new-deploy-script "$CALLED" && cmp -s "$T/wrapper" "$T/wrapper.orig" && echo "ok    scripts the manifest does not list are not installed" || { echo "FAIL  an unsigned script was installed"; fail=1; }
+WITH_SCRIPTS=signed build signedscripts "$T/good.key" good-1; run; rc=$?; expect "a release with signed scripts is deployed" pass
+grep -q new-deploy-script "$CALLED" && echo "ok    the release's signed deploy script is the one that ran" || { echo "FAIL  the old deploy script ran"; fail=1; }
+grep -q "new wrapper" "$T/wrapper" && grep -q "old self-update" "$T/self-update" && echo "ok    the wrapper was replaced; a script the release does not bring was left" || { echo "FAIL  wrapper not replaced (or self-update touched)"; fail=1; }
+cp "$T/fake-deploy.orig" "$T/fake-deploy.sh"
 
 build plain "$T/good.key" good-1; rm "$STATE/incoming/release-manifest.json"; run; rc=$?; expect "no manifest, no deploy" refuse
 build name "$T/good.key" good-1; rc=0; "$PWD/deploy/release/server-deploy.sh" "../../etc/passwd" > "$T/out" 2>&1 && rc=0 || rc=$?; [ "$rc" != 0 ] && [ ! -f "$CALLED" ] && echo "ok    a name that is not a release name is refused" || { echo "FAIL  odd name accepted"; fail=1; }
