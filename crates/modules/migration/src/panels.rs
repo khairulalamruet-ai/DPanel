@@ -58,6 +58,11 @@ pub fn routes() -> Router<MigrationState> {
             "/api/v1/admin/migration/directadmin/import",
             post(directadmin_import),
         )
+        .route("/api/v1/admin/migration/vestacp/scan", post(vestacp_scan))
+        .route(
+            "/api/v1/admin/migration/vestacp/import",
+            post(vestacp_import),
+        )
 }
 
 /// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
@@ -543,6 +548,119 @@ s=$?
 say "The export is complete"
 "#;
 
+/// Lists the accounts of a VestaCP (or HestiaCP) server (its `data/users/*/user.conf`): one
+/// `BP-TSV` line each (user, first web domain, contact email, package).
+const VESTACP_SCAN: &str = r#"V=/usr/local/vesta
+[ -d "$V/data/users" ] || V=/usr/local/hestia
+D="$V/data/users"
+[ -d "$D" ] || { echo BP-NOT-PANEL; exit 0; }
+val() { sed -n "s/^$1='\([^']*\)'.*/\1/p" "$2" 2>/dev/null | head -1 | tr -d '\t\r'; }
+for f in "$D"/*/user.conf; do
+    [ -f "$f" ] || continue
+    u=$(basename "$(dirname "$f")")
+    printf 'BP-TSV\t%s\t%s\t%s\t%s\t\t\n' "$u" "$(val DOMAIN "$D/$u/web.conf")" "$(val CONTACT "$f")" "$(val PACKAGE "$f")"
+done
+"#;
+
+/// Exports one VestaCP (or HestiaCP) account (`__USER__`) as a tar.gz on standard output: its
+/// files of VestaCP's data, a dump of each database (MySQL with VestaCP's own administrator
+/// login from `conf/mysql.conf`, PostgreSQL as `postgres`) with the grants, the DNS zones (from
+/// `~/conf/dns`), the crontab and the home folder (the main domain's `public_html` as the web
+/// root, the mail in `mail/`). It says what it does on standard error, as `BP-LOG` lines; its
+/// temporary folder is removed however it ends.
+const VESTACP_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+V=/usr/local/vesta
+[ -d "$V/data/users/$U" ] || V=/usr/local/hestia
+D="$V/data/users/$U"
+[ -f "$D/user.conf" ] || { say "ERROR: $U is not a VestaCP account on this server"; exit 3; }
+H=$(getent passwd "$U" | cut -d: -f6)
+[ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the home folder of $U was not found"; exit 3; }
+B=$(basename "$H")
+P=$(dirname "$H")
+case "$B" in *[!A-Za-z0-9._-]*) say "ERROR: the home folder's name cannot be used"; exit 3 ;; esac
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+X="$T/x"
+mkdir -p "$X/vesta/mail" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the account's metadata"
+printf '%s\n' "$U" > "$X/vesta/user"
+printf '%s\n' "$H" > "$X/vesta/home"
+for f in user.conf web.conf mail.conf dns.conf db.conf; do
+    [ -f "$D/$f" ] && cp "$D/$f" "$X/vesta/$f"
+done
+sed -n "s/^DOMAIN='\([^']*\)'.*/\1/p" "$D/web.conf" "$D/mail.conf" "$D/dns.conf" 2>/dev/null | tr 'A-Z' 'a-z' \
+    | grep -E '^[a-z0-9][a-z0-9.-]{0,252}$' | sort -u > "$T/domains.list"
+MAIN=$(sed -n "s/^DOMAIN='\([^']*\)'.*/\1/p" "$D/web.conf" 2>/dev/null | head -1 | tr 'A-Z' 'a-z')
+while IFS= read -r d; do
+    [ -f "$D/mail/$d.conf" ] && cp "$D/mail/$d.conf" "$X/vesta/mail/$d.conf"
+    for f in "$H/conf/dns/$d.db" "/etc/bind/$d.db" "/var/named/$d.db"; do
+        if [ -f "$f" ]; then cp "$f" "$X/dnszones/$d.db"; break; fi
+    done
+done < "$T/domains.list"
+for f in "/var/spool/cron/$U" "/var/spool/cron/crontabs/$U"; do
+    if [ -f "$f" ]; then cp "$f" "$X/cron/$U"; break; fi
+done
+# MySQL as VestaCP's own administrator (conf/mysql.conf), else root's own login.
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+CNF="$T/my.cnf"
+cv() { sed -n "1s/.*\b$1='\([^']*\)'.*/\1/p" "$V/conf/mysql.conf" 2>/dev/null; }
+if [ -f "$V/conf/mysql.conf" ] && [ -n "$(cv USER)" ]; then
+    { echo "[client]"; echo "user=$(cv USER)"; echo "password=\"$(cv PASSWORD)\""; h=$(cv HOST); [ -z "$h" ] || echo "host=$h"; } > "$CNF"
+else
+    printf '[client]\n' > "$CNF"
+fi
+q() { "$MYSQL" --defaults-extra-file="$CNF" -N -B -e "$1"; }
+: > "$X/mysql.sql"
+while IFS= read -r line; do
+    db=$(printf '%s' "$line" | sed -n "s/^DB='\([^']*\)'.*/\1/p")
+    du=$(printf '%s' "$line" | sed -n "s/.* DBUSER='\([^']*\)'.*/\1/p")
+    ty=$(printf '%s' "$line" | sed -n "s/.* TYPE='\([^']*\)'.*/\1/p")
+    printf '%s' "$db" | grep -Eq '^[A-Za-z0-9_]{1,64}$' || continue
+    if [ "$ty" = pgsql ]; then
+        if command -v pg_dump > /dev/null; then
+            say "Dumping database: $db"
+            runuser -u postgres -- pg_dump --no-owner --no-privileges "$db" > "$X/psql/$db.sql" 2> "$T/err" \
+                || { say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"; rm -f "$X/psql/$db.sql"; }
+        else
+            say "WARNING: pg_dump was not found: the database $db cannot be copied"
+        fi
+        continue
+    fi
+    if [ -z "$MYSQL" ] || [ -z "$DUMP" ]; then
+        say "WARNING: the mysql tools were not found: the database $db cannot be copied"
+        continue
+    fi
+    say "Dumping database: $db"
+    if "$DUMP" --defaults-extra-file="$CNF" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$db" > "$X/mysql/$db.sql" 2> "$T/err"; then :; else
+        say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"
+        rm -f "$X/mysql/$db.sql"
+    fi
+    if printf '%s' "$du" | grep -Eq '^[A-Za-z0-9_]{1,64}$'; then
+        for host in localhost '%'; do
+            q "SHOW GRANTS FOR '$du'@'$host'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql"
+        done
+    fi
+done < "$D/db.conf"
+# Files: the main domain's public_html becomes the account's web root; the mail is in mail/.
+esc() { printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g'; }
+XF="s|^$B/|homedir/|;s|^$B\$|homedir|"
+if [ -n "$MAIN" ] && [ -d "$H/web/$MAIN/public_html" ]; then
+    XF="s|^$B/web/$(esc "$MAIN")/public_html/|homedir/public_html/|;s|^$B/web/$(esc "$MAIN")/public_html\$|homedir/public_html|;$XF"
+fi
+say "Streaming the account's files and mail"
+tar -czf - --numeric-owner --ignore-failed-read --exclude="$B/conf" --exclude="$B/tmp" --exclude="$B/backup" \
+    --transform="$XF" -C "$X" vesta mysql psql dnszones cron mysql.sql -C "$P" "$B"
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
 /// A panel whose accounts are fetched over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -554,6 +672,8 @@ pub enum Panel {
     Cwp,
     /// DirectAdmin.
     Directadmin,
+    /// VestaCP (and HestiaCP).
+    Vestacp,
 }
 
 impl Panel {
@@ -565,6 +685,7 @@ impl Panel {
             Self::Cpanel => "cpanel",
             Self::Cwp => "cwp",
             Self::Directadmin => "directadmin",
+            Self::Vestacp => "vestacp",
         }
     }
 
@@ -576,6 +697,7 @@ impl Panel {
             Self::Cpanel => "cPanel",
             Self::Cwp => "CWP",
             Self::Directadmin => "DirectAdmin",
+            Self::Vestacp => "VestaCP",
         }
     }
 
@@ -585,6 +707,7 @@ impl Panel {
             Self::Cpanel => CPANEL_SCAN,
             Self::Cwp => CWP_SCAN,
             Self::Directadmin => DIRECTADMIN_SCAN,
+            Self::Vestacp => VESTACP_SCAN,
         }
     }
 
@@ -595,6 +718,7 @@ impl Panel {
             Self::Cpanel => CPANEL_EXPORT,
             Self::Cwp => CWP_EXPORT,
             Self::Directadmin => DIRECTADMIN_EXPORT,
+            Self::Vestacp => VESTACP_EXPORT,
         };
         valid_account(user).then(|| script.replace("__USER__", user))
     }
@@ -603,7 +727,7 @@ impl Panel {
     const fn plan_by_name(self) -> bool {
         matches!(
             self,
-            Self::Cpanel | Self::Webuzo | Self::Cwp | Self::Directadmin
+            Self::Cpanel | Self::Webuzo | Self::Cwp | Self::Directadmin | Self::Vestacp
         )
     }
 }
@@ -1039,6 +1163,46 @@ pub async fn directadmin_import(
     import(&state, Panel::Directadmin, &who, req).await
 }
 
+/// Scan a VestaCP (or HestiaCP) server: show its host key, then (once it is confirmed) list its
+/// accounts. The login must be root.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/vestacp/scan", tag = "migration",
+    operation_id = "scanVestacpServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_vestacp`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn vestacp_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Vestacp, req).await
+}
+
+/// Import accounts from a VestaCP (or HestiaCP) server: one transfer each, done one after the
+/// other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/vestacp/import", tag = "migration",
+    operation_id = "importFromVestacp", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn vestacp_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Vestacp, &who, req).await
+}
+
 async fn scan(
     state: &MigrationState,
     panel: Panel,
@@ -1087,6 +1251,7 @@ async fn scan(
                 Panel::Cpanel => "not_cpanel",
                 Panel::Cwp => "not_cwp",
                 Panel::Directadmin => "not_directadmin",
+                Panel::Vestacp => "not_vestacp",
             },
             format!(
                 "{} is not installed on this server (or the login cannot read its accounts: use root).",
@@ -1297,6 +1462,7 @@ async fn import(
                     Panel::Cpanel => "migration.cpanel_import",
                     Panel::Cwp => "migration.cwp_import",
                     Panel::Directadmin => "migration.directadmin_import",
+                    Panel::Vestacp => "migration.vestacp_import",
                 },
                 who,
                 t.id,
@@ -1444,7 +1610,13 @@ mod tests {
 
     #[test]
     fn only_plain_account_names_reach_the_script() {
-        for panel in [Panel::Webuzo, Panel::Cpanel, Panel::Cwp, Panel::Directadmin] {
+        for panel in [
+            Panel::Webuzo,
+            Panel::Cpanel,
+            Panel::Cwp,
+            Panel::Directadmin,
+            Panel::Vestacp,
+        ] {
             assert!(
                 panel
                     .export_script("alice_1")

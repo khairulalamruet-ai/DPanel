@@ -288,4 +288,24 @@ describe("Import menu", () => {
       dry_run: false,
     });
   });
+
+  it("scans a VestaCP server with the root login", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="vestacp" />);
+    expect(screen.getByTestId("import-tab-import")).toHaveTextContent("importMenu.tabServer");
+    expect(screen.getByTestId("import-tab-logs")).toBeInTheDocument();
+    expect(screen.queryByTestId("import-tab-enduser")).toBeNull();
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.scanUsers");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "vesta.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/vestacp/scan");
+    expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toEqual({
+      host: "vesta.example.com",
+      ssh_port: 22,
+      ssh_user: "root",
+      password: "pw",
+    });
+  });
 });

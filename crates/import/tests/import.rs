@@ -1073,3 +1073,111 @@ fn a_directadmin_backup_is_converted_then_read() {
             .any(|n| n.contains("access.log") || n.contains("home.tar"))
     );
 }
+
+/// What the panel's export script makes on a VestaCP server.
+fn vestacp_export() -> Vec<u8> {
+    tar_gz(&[
+        ("vesta/user", "alice\n"),
+        ("vesta/home", "/home/alice\n"),
+        (
+            "vesta/user.conf",
+            "FNAME='Alice'\nPACKAGE='gold'\nCONTACT='alice@example.org'\nDATE='2024-01-30'\n",
+        ),
+        (
+            "vesta/web.conf",
+            "DOMAIN='example.com' IP='203.0.113.10' ALIAS='www.example.com,example.org' TPL='default' SUSPENDED='no'\nDOMAIN='blog.example.com' IP='203.0.113.10' ALIAS='www.blog.example.com' SUSPENDED='no'\nDOMAIN='shop.net' IP='203.0.113.10' ALIAS='' SUSPENDED='no'\n",
+        ),
+        (
+            "vesta/mail.conf",
+            "DOMAIN='example.com' ANTIVIRUS='yes' CATCHALL='boss@gmail.com' ACCOUNTS='2'\nDOMAIN='mailonly.org' ACCOUNTS='0'\n",
+        ),
+        (
+            "vesta/dns.conf",
+            "DOMAIN='example.com' IP='203.0.113.10' TPL='default'\n",
+        ),
+        (
+            "vesta/mail/example.com.conf",
+            "ACCOUNT='info' ALIAS='sales,hello' AUTOREPLY='no' FWD='' FWD_ONLY='' MD5='{MD5}$1$abcdefgh$0123456789abcdefghijkl' QUOTA='512' U_DISK='1'\nACCOUNT='ops' ALIAS='' AUTOREPLY='no' FWD='team@gmail.com' FWD_ONLY='yes' MD5='{MD5}$1$hgfedcba$0123456789abcdefghijkl' QUOTA='unlimited'\n",
+        ),
+        (
+            "vesta/db.conf",
+            "DB='alice_wp' DBUSER='alice_wpu' MD5='*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19' HOST='localhost' TYPE='mysql' CHARSET='UTF8'\n",
+        ),
+        ("mysql/alice_wp.sql", "CREATE TABLE t (id int);\n"),
+        ("mysql.sql", ""),
+        ("dnszones/example.com.db", ZONE),
+        (
+            "cron/alice",
+            "MAILTO=alice@example.org\n*/5 * * * * php cron.php\n",
+        ),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/web/shop.net/public_html/index.html", "shop"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_vestacp_export_becomes_the_common_model() {
+    let m = read_backup(vestacp_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Vestacp);
+    assert_eq!(m.account.username, "alice");
+    assert_eq!(m.account.plan.as_deref(), Some("gold"));
+    assert_eq!(m.account.email.as_deref(), Some("alice@example.org"));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("blog.example.com").docroot.as_deref(),
+        Some("web/blog.example.com/public_html")
+    );
+    assert_eq!(d("shop.net").kind, DomainKind::Addon);
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert_eq!(d("mailonly.org").kind, DomainKind::Addon);
+    assert!(!m.domains.iter().any(|d| d.name.starts_with("www.")));
+    assert!(
+        m.databases
+            .iter()
+            .any(|db| db.name == "alice_wp" && db.engine == Engine::Mysql)
+    );
+    let u = m.db_users.iter().find(|u| u.name == "alice_wpu").unwrap();
+    assert_eq!(
+        u.password_hash.as_deref(),
+        Some("*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19")
+    );
+    assert_eq!(u.grants[0].database, "alice_wp");
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert_eq!(m.mailboxes.len(), 2);
+    let info = m.mailboxes.iter().find(|b| b.local == "info").unwrap();
+    assert_eq!(
+        info.password_hash.as_deref(),
+        Some("$1$abcdefgh$0123456789abcdefghijkl")
+    );
+    assert_eq!(info.quota_mb, Some(512));
+    assert!(info.maildir.is_some());
+    let ops = m.mailboxes.iter().find(|b| b.local == "ops").unwrap();
+    assert_eq!(ops.quota_mb, None);
+    assert!(ops.maildir.is_none());
+    let fwd = |l: &str| m.forwarders.iter().find(|f| f.local == l).unwrap();
+    assert_eq!(fwd("sales").destinations, vec!["info@example.com"]);
+    assert_eq!(fwd("ops").destinations, vec!["team@gmail.com"]);
+    assert_eq!(fwd("*").destinations, vec!["boss@gmail.com"]);
+}
+
+/// Reads a real export or backup named by `BP_IMPORT_FILE` and prints its model (a check of a
+/// file made on a real or stand-in server).
+#[test]
+#[ignore = "needs BP_IMPORT_FILE"]
+fn a_backup_file_given_by_name_is_read() {
+    let path = std::env::var("BP_IMPORT_FILE").expect("BP_IMPORT_FILE");
+    let m = read_backup(
+        std::io::BufReader::new(std::fs::File::open(path).unwrap()),
+        Limits::default(),
+    )
+    .unwrap();
+    println!("{}", serde_json::to_string_pretty(&m).unwrap());
+}

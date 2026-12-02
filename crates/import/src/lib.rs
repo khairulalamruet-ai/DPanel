@@ -17,6 +17,7 @@ pub mod directadmin;
 mod extract;
 mod model;
 mod plan;
+pub mod vestacp;
 pub mod webuzo;
 mod zone;
 
@@ -75,6 +76,8 @@ pub struct Webuzo;
 pub struct Cwp;
 /// DirectAdmin (the export the panel makes on a DirectAdmin server).
 pub struct Directadmin;
+/// VestaCP or HestiaCP (the export the panel makes on such a server).
+pub struct Vestacp;
 
 impl ImportSource for Cpanel {
     fn kind(&self) -> SourceKind {
@@ -151,6 +154,21 @@ impl ImportSource for Directadmin {
     }
 }
 
+impl ImportSource for Vestacp {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Vestacp
+    }
+    fn detect(&self, a: &Archive) -> bool {
+        vestacp::detect(a)
+    }
+    fn keep_home(&self, path: &str) -> bool {
+        vestacp::keep_home(path)
+    }
+    fn parse(&self, a: &Archive) -> Result<ImportModel, ImportError> {
+        vestacp::parse(a)
+    }
+}
+
 /// Every source this build can read.
 #[must_use]
 pub fn sources() -> Vec<Box<dyn ImportSource>> {
@@ -158,6 +176,7 @@ pub fn sources() -> Vec<Box<dyn ImportSource>> {
         Box::new(Webuzo),
         Box::new(Cwp),
         Box::new(Directadmin),
+        Box::new(Vestacp),
         Box::new(Cpanel),
         Box::new(Cyberpanel),
     ]

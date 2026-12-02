@@ -71,8 +71,10 @@ pub enum SourceKind {
     Webuzo,
     /// CWP, Control Web Panel (an account exported by this panel over SSH).
     Cwp,
-    /// DirectAdmin (an account exported by this panel over SSH).
+    /// DirectAdmin (an account exported by this panel over SSH, or DirectAdmin's own backup).
     Directadmin,
+    /// VestaCP or HestiaCP (an account exported by this panel over SSH).
+    Vestacp,
 }
 
 /// Where the backup came from.

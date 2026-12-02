@@ -49,6 +49,7 @@ const TABS: Record<string, Tab[]> = {
   cpanel: ["import", "enduser", "backup", "live", "logs"],
   cwp: ["import", "logs"],
   directadmin: ["import", "enduser", "backup", "logs"],
+  vestacp: ["import", "logs"],
 };
 
 /** The panels whose accounts can come with their own login, or from a backup file. */
@@ -67,7 +68,9 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
 
   const label = (k: Tab) =>
     k === "import"
-      ? source === "cpanel" || source === "cwp" || source === "directadmin"
+      ? source === "vestacp"
+        ? t("importMenu.tabServer")
+        : source === "cpanel" || source === "cwp" || source === "directadmin"
         ? t("importMenu.tabMultiple")
         : t("importMenu.tabImport", { name })
       : t(`importMenu.tab.${k}`);
@@ -207,14 +210,25 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                   ? t("importMenu.cwpHost")
                   : panel === "directadmin"
                     ? t("importMenu.daHost")
-                    : t("importMenu.host")}
+                    : panel === "vestacp"
+                      ? t("importMenu.vestaHost")
+                      : t("importMenu.host")}
             </span>
-            <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="203.0.113.10" data-testid="webuzo-host" />
+            <Input
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              placeholder={panel === "vestacp" ? t("importMenu.vestaHostPlaceholder") : "203.0.113.10"}
+              data-testid="webuzo-host"
+            />
           </label>
           {panel !== "webuzo" && (
             <label className="space-y-1.5 text-sm">
               <span className="font-medium">
-                {panel === "cpanel" ? t("importMenu.whmUser") : t("importMenu.userNameRequired")}
+                {panel === "cpanel"
+                  ? t("importMenu.whmUser")
+                  : panel === "vestacp"
+                    ? t("importMenu.sshUser")
+                    : t("importMenu.userNameRequired")}
               </span>
               <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="cpanel-user" />
               <span className="block text-xs text-muted-foreground">{t("importMenu.whmUserHelp")}</span>
@@ -290,7 +304,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                 ? t("importMenu.fetchAccounts")
                 : panel === "directadmin"
                   ? t("importMenu.scanDa")
-                  : t("importMenu.scan")}
+                  : panel === "vestacp"
+                    ? t("importMenu.scanUsers")
+                    : t("importMenu.scan")}
           </Button>
         </div>
         <p className="mt-4 text-center text-sm text-muted-foreground">
@@ -300,7 +316,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
               ? t("importMenu.noteCwp")
               : panel === "directadmin"
                 ? t("importMenu.noteDa")
-                : t("importMenu.note")}
+                : panel === "vestacp"
+                  ? t("importMenu.noteVesta")
+                  : t("importMenu.note")}
         </p>
       </Panel>
 
