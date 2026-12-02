@@ -123,7 +123,9 @@ export const planFields = (mode: PlanMode, planId: string) => ({
   account_plan_id: mode === "existing" && planId ? planId : undefined,
 });
 
-export function importWithAccountLogin(body: {
+export function importWithAccountLogin(panel: "cpanel" | "directadmin", body: {
+  /** DirectAdmin: take the newest backup already in the account's backups folder. */
+  use_existing_backup?: boolean;
   host: string;
   port?: number;
   username: string;
@@ -134,13 +136,13 @@ export function importWithAccountLogin(body: {
   account_plan_id?: string;
   on_conflict: "fail" | "rename" | "skip";
 }): Promise<Transfer> {
-  return apiFetch("/api/v1/admin/migration/cpanel/user-import", {
+  return apiFetch(`/api/v1/admin/migration/${panel}/user-import`, {
     method: "POST",
     body: JSON.stringify({ ...body, dry_run: false }),
   });
 }
 
-export function importBackupFile(body: {
+export function importBackupFile(panel: "cpanel" | "directadmin", body: {
   backup_file: string;
   tenant_username: string;
   target_domain: string;
@@ -150,6 +152,6 @@ export function importBackupFile(body: {
 }): Promise<Transfer> {
   return apiFetch("/api/v1/admin/migration/transfers", {
     method: "POST",
-    body: JSON.stringify({ ...body, source_type: "cpanel", dry_run: false }),
+    body: JSON.stringify({ ...body, source_type: panel, dry_run: false }),
   });
 }

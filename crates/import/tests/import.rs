@@ -958,3 +958,102 @@ fn a_directadmin_export_becomes_the_common_model() {
     );
     assert!(m.warnings.iter().any(|w| w.code == "forwarder_skipped"));
 }
+
+/// A backup DirectAdmin made itself, compressed with zstd as DirectAdmin does now.
+fn directadmin_backup() -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    let files: &[(&str, &str)] = &[
+        (
+            "backup/user.conf",
+            "username=alice\ndomain=Example.com\nemail=a@example.org\npackage=Gold\n",
+        ),
+        (
+            "backup/crontab.conf",
+            "MAILTO=a@example.org\n1=*/5 * * * * php cron.php\n",
+        ),
+        ("backup/example.com/domain.conf", "domain=example.com\n"),
+        ("backup/example.com/subdomain.list", "blog\n"),
+        (
+            "backup/example.com/domain.pointers",
+            "example.org=type=alias\n",
+        ),
+        ("backup/example.com/email/passwd", "info:$6$abcdefgh$xyz\n"),
+        ("backup/example.com/email/quota", "info:536870912\n"),
+        (
+            "backup/example.com/email/aliases",
+            "sales: boss@gmail.com\n",
+        ),
+        ("backup/example.com/example.com.db", ZONE),
+        ("backup/shop.net/domain.conf", "domain=shop.net\n"),
+        ("backup/alice_wp.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "backup/alice_wp.conf",
+            "accesshosts=0=localhost\nalice_wpu=alter_priv=Y&passwd=%2A2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19\n",
+        ),
+        ("backup/home.tar.gz", "not read"),
+        ("domains/example.com/public_html/index.php", "<?php echo 1;"),
+        ("domains/example.com/logs/access.log", "skipped"),
+        ("domains/shop.net/public_html/index.html", "shop"),
+        (
+            "imap/example.com/info/Maildir/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ];
+    for (path, content) in files {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(content.len() as u64);
+        h.set_mode(0o644);
+        h.set_entry_type(tar::EntryType::Regular);
+        tar.append_data(&mut h, path, content.as_bytes()).unwrap();
+    }
+    zstd::stream::encode_all(tar.into_inner().unwrap().as_slice(), 3).unwrap()
+}
+
+#[test]
+fn a_directadmin_backup_is_converted_then_read() {
+    use builtpanel_import::directadmin;
+    let raw = directadmin_backup();
+    assert!(directadmin::is_backup(raw.as_slice()));
+    assert!(!directadmin::is_backup(directadmin_export().as_slice()));
+    let mut out = Vec::new();
+    let done = directadmin::convert_backup(|| Ok(raw.as_slice()), &mut out).unwrap();
+    assert_eq!(done.user, "alice");
+    assert_eq!(done.main_domain.as_deref(), Some("example.com"));
+    let m = read_backup(out.as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Directadmin);
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(
+        d("shop.net").docroot.as_deref(),
+        Some("domains/shop.net/public_html")
+    );
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert!(m.databases.iter().any(|db| db.name == "alice_wp"));
+    let u = m.db_users.iter().find(|u| u.name == "alice_wpu").unwrap();
+    assert_eq!(
+        u.password_hash.as_deref(),
+        Some("*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19")
+    );
+    let b = &m.mailboxes[0];
+    assert_eq!((b.local.as_str(), b.quota_mb), ("info", Some(512)));
+    assert!(b.maildir.is_some());
+    assert_eq!(m.forwarders.len(), 1);
+    assert!(m.warnings.iter().any(|w| w.code == "backup_part_skipped"));
+    // The files: the main domain's web root as `public_html`, the logs left behind.
+    let mut names = Vec::new();
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(out.as_slice()));
+    for e in tar.entries().unwrap() {
+        names.push(e.unwrap().path().unwrap().to_string_lossy().into_owned());
+    }
+    assert!(names.contains(&"homedir/public_html/index.php".to_owned()));
+    assert!(names.contains(&"homedir/domains/shop.net/public_html/index.html".to_owned()));
+    assert!(names.contains(&"homedir/mail/example.com/info/cur/1700000000.M1:2,S".to_owned()));
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("access.log") || n.contains("home.tar"))
+    );
+}

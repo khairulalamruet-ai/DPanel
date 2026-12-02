@@ -15,20 +15,26 @@ fn err(e: impl std::fmt::Display) -> ImportError {
     ImportError::Archive(e.to_string())
 }
 
-/// A tar reader over a gzip stream or a plain tar.
-fn tar_of<'a, R: Read + 'a>(reader: R) -> Result<tar::Archive<Box<dyn Read + 'a>>, ImportError> {
+/// The tar inside a gzip or zstd stream, or a plain tar.
+pub(crate) fn decompressed<'a, R: Read + 'a>(reader: R) -> Result<Box<dyn Read + 'a>, ImportError> {
     let mut reader = std::io::BufReader::new(reader);
-    let gz = reader.fill_buf().map_err(err)?.starts_with(&[0x1f, 0x8b]);
-    let boxed: Box<dyn Read + 'a> = if gz {
+    let head = reader.fill_buf().map_err(err)?;
+    Ok(if head.starts_with(&[0x1f, 0x8b]) {
         Box::new(flate2::read::GzDecoder::new(reader))
+    } else if head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        Box::new(zstd::stream::read::Decoder::with_buffer(reader).map_err(err)?)
     } else {
         Box::new(reader)
-    };
-    Ok(tar::Archive::new(boxed))
+    })
+}
+
+/// A tar reader over a gzip or zstd stream or a plain tar.
+fn tar_of<'a, R: Read + 'a>(reader: R) -> Result<tar::Archive<Box<dyn Read + 'a>>, ImportError> {
+    Ok(tar::Archive::new(decompressed(reader)?))
 }
 
 /// An entry's path as the model writes it: cleaned, and safe (no `..`, nothing absolute).
-fn clean(path: &str) -> Result<Option<String>, ImportError> {
+pub(crate) fn clean(path: &str) -> Result<Option<String>, ImportError> {
     let path = path.trim_end_matches('/').trim_start_matches("./");
     if path.is_empty() || path == "." {
         return Ok(None);
@@ -44,7 +50,7 @@ fn clean(path: &str) -> Result<Option<String>, ImportError> {
 }
 
 /// The path with its first folder taken off, when there is one.
-fn below_root(path: &str) -> Option<&str> {
+pub(crate) fn below_root(path: &str) -> Option<&str> {
     path.split_once('/').map(|(_, rest)| rest)
 }
 

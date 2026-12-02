@@ -138,6 +138,31 @@ pub async fn insert(pool: &PgPool, new: &NewTransfer<'_>) -> Result<Transfer, sq
     row(&r)
 }
 
+/// Points a transfer at another backup file (one made out of the first) and sets the account's
+/// name and main domain here, when they were left to the backup.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_source(
+    pool: &PgPool,
+    id: Uuid,
+    backup_file: &str,
+    tenant_username: &str,
+    target_domain: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE migration_transfers SET backup_file = $2, tenant_username = $3, \
+         target_domain = $4, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(backup_file)
+    .bind(tenant_username)
+    .bind(target_domain)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// The newest transfers first.
 ///
 /// # Errors

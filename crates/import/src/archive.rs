@@ -1,4 +1,4 @@
-//! Reading the table of contents of a backup archive (tar, plain or gzip).
+//! Reading the table of contents of a backup archive (tar: plain, gzip or zstd).
 //!
 //! The archive is read once, front to back. File contents are kept only when they are
 //! small (and not part of the home directory): they are the panel's own metadata. What the
@@ -56,7 +56,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    /// Reads the table of contents. `reader` may be a gzip stream or a plain tar.
+    /// Reads the table of contents. `reader` may be a gzip or zstd stream or a plain tar.
     /// Paths under the home directory are listed in [`Archive::home_paths`] only when
     /// `keep_home` says so (for example the mail directories' top level).
     ///
@@ -68,19 +68,8 @@ impl Archive {
         limits: Limits,
         keep_home: impl Fn(&str) -> bool,
     ) -> Result<Self, ImportError> {
-        let mut head = [0u8; 2];
-        let mut reader = std::io::BufReader::new(reader);
-        {
-            use std::io::BufRead;
-            let buf = reader.fill_buf().map_err(archive_error)?;
-            head[..buf.len().min(2)].copy_from_slice(&buf[..buf.len().min(2)]);
-        }
-        if head == [0x1f, 0x8b] {
-            let gz = flate2::read::GzDecoder::new(reader);
-            Self::scan_tar(gz, limits, &keep_home)
-        } else {
-            Self::scan_tar(reader, limits, &keep_home)
-        }
+        let reader = crate::extract::decompressed(reader)?;
+        Self::scan_tar(reader, limits, &keep_home)
     }
 
     fn scan_tar<R: Read>(

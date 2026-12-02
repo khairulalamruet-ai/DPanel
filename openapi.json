@@ -6412,6 +6412,62 @@
         ]
       }
     },
+    "/api/v1/admin/migration/directadmin/user-import": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Start an import with the account's own DirectAdmin login: the login is tried at once (so a\nwrong one fails here), then the backup is made (or the newest one taken), fetched, converted\nand imported in the background.",
+        "operationId": "importDirectadminAccountWithItsLogin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectadminUserImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The transfer, under way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationTransferView"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`login_refused`, `certificate_not_trusted`, `server_unreachable`, `no_backup` or `import_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/migration/transfers": {
       "get": {
         "tags": [
@@ -32588,9 +32644,7 @@
         "type": "object",
         "description": "A transfer to start. The backup is a file in the import folder (`backup_file`) or is fetched\nfrom another server over SSH (`remote_host` and what goes with it). The password or key is\nused for that one connection and is kept nowhere.",
         "required": [
-          "source_type",
-          "tenant_username",
-          "target_domain"
+          "source_type"
         ],
         "properties": {
           "account_plan_by_name": {
@@ -32677,7 +32731,7 @@
           },
           "source_type": {
             "type": "string",
-            "description": "`cpanel` or `cyberpanel` (`openpanel` and `builtpanel_archive` are not readable yet)."
+            "description": "`cpanel`, `cyberpanel` or `directadmin` (`openpanel` and `builtpanel_archive` are not\nreadable yet). A DirectAdmin backup may be the one DirectAdmin makes (`.tar.zst` or\n`.tar.gz`); it is converted first."
           },
           "ssh_key": {
             "type": [
@@ -32697,11 +32751,11 @@
           },
           "target_domain": {
             "type": "string",
-            "description": "The main domain here."
+            "description": "The main domain here. May be left empty for a DirectAdmin backup in the import folder:\nits main domain is used."
           },
           "tenant_username": {
             "type": "string",
-            "description": "The account's name here."
+            "description": "The account's name here. May be left empty for a DirectAdmin backup in the import\nfolder: its user name is used."
           }
         }
       },
@@ -33230,6 +33284,77 @@
           },
           "settings": {
             "description": "What is not secret (host, bucket, path, user ...)."
+          }
+        }
+      },
+      "DirectadminUserImport": {
+        "type": "object",
+        "description": "An import with the account's own DirectAdmin login.",
+        "required": [
+          "host",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "account_plan_by_name": {
+            "type": "boolean",
+            "description": "Use the plan here named like its DirectAdmin package, when there is one."
+          },
+          "account_plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The plan the account gets here."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only plan (default `false`)."
+          },
+          "host": {
+            "type": "string",
+            "description": "The DirectAdmin server's host name or address."
+          },
+          "insecure_tls": {
+            "type": "boolean",
+            "description": "Do not check the server's certificate (a self-signed one). The password is then sent to\nwhoever answers at that address."
+          },
+          "on_conflict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`fail` (default), `rename` or `skip`."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "Its password (or a login key). Kept in memory while the backup is made and fetched."
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "DirectAdmin's port (default 2222).",
+            "minimum": 0
+          },
+          "tenant_username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account's name here (default: the same, without characters not allowed here)."
+          },
+          "use_existing_backup": {
+            "type": "boolean",
+            "description": "Take the newest backup already in the account's `backups` folder (`.tar.zst` or\n`.tar.gz`) instead of having DirectAdmin make one."
+          },
+          "username": {
+            "type": "string",
+            "description": "The DirectAdmin account's user name."
           }
         }
       },
@@ -36569,8 +36694,6 @@
           "id",
           "source_type",
           "backup_file",
-          "tenant_username",
-          "target_domain",
           "dry_run",
           "status",
           "progress_percent",
@@ -36657,11 +36780,11 @@
           },
           "target_domain": {
             "type": "string",
-            "description": "The main domain here."
+            "description": "The main domain here. May be left empty for a DirectAdmin backup in the import folder:\nits main domain is used."
           },
           "tenant_username": {
             "type": "string",
-            "description": "The account's name here."
+            "description": "The account's name here. May be left empty for a DirectAdmin backup in the import\nfolder: its user name is used."
           },
           "updated_at": {
             "type": "string",

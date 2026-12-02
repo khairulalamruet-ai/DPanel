@@ -1007,3 +1007,251 @@ async fn the_cpanel_server_scan_lists_its_accounts(pool: PgPool) {
             .contains("Admin import started: cPanel account alice")
     );
 }
+
+/// A backup DirectAdmin made itself (`backup/`, `domains/`, `imap/`).
+fn directadmin_backup() -> Vec<u8> {
+    tar_gz(&[
+        (
+            "backup/user.conf",
+            "username=alice_da\ndomain=example.com\nemail=a@example.org\npackage=Gold\n",
+        ),
+        ("backup/crontab.conf", "1=*/5 * * * * php cron.php\n"),
+        ("backup/example.com/domain.conf", "domain=example.com\n"),
+        ("backup/example.com/subdomain.list", "blog\n"),
+        ("backup/example.com/email/passwd", "info:$6$abcdefgh$xyz\n"),
+        ("backup/alice_da_wp.sql", "CREATE TABLE t (id int);\n"),
+        ("domains/example.com/public_html/index.php", "<?php echo 1;"),
+        (
+            "imap/example.com/info/Maildir/cur/1.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL (DATABASE_URL)"]
+async fn a_directadmin_backup_in_the_import_folder_is_converted_and_planned(pool: PgPool) {
+    let e = env_with(&pool, false).await;
+    let root = e
+        .sign_in(account(&pool, "admin", "rootuser", &["super_admin"]).await)
+        .await;
+    std::fs::write(
+        e.spool.join("migration/user.admin.alice_da.tar.gz"),
+        directadmin_backup(),
+    )
+    .unwrap();
+    let path = "/api/v1/admin/migration/transfers";
+    // Not a DirectAdmin backup: refused at once.
+    std::fs::write(e.spool.join("migration/cpmove-alice.tar.gz"), cpmove()).unwrap();
+    let (status, got) = e
+        .call(
+            &root,
+            "POST",
+            path,
+            Some(json!({"source_type": "directadmin", "backup_file": "cpmove-alice.tar.gz"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+
+    let (status, made) = e
+        .call(
+            &root,
+            "POST",
+            path,
+            Some(
+                json!({"source_type": "directadmin", "backup_file": "user.admin.alice_da.tar.gz"}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["tenant_username"], "aliceda");
+    assert_eq!(made["target_domain"], "example.com");
+    let done = wait_for_end(&e, &root, made["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["plan"]["ok"], true, "{done}");
+    assert_eq!(done["plan"]["model"]["source"]["kind"], "directadmin");
+    assert!(
+        done["logs"]
+            .to_string()
+            .contains("Converted the backup of alice_da"),
+        "{done}"
+    );
+    let file = done["backup_file"].as_str().unwrap();
+    assert!(file.starts_with("da-"), "{file}");
+    // The administrator's file stays; the converted one is next to it.
+    assert!(
+        e.spool
+            .join("migration/user.admin.alice_da.tar.gz")
+            .exists()
+    );
+    assert!(e.spool.join("migration").join(file).exists());
+}
+
+/// A DirectAdmin stand-in on plain HTTP: basic login, the domain list, a site backup that
+/// appears in `~/backups`, its download and removal.
+async fn fake_directadmin(backup: Vec<u8>) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::{extract::Form, http::HeaderMap, response::IntoResponse, routing::get};
+    use std::collections::HashMap;
+    let calls: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let backup = Arc::new(backup);
+    const NAME: &str = "backup-Dec-02-2026-1.tar.gz";
+    // alice:da-pass
+    let authed = |h: &HeaderMap| {
+        h.get("authorization").and_then(|v| v.to_str().ok()) == Some("Basic YWxpY2U6ZGEtcGFzcw==")
+    };
+    let (c1, c2, c3, s1, s2, s3, b1) = (
+        calls.clone(),
+        calls.clone(),
+        calls.clone(),
+        started.clone(),
+        started.clone(),
+        started.clone(),
+        backup.clone(),
+    );
+    let app = Router::new()
+        .route(
+            "/CMD_API_SHOW_DOMAINS",
+            get(move |h: HeaderMap| async move {
+                if !authed(&h) {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                "list[]=example.com".into_response()
+            }),
+        )
+        .route(
+            "/CMD_API_SITE_BACKUP",
+            axum::routing::post(
+                move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
+                    let (calls, started) = (c1.clone(), s1.clone());
+                    async move {
+                        if !authed(&h) {
+                            return StatusCode::UNAUTHORIZED.into_response();
+                        }
+                        calls.lock().unwrap().push(format!(
+                            "backup {} {}",
+                            f.get("action").cloned().unwrap_or_default(),
+                            f.get("select11").cloned().unwrap_or_default()
+                        ));
+                        started.store(true, std::sync::atomic::Ordering::SeqCst);
+                        "error=0&text=Backup%20creation%20added%20to%20queue".into_response()
+                    }
+                },
+            ),
+        )
+        .route(
+            "/CMD_API_FILE_MANAGER",
+            get(move |h: HeaderMap| {
+                let (started, size) = (s2.clone(), backup.len());
+                async move {
+                    if !authed(&h) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    if started.load(std::sync::atomic::Ordering::SeqCst) {
+                        format!("%2Fbackups%2F{NAME}=size%3D{size}%26type%3Dfile").into_response()
+                    } else {
+                        String::new().into_response()
+                    }
+                }
+            })
+            .post(
+                move |h: HeaderMap, Form(f): Form<HashMap<String, String>>| {
+                    let calls = c2.clone();
+                    async move {
+                        if authed(&h) {
+                            calls.lock().unwrap().push(format!(
+                                "{} {}",
+                                f.get("button").cloned().unwrap_or_default(),
+                                f.get("select0").cloned().unwrap_or_default()
+                            ));
+                        }
+                        "error=0".into_response()
+                    }
+                },
+            ),
+        )
+        .route(
+            &format!("/CMD_FILE_MANAGER/backups/{NAME}"),
+            get(move |h: HeaderMap| {
+                let (b, ok, calls) = (
+                    b1.clone(),
+                    s3.load(std::sync::atomic::Ordering::SeqCst),
+                    c3.clone(),
+                );
+                async move {
+                    if !authed(&h) || !ok {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    calls.lock().unwrap().push("download".to_owned());
+                    b.as_ref().clone().into_response()
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (port, calls)
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL (DATABASE_URL)"]
+async fn a_directadmin_account_comes_over_with_its_own_login(pool: PgPool) {
+    let e = env_with(&pool, true).await;
+    let root = e
+        .sign_in(account(&pool, "admin", "rootuser", &["super_admin"]).await)
+        .await;
+    let (port, calls) = fake_directadmin(directadmin_backup()).await;
+    let path = "/api/v1/admin/migration/directadmin/user-import";
+    let body = |pass: &str| json!({"host": "127.0.0.1", "port": port, "username": "alice", "password": pass, "dry_run": true});
+
+    let (status, got) = e.call(&root, "POST", path, Some(body("wrong"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(code(&got), "login_refused");
+
+    let (status, made) = e.call(&root, "POST", path, Some(body("da-pass"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["source_type"], "directadmin");
+    assert_eq!(made["target_domain"], "example.com");
+    assert_eq!(made["tenant_username"], "alice");
+    let done = wait_for_end(&e, &root, made["id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["plan"]["ok"], true, "{done}");
+    let logs = done["logs"].to_string();
+    assert!(
+        logs.contains("removed from the DirectAdmin server"),
+        "{logs}"
+    );
+    assert!(logs.contains("Converted the backup"), "{logs}");
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls.contains(&"backup backup database_data".to_owned()),
+        "{calls:?}"
+    );
+    assert!(calls.contains(&"download".to_owned()), "{calls:?}");
+    assert!(
+        calls.contains(&"delete /backups/backup-Dec-02-2026-1.tar.gz".to_owned()),
+        "{calls:?}"
+    );
+    // The fetched file is gone; only the converted one stays.
+    let left: Vec<String> = std::fs::read_dir(e.spool.join("migration"))
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        left.iter().all(|f| !f.starts_with("da-fetched-")),
+        "{left:?}"
+    );
+    for table in ["migration_transfers", "audit_logs"] {
+        let sql = format!("SELECT count(*) FROM {table} t WHERE row_to_json(t)::text LIKE $1");
+        let hits: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind("%da-pass%")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(hits, 0, "{table} holds the password");
+    }
+}

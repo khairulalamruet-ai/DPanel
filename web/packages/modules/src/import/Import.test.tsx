@@ -232,4 +232,60 @@ describe("Import menu", () => {
     await screen.findByTestId("webuzo-hostkey");
     expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/directadmin/scan");
   });
+
+  it("imports a DirectAdmin account with its own login, from a backup already there", async () => {
+    mockApiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path === "/api/v1/admin/plans") return { items: [] };
+      if (path.endsWith("/user-import")) return { id: "t3" };
+      if (path.endsWith("/migration/transfers")) return [];
+      throw new Error(`unexpected ${path} ${opts?.body ?? ""}`);
+    });
+    render(<ImportPage source="directadmin" />);
+    fireEvent.click(screen.getByTestId("import-tab-enduser"));
+    expect(screen.getByTestId("directadmin-enduser")).toHaveTextContent("importMenu.daHostRequired");
+    fireEvent.change(screen.getByTestId("enduser-host"), { target: { value: "da.example.com" } });
+    fireEvent.change(screen.getByTestId("enduser-user"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByTestId("enduser-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("enduser-existing"));
+    fireEvent.click(screen.getByTestId("enduser-start"));
+    await waitFor(() => expect(mockApiFetch.mock.calls.some(([p]) => p.endsWith("/user-import"))).toBe(true));
+    const [path, sent] = mockApiFetch.mock.calls.find(([p]) => p.endsWith("/user-import"))!;
+    expect(path).toBe("/api/v1/admin/migration/directadmin/user-import");
+    expect(JSON.parse(sent.body)).toEqual({
+      use_existing_backup: true,
+      host: "da.example.com",
+      username: "alice",
+      password: "pw",
+      insecure_tls: false,
+      on_conflict: "fail",
+      account_plan_by_name: true,
+      dry_run: false,
+    });
+  });
+
+  it("imports a DirectAdmin backup file without a name or domain", async () => {
+    mockApiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path === "/api/v1/admin/plans") return { items: [] };
+      if (path.endsWith("/migration/transfers")) return opts?.body ? { id: "t4" } : [];
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<ImportPage source="directadmin" />);
+    fireEvent.click(screen.getByTestId("import-tab-backup"));
+    fireEvent.change(screen.getByTestId("backup-file"), { target: { value: "user.admin.alice.tar.zst" } });
+    fireEvent.click(screen.getByTestId("plan-default"));
+    fireEvent.click(screen.getByTestId("backup-start"));
+    await waitFor(() =>
+      expect(mockApiFetch.mock.calls.some(([p, o]) => p.endsWith("/migration/transfers") && o?.method === "POST")).toBe(true),
+    );
+    const [, sent] = mockApiFetch.mock.calls.find(([p, o]) => p.endsWith("/migration/transfers") && o?.method === "POST")!;
+    expect(JSON.parse(sent.body)).toEqual({
+      backup_file: "user.admin.alice.tar.zst",
+      tenant_username: "",
+      target_domain: "",
+      on_conflict: "fail",
+      account_plan_by_name: false,
+      source_type: "directadmin",
+      dry_run: false,
+    });
+  });
 });

@@ -48,8 +48,11 @@ const TABS: Record<string, Tab[]> = {
   webuzo: ["import", "live", "logs"],
   cpanel: ["import", "enduser", "backup", "live", "logs"],
   cwp: ["import", "logs"],
-  directadmin: ["import", "logs"],
+  directadmin: ["import", "enduser", "backup", "logs"],
 };
+
+/** The panels whose accounts can come with their own login, or from a backup file. */
+type FilePanel = "cpanel" | "directadmin";
 
 /** Import > Import from <panel>. */
 export function ImportPage({ source: given }: { source?: string } = {}) {
@@ -99,8 +102,10 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
             ))}
           </div>
           {tab === "import" && <ServerForm key={source} panel={source as ScanPanel} onStarted={() => setTab("logs")} />}
-          {tab === "enduser" && <AccountLoginForm onStarted={() => setTab("logs")} />}
-          {tab === "backup" && <BackupFileForm onStarted={() => setTab("logs")} />}
+          {tab === "enduser" && (
+            <AccountLoginForm key={source} panel={source as FilePanel} onStarted={() => setTab("logs")} />
+          )}
+          {tab === "backup" && <BackupFileForm key={source} panel={source as FilePanel} onStarted={() => setTab("logs")} />}
           {tab === "live" && <LiveTransfers />}
           {tab === "logs" && <TransferLogs source={source} />}
         </>
@@ -455,17 +460,19 @@ function PlanPicker({
   );
 }
 
-/** Import from cPanel > Import with enduser credentials. */
-function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
+/** Import from cPanel or DirectAdmin > Import with enduser credentials. */
+function AccountLoginForm({ panel, onStarted }: { panel: FilePanel; onStarted: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [host, setHost] = useState("");
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [selfSigned, setSelfSigned] = useState(false);
+  const [existing, setExisting] = useState(false);
   const [mode, setMode] = useState<PlanMode>("backup");
   const [planId, setPlanId] = useState("");
   const [busy, setBusy] = useState(false);
+  const da = panel === "directadmin";
 
   const start = async () => {
     if (!host.trim() || !user.trim() || !password) {
@@ -474,7 +481,8 @@ function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
     }
     setBusy(true);
     try {
-      await importWithAccountLogin({
+      await importWithAccountLogin(panel, {
+        ...(da ? { use_existing_backup: existing } : {}),
         host: host.trim(),
         username: user.trim().toLowerCase(),
         password,
@@ -493,10 +501,10 @@ function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
   };
 
   return (
-    <Panel title={t("importMenu.tab.enduser")} testId="cpanel-enduser">
+    <Panel title={t("importMenu.tab.enduser")} testId={`${panel}-enduser`}>
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-1.5 text-sm">
-          <span className="font-medium">{t("importMenu.cpanelHostRequired")}</span>
+          <span className="font-medium">{da ? t("importMenu.daHostRequired") : t("importMenu.cpanelHostRequired")}</span>
           <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="server.example.com" data-testid="enduser-host" />
         </label>
         <label className="space-y-1.5 text-sm">
@@ -515,6 +523,18 @@ function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
           <span className="block text-xs text-muted-foreground">{t("importMenu.passwordHelp")}</span>
         </label>
         <PlanPicker mode={mode} onMode={setMode} planId={planId} onPlan={setPlanId} />
+        {da && (
+          <label className="flex items-start gap-2 text-sm md:col-span-2">
+            <input
+              type="checkbox"
+              checked={existing}
+              onChange={(e) => setExisting(e.target.checked)}
+              className="mt-0.5"
+              data-testid="enduser-existing"
+            />
+            <span>{t("importMenu.scanExisting")}</span>
+          </label>
+        )}
         <label className="flex items-start gap-2 text-sm md:col-span-2">
           <input type="checkbox" checked={selfSigned} onChange={(e) => setSelfSigned(e.target.checked)} className="mt-0.5" />
           <span>
@@ -528,13 +548,18 @@ function AccountLoginForm({ onStarted }: { onStarted: () => void }) {
           {t("importMenu.startImport")}
         </Button>
       </div>
-      <p className="mt-4 text-center text-sm text-muted-foreground">{t("importMenu.enduserNote")}</p>
+      <p className="mt-4 text-center text-sm text-muted-foreground">
+        {da ? t("importMenu.enduserNoteDa") : t("importMenu.enduserNote")}
+      </p>
     </Panel>
   );
 }
 
-/** Import from cPanel > Import from backup: a cpmove or full backup in the panel's import folder. */
-function BackupFileForm({ onStarted }: { onStarted: () => void }) {
+/**
+ * Import from cPanel or DirectAdmin > Import from backup: a backup in the panel's import folder.
+ * A DirectAdmin backup names its account and domain, so both may be left empty.
+ */
+function BackupFileForm({ panel, onStarted }: { panel: FilePanel; onStarted: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [file, setFile] = useState("");
@@ -543,15 +568,16 @@ function BackupFileForm({ onStarted }: { onStarted: () => void }) {
   const [mode, setMode] = useState<PlanMode>("backup");
   const [planId, setPlanId] = useState("");
   const [busy, setBusy] = useState(false);
+  const da = panel === "directadmin";
 
   const start = async () => {
-    if (!file.trim() || !user.trim() || !domain.trim()) {
+    if (!file.trim() || (!da && (!user.trim() || !domain.trim()))) {
       toast({ title: t("common.error"), description: t("importMenu.needBackup"), variant: "destructive" });
       return;
     }
     setBusy(true);
     try {
-      await importBackupFile({
+      await importBackupFile(panel, {
         backup_file: file.trim(),
         tenant_username: user.trim().toLowerCase(),
         target_domain: domain.trim().toLowerCase(),
@@ -568,21 +594,38 @@ function BackupFileForm({ onStarted }: { onStarted: () => void }) {
   };
 
   return (
-    <Panel title={t("importMenu.tab.backup")} testId="cpanel-backup">
+    <Panel title={t("importMenu.tab.backup")} testId={`${panel}-backup`}>
       <div className="grid gap-4 md:grid-cols-2">
         <div className="space-y-4">
           <label className="block space-y-1.5 text-sm">
-            <span className="font-medium">{t("importMenu.backupFile")}</span>
-            <Input value={file} onChange={(e) => setFile(e.target.value)} placeholder="cpmove-alice.tar.gz" data-testid="backup-file" />
-            <span className="block text-xs text-muted-foreground">{t("importMenu.backupFileHelp")}</span>
+            <span className="font-medium">{da ? t("importMenu.backupFileDa") : t("importMenu.backupFile")}</span>
+            <Input
+              value={file}
+              onChange={(e) => setFile(e.target.value)}
+              placeholder={da ? "user.admin.alice.tar.zst" : "cpmove-alice.tar.gz"}
+              data-testid="backup-file"
+            />
+            <span className="block text-xs text-muted-foreground">
+              {da ? t("importMenu.backupFileHelpDa") : t("importMenu.backupFileHelp")}
+            </span>
           </label>
           <label className="block space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.nameHere")}</span>
-            <Input value={user} onChange={(e) => setUser(e.target.value)} data-testid="backup-user" />
+            <Input
+              value={user}
+              onChange={(e) => setUser(e.target.value)}
+              placeholder={da ? t("importMenu.fromBackup") : undefined}
+              data-testid="backup-user"
+            />
           </label>
           <label className="block space-y-1.5 text-sm">
             <span className="font-medium">{t("importMenu.domain")}</span>
-            <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" data-testid="backup-domain" />
+            <Input
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              placeholder={da ? t("importMenu.fromBackup") : "example.com"}
+              data-testid="backup-domain"
+            />
           </label>
         </div>
         <PlanPicker mode={mode} onMode={setMode} planId={planId} onPlan={setPlanId} />

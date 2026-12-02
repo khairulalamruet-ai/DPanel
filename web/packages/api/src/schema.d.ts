@@ -1230,6 +1230,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/migration/directadmin/user-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an import with the account's own DirectAdmin login: the login is tried at once (so a
+         *     wrong one fails here), then the backup is made (or the newest one taken), fetched, converted
+         *     and imported in the background.
+         */
+        post: operations["importDirectadminAccountWithItsLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/migration/transfers": {
         parameters: {
             query?: never;
@@ -7824,7 +7845,11 @@ export interface components {
             remote_ssh_port?: number | null;
             /** @description The login name on it. */
             remote_user?: string | null;
-            /** @description `cpanel` or `cyberpanel` (`openpanel` and `builtpanel_archive` are not readable yet). */
+            /**
+             * @description `cpanel`, `cyberpanel` or `directadmin` (`openpanel` and `builtpanel_archive` are not
+             *     readable yet). A DirectAdmin backup may be the one DirectAdmin makes (`.tar.zst` or
+             *     `.tar.gz`); it is converted first.
+             */
             source_type: string;
             /**
              * Format: password
@@ -7836,10 +7861,16 @@ export interface components {
              * @description The key's passphrase, when it has one.
              */
             ssh_key_passphrase?: string | null;
-            /** @description The main domain here. */
-            target_domain: string;
-            /** @description The account's name here. */
-            tenant_username: string;
+            /**
+             * @description The main domain here. May be left empty for a DirectAdmin backup in the import folder:
+             *     its main domain is used.
+             */
+            target_domain?: string;
+            /**
+             * @description The account's name here. May be left empty for a DirectAdmin backup in the import
+             *     folder: its user name is used.
+             */
+            tenant_username?: string;
         };
         /** @description A new user. */
         CreateUser: {
@@ -8099,6 +8130,46 @@ export interface components {
             name: string;
             /** @description What is not secret (host, bucket, path, user ...). */
             settings: unknown;
+        };
+        /** @description An import with the account's own DirectAdmin login. */
+        DirectadminUserImport: {
+            /** @description Use the plan here named like its DirectAdmin package, when there is one. */
+            account_plan_by_name?: boolean;
+            /**
+             * Format: uuid
+             * @description The plan the account gets here.
+             */
+            account_plan_id?: string | null;
+            /** @description Only plan (default `false`). */
+            dry_run?: boolean;
+            /** @description The DirectAdmin server's host name or address. */
+            host: string;
+            /**
+             * @description Do not check the server's certificate (a self-signed one). The password is then sent to
+             *     whoever answers at that address.
+             */
+            insecure_tls?: boolean;
+            /** @description `fail` (default), `rename` or `skip`. */
+            on_conflict?: string | null;
+            /**
+             * Format: password
+             * @description Its password (or a login key). Kept in memory while the backup is made and fetched.
+             */
+            password: string;
+            /**
+             * Format: int32
+             * @description DirectAdmin's port (default 2222).
+             */
+            port?: number | null;
+            /** @description The account's name here (default: the same, without characters not allowed here). */
+            tenant_username?: string | null;
+            /**
+             * @description Take the newest backup already in the account's `backups` folder (`.tar.zst` or
+             *     `.tar.gz`) instead of having DirectAdmin make one.
+             */
+            use_existing_backup?: boolean;
+            /** @description The DirectAdmin account's user name. */
+            username: string;
         };
         /** @description A page of a folder. */
         DirectoryPage: {
@@ -9841,10 +9912,16 @@ export interface components {
             status: string;
             /** @description The steps, in order. */
             steps: components["schemas"]["StepView"][];
-            /** @description The main domain here. */
-            target_domain: string;
-            /** @description The account's name here. */
-            tenant_username: string;
+            /**
+             * @description The main domain here. May be left empty for a DirectAdmin backup in the import folder:
+             *     its main domain is used.
+             */
+            target_domain?: string;
+            /**
+             * @description The account's name here. May be left empty for a DirectAdmin backup in the import
+             *     folder: its user name is used.
+             */
+            tenant_username?: string;
             /**
              * Format: date-time
              * @description RFC 3339, UTC.
@@ -18064,6 +18141,48 @@ export interface operations {
                 };
             };
             /** @description `host_key_changed`, `login_refused`, `server_unreachable` or `not_directadmin` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importDirectadminAccountWithItsLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectadminUserImport"];
+            };
+        };
+        responses: {
+            /** @description The transfer, under way */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationTransferView"];
+                };
+            };
+            /** @description `login_refused`, `certificate_not_trusted`, `server_unreachable`, `no_backup` or `import_unavailable` */
             409: {
                 headers: {
                     [name: string]: unknown;

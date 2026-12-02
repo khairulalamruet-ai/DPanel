@@ -16,6 +16,7 @@
 use std::{fs::File, io::BufReader, path::PathBuf};
 
 pub mod cpanel_user;
+pub mod directadmin;
 pub mod exec;
 pub mod panels;
 pub mod remote;
@@ -93,6 +94,7 @@ pub fn admin_router() -> Router<MigrationState> {
         )
         .merge(panels::routes())
         .merge(cpanel_user::routes())
+        .merge(directadmin::routes())
 }
 
 fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> AppError {
@@ -131,9 +133,13 @@ pub struct MigrationTransferView {
     pub source_host: Option<String>,
     /// The backup's file name.
     pub backup_file: String,
-    /// The account's name here.
+    /// The account's name here. May be left empty for a DirectAdmin backup in the import
+    /// folder: its user name is used.
+    #[serde(default)]
     pub tenant_username: String,
-    /// The main domain here.
+    /// The main domain here. May be left empty for a DirectAdmin backup in the import folder:
+    /// its main domain is used.
+    #[serde(default)]
     pub target_domain: String,
     /// Whether it only plans.
     pub dry_run: bool,
@@ -410,6 +416,11 @@ async fn plan_transfer(state: &MigrationState, t: &Transfer) -> Result<bool, App
 
 /// Plans, and for a real import starts the executor in the background.
 async fn start(state: &MigrationState, t: &Transfer) -> Result<(), AppError> {
+    // A backup DirectAdmin made is converted first, which takes as long as the backup is big.
+    if t.source_type == "directadmin" {
+        directadmin::start(state.clone(), t.clone());
+        return Ok(());
+    }
     if plan_transfer(state, t).await? {
         tokio::spawn(exec::run(state.clone(), t.id));
     }
@@ -612,14 +623,20 @@ pub async fn show(
 /// used for that one connection and is kept nowhere.
 #[derive(Deserialize, ToSchema)]
 pub struct CreateTransfer {
-    /// `cpanel` or `cyberpanel` (`openpanel` and `builtpanel_archive` are not readable yet).
+    /// `cpanel`, `cyberpanel` or `directadmin` (`openpanel` and `builtpanel_archive` are not
+    /// readable yet). A DirectAdmin backup may be the one DirectAdmin makes (`.tar.zst` or
+    /// `.tar.gz`); it is converted first.
     pub source_type: String,
     /// The backup's file name in the import folder (not with `remote_host`).
     #[serde(default)]
     pub backup_file: Option<String>,
-    /// The account's name here.
+    /// The account's name here. May be left empty for a DirectAdmin backup in the import
+    /// folder: its user name is used.
+    #[serde(default)]
     pub tenant_username: String,
-    /// The main domain here.
+    /// The main domain here. May be left empty for a DirectAdmin backup in the import folder:
+    /// its main domain is used.
+    #[serde(default)]
     pub target_domain: String,
     /// Only plan (default `true`). With `false` the plan is carried out when nothing stands in
     /// its way.
@@ -689,12 +706,39 @@ pub async fn create(
     Json(req): Json<CreateTransfer>,
 ) -> Result<(StatusCode, Json<MigrationTransferView>), AppError> {
     let mut errors = Vec::new();
-    if !matches!(req.source_type.as_str(), "cpanel" | "cyberpanel") {
+    if !matches!(
+        req.source_type.as_str(),
+        "cpanel" | "cyberpanel" | "directadmin"
+    ) {
         errors.push(FieldError::new(
             "source_type",
             "unsupported_source",
-            "Only cpanel and cyberpanel backups can be read.",
+            "Only cpanel, cyberpanel and directadmin backups can be read.",
         ));
+    }
+    // A DirectAdmin backup in the import folder names its account and main domain.
+    let mut tenant_username = req.tenant_username.trim().to_ascii_lowercase();
+    let mut target_domain = req.target_domain.trim().to_ascii_lowercase();
+    if req.source_type == "directadmin"
+        && req.remote_host.is_none()
+        && (tenant_username.is_empty() || target_domain.is_empty())
+        && let Some(f) = req.backup_file.as_deref().filter(|f| valid_file_name(f))
+    {
+        match directadmin::owner(state.spool_dir.join("migration").join(f)).await {
+            Some((user, main)) => {
+                if tenant_username.is_empty() {
+                    tenant_username = directadmin::tenant_name(&user);
+                }
+                if target_domain.is_empty() {
+                    target_domain = main.unwrap_or_default();
+                }
+            }
+            None => errors.push(FieldError::new(
+                "backup_file",
+                "not_a_backup",
+                "The file is not a DirectAdmin backup in the import folder.",
+            )),
+        }
     }
     let remote = if req.remote_host.is_some() {
         remote_source(&req, &mut errors, state.allow_local_sources)
@@ -709,15 +753,14 @@ pub async fn create(
         }
         None
     };
-    if builtpanel_domain::TenantUsername::parse(&req.tenant_username.to_ascii_lowercase()).is_err()
-    {
+    if builtpanel_domain::TenantUsername::parse(&tenant_username).is_err() {
         errors.push(FieldError::new(
             "tenant_username",
             "invalid_username",
             "Use 3 to 32 lower-case letters and digits, starting with a letter.",
         ));
     }
-    if builtpanel_domain::Fqdn::parse(&req.target_domain.to_ascii_lowercase()).is_err() {
+    if builtpanel_domain::Fqdn::parse(&target_domain).is_err() {
         errors.push(FieldError::new(
             "target_domain",
             "invalid_domain",
@@ -761,8 +804,8 @@ pub async fn create(
             source_type: &req.source_type,
             source_host: req.remote_host.as_deref(),
             backup_file,
-            tenant_username: &req.tenant_username.to_ascii_lowercase(),
-            target_domain: &req.target_domain.to_ascii_lowercase(),
+            tenant_username: &tenant_username,
+            target_domain: &target_domain,
             dry_run: req.dry_run,
             on_conflict: policy,
             created_by: who.account_id(),
@@ -957,12 +1000,12 @@ pub async fn remove(
         list, show, create, retry, cancel, remove,
         panels::webuzo_scan, panels::webuzo_import, panels::cpanel_scan, panels::cpanel_import,
         panels::cwp_scan, panels::cwp_import, panels::directadmin_scan, panels::directadmin_import,
-        cpanel_user::start_route
+        cpanel_user::start_route, directadmin::start_route
     ),
     components(schemas(
         MigrationTransferView, StepView, CreateTransfer,
         panels::PanelServer, panels::PanelScan, panels::PanelAccount, panels::PanelPick, panels::PanelImport,
-        cpanel_user::CpanelUserImport
+        cpanel_user::CpanelUserImport, directadmin::DirectadminUserImport
     )),
     tags((name = "migration", description = "Bring an account over from another hosting panel"))
 )]
