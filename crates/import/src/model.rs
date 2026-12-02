@@ -79,6 +79,8 @@ pub enum SourceKind {
     Plesk,
     /// ISPConfig (a client exported by this panel over SSH).
     Ispconfig,
+    /// InterWorx (a SiteWorx account exported by this panel over SSH).
+    Interworx,
 }
 
 /// Where the backup came from.

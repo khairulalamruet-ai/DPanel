@@ -52,6 +52,7 @@ const TABS: Record<string, Tab[]> = {
   vestacp: ["import", "logs"],
   plesk: ["import", "logs"],
   ispconfig: ["import", "logs"],
+  interworx: ["import", "logs"],
 };
 
 /** The panels whose accounts can come with their own login, or from a backup file. */
@@ -72,7 +73,7 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
     k === "import"
       ? source === "vestacp"
         ? t("importMenu.tabServer")
-        : source === "cpanel" || source === "cwp" || source === "directadmin" || source === "plesk" || source === "ispconfig"
+        : source === "cpanel" || source === "cwp" || source === "directadmin" || source === "plesk" || source === "ispconfig" || source === "interworx"
         ? t("importMenu.tabMultiple")
         : t("importMenu.tabImport", { name })
       : t(`importMenu.tab.${k}`);
@@ -218,7 +219,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                         ? t("importMenu.pleskHost")
                         : panel === "ispconfig"
                           ? t("importMenu.ispHost")
-                          : t("importMenu.host")}
+                          : panel === "interworx"
+                            ? t("importMenu.iwHost")
+                            : t("importMenu.host")}
             </span>
             <Input
               value={host}
@@ -320,7 +323,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                       ? t("importMenu.scanPlesk")
                       : panel === "ispconfig"
                         ? t("importMenu.scanIsp")
-                        : t("importMenu.scan")}
+                        : panel === "interworx"
+                          ? t("importMenu.scanIw")
+                          : t("importMenu.scan")}
           </Button>
         </div>
         <p className="mt-4 text-center text-sm text-muted-foreground">
@@ -336,7 +341,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                     ? t("importMenu.notePlesk")
                     : panel === "ispconfig"
                       ? t("importMenu.noteIsp")
-                      : t("importMenu.note")}
+                      : panel === "interworx"
+                        ? t("importMenu.noteIw")
+                        : t("importMenu.note")}
         </p>
       </Panel>
 

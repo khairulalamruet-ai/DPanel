@@ -48,9 +48,9 @@ describe("Import menu", () => {
     ]);
   });
 
-  it("says that the other panels come later", () => {
-    render(<ImportPage source="interworx" />);
-    expect(screen.getByTestId("import-coming")).toHaveTextContent("importMenu.coming name=InterWorx");
+  it("says that an unknown panel is not ready", () => {
+    render(<ImportPage source="nope" />);
+    expect(screen.getByTestId("import-coming")).toBeInTheDocument();
   });
 
   it("confirms the host key, lists the accounts and starts the import", async () => {
@@ -346,5 +346,17 @@ describe("Import menu", () => {
       ssh_port: 22,
       password: "pw",
     });
+  });
+
+  it("scans an InterWorx server", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="interworx" />);
+    expect(screen.getByTestId("import-tab-import")).toHaveTextContent("importMenu.tabMultiple");
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.scanIw");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "iw.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/interworx/scan");
   });
 });

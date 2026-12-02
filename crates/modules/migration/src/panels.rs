@@ -73,6 +73,14 @@ pub fn routes() -> Router<MigrationState> {
             "/api/v1/admin/migration/ispconfig/import",
             post(ispconfig_import),
         )
+        .route(
+            "/api/v1/admin/migration/interworx/scan",
+            post(interworx_scan),
+        )
+        .route(
+            "/api/v1/admin/migration/interworx/import",
+            post(interworx_import),
+        )
 }
 
 /// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
@@ -1020,6 +1028,192 @@ s=$?
 say "The export is complete"
 "#;
 
+/// Lists the SiteWorx accounts of an InterWorx server: one `BP-TSV` line each (system user,
+/// main domain). The accounts and their domains come from InterWorx's Apache files
+/// (`/etc/httpd/conf.d/vhost_<domain>.conf`: `SuexecUserGroup`, `ServerName`); the main domain
+/// is the one `listaccounts.pex` pairs with the user, else the first one.
+const INTERWORX_SCAN: &str = r#"[ -d /usr/local/interworx ] || [ -d /home/interworx ] || { echo BP-NOT-PANEL; exit 0; }
+ls /etc/httpd/conf.d/vhost_*.conf > /dev/null 2>&1 || { echo BP-NOT-PANEL; exit 0; }
+{
+    for p in /usr/local/interworx/bin/listaccounts.pex /home/interworx/bin/listaccounts.pex; do
+        [ -x "$p" ] && { "$p" 2>/dev/null | sed 's/^/LA /'; break; }
+    done
+    for f in /etc/httpd/conf.d/vhost_*.conf; do
+        awk '$1 == "SuexecUserGroup" && !u { u = $2 } $1 == "ServerName" && !d { d = $2 } END { if (u && d) print "VH", u, tolower(d) }' "$f"
+    done
+} | awk '
+    $1 == "LA" { la[++n] = " " $0 " "; next }
+    $1 == "VH" { if (!($2 in first)) { first[$2] = $3; order[++m] = $2 } doms[$2] = doms[$2] " " $3 }
+    END {
+        for (i = 1; i <= m; i++) {
+            u = order[i]; main = first[u]; k = split(doms[u], ds, " ")
+            for (j = 1; j <= n; j++) {
+                if (index(la[j], " " u " ") == 0) continue
+                for (x = 1; x <= k; x++) if (index(la[j], " " ds[x] " ") > 0) { main = ds[x]; break }
+            }
+            printf "BP-TSV\t%s\t%s\t\t\t\t\n", u, main
+        }
+    }'
+"#;
+
+/// Exports one SiteWorx account (its system user `__USER__`) as a tar.gz on standard output:
+/// its domains (from InterWorx's Apache files), its mailboxes with their password hashes and
+/// forwarders (vpopmail: the `vpopmail` MySQL table or each domain's `vpasswd`, and the
+/// `.qmail-*` files), a dump of each of its databases (`<user>_*`, read with the MySQL root login
+/// InterWorx keeps in `iworx.ini`) with the grants, the crontab and the home folder (the main
+/// domain's `html` as the web root, the mail in `homedir/mail/<domain>/<box>`). It says what
+/// it does on standard error, as `BP-LOG` lines; its temporary folder is removed however it ends.
+const INTERWORX_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+ls /etc/httpd/conf.d/vhost_*.conf > /dev/null 2>&1 || { say "ERROR: InterWorx was not found on this server"; exit 3; }
+H=$(getent passwd "$U" | cut -d: -f6)
+[ -n "$H" ] && [ -d "$H" ] || { say "ERROR: the home folder of $U was not found"; exit 3; }
+H=${H%/}
+B=$(basename "$H")
+P=$(dirname "$H")
+case "$B" in *[!A-Za-z0-9._-]*) say "ERROR: the home folder's name cannot be used"; exit 3 ;; esac
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+X="$T/x"
+mkdir -p "$X/interworx" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the account's metadata"
+printf '%s\n' "$U" > "$X/interworx/user"
+printf '%s\n' "$H" > "$X/interworx/home"
+# Domains: name, document root, aliases (space-separated), from each vhost file of the user.
+: > "$X/interworx/domains.tsv"
+for f in /etc/httpd/conf.d/vhost_*.conf; do
+    awk -v want="$U" '
+        $1 == "SuexecUserGroup" && !u { u = $2 }
+        $1 == "ServerName" && !d { d = tolower($2) }
+        $1 == "DocumentRoot" && !r { r = $2; gsub(/"/, "", r) }
+        $1 == "ServerAlias" { for (i = 2; i <= NF; i++) if (!(tolower($i) in seen)) { seen[tolower($i)] = 1; a = a " " tolower($i) } }
+        END { if (u == want && d) printf "%s\t%s\t%s\n", d, r, substr(a, 2) }' "$f" >> "$X/interworx/domains.tsv"
+done
+[ -s "$X/interworx/domains.tsv" ] || { say "ERROR: $U has no InterWorx domain on this server"; exit 3; }
+MAIN=""
+for p in /usr/local/interworx/bin/listaccounts.pex /home/interworx/bin/listaccounts.pex; do
+    [ -x "$p" ] || continue
+    MAIN=$("$p" 2>/dev/null | awk -v u="$U" -v doms="$(cut -f1 "$X/interworx/domains.tsv" | tr '\n' ' ')" '
+        { l = " " $0 " "; if (index(l, " " u " ") == 0) next; k = split(doms, ds, " "); for (i = 1; i <= k; i++) if (index(l, " " ds[i] " ")) { print ds[i]; exit } }')
+    break
+done
+[ -n "$MAIN" ] || MAIN=$(head -1 "$X/interworx/domains.tsv" | cut -f1)
+printf '%s\n' "$MAIN" > "$X/interworx/main"
+# MySQL as root: the login InterWorx keeps in iworx.ini (rootdsn), else root's own.
+CNF="$T/my.cnf"
+INI=""
+for f in /usr/local/interworx/iworx.ini /home/interworx/iworx.ini; do [ -f "$f" ] && { INI=$f; break; }; done
+DSN=$( [ -n "$INI" ] && sed -n 's/^[[:space:]]*rootdsn[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$INI" | head -1)
+if [ -n "$DSN" ]; then
+    REST=${DSN#*://}; CRED=${REST%@unix(*}; [ "$CRED" != "$REST" ] || CRED=${REST%@*}
+    SOCK=$(printf '%s' "$REST" | sed -n 's/.*@unix(\([^)]*\)).*/\1/p')
+    { echo "[client]"; echo "user=${CRED%%:*}"; printf 'password="%s"\n' "$(printf '%s' "${CRED#*:}" | sed 's/[\\"]/\\&/g')"; [ -z "$SOCK" ] || echo "socket=$SOCK"; } > "$CNF"
+else
+    printf '[client]\n' > "$CNF"
+fi
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+q() { "$MYSQL" --defaults-extra-file="$CNF" -N -B -e "$1"; }
+# Mail: each mail domain's folder, its boxes (local part, domain, hash, quota) and forwarders.
+: > "$X/interworx/mail.tsv"
+: > "$X/interworx/forwarders.tsv"
+cut -f1,3 "$X/interworx/domains.tsv" | tr '\t ' '\n\n' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9][a-z0-9.-]{0,252}$' | sort -u > "$T/domains.list"
+VPOP=""
+[ -n "$MYSQL" ] && [ "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'vpopmail' AND TABLE_NAME = 'vpopmail'" 2>/dev/null)" = "1" ] && VPOP=1
+while IFS= read -r d; do
+    M="$H/var/$d/mail"
+    [ -d "$M" ] || continue
+    if [ -n "$VPOP" ]; then
+        q "SELECT pw_name, pw_domain, pw_passwd, pw_shell FROM vpopmail.vpopmail WHERE pw_domain = '$d'" >> "$X/interworx/mail.tsv" 2>/dev/null \
+          || say "WARNING: the mailboxes of $d could not be read"
+    elif [ -f "$M/vpasswd" ]; then
+        awk -F: -v d="$d" 'NF >= 7 { printf "%s\t%s\t%s\t%s\n", $1, d, $2, $7 }' "$M/vpasswd" >> "$X/interworx/mail.tsv"
+    else
+        for b in "$M"/*/Maildir; do
+            [ -d "$b" ] || continue
+            printf '%s\t%s\t\t\n' "$(basename "$(dirname "$b")")" "$d" >> "$X/interworx/mail.tsv"
+        done
+    fi
+    # .qmail-<name> (dots in the name are written as ':'): the addresses it sends to.
+    for f in "$M"/.qmail-*; do
+        [ -f "$f" ] || continue
+        n=$(basename "$f" | sed 's/^\.qmail-//; s/:/./g')
+        [ "$n" = default ] && n='*'
+        grep -E '^&?[^|/#[:space:]][^[:space:]]*@' "$f" | sed 's/^&//' | while IFS= read -r to; do
+            printf '%s\t%s\t%s\n' "$n" "$d" "$to"
+        done >> "$X/interworx/forwarders.tsv"
+    done
+    # A box's own .qmail: forwarding, and whether it keeps a copy.
+    for f in "$M"/*/.qmail; do
+        [ -f "$f" ] || continue
+        n=$(basename "$(dirname "$f")")
+        grep -Eq '^\./Maildir/?$|Maildir' "$f" && keep=keep || keep=""
+        grep -E '^&?[^|/#.[:space:]][^[:space:]]*@' "$f" | sed 's/^&//' | while IFS= read -r to; do
+            printf '%s\t%s\t%s\t%s\n' "$n" "$d" "$to" "$keep"
+        done >> "$X/interworx/forwarders.tsv"
+    done
+done < "$T/domains.list"
+[ -f "/var/spool/cron/$U" ] && cp "/var/spool/cron/$U" "$X/cron/$U"
+# Databases: <user>_*; their users' grants.
+: > "$X/mysql.sql"
+if [ -n "$MYSQL" ]; then
+    q "SHOW DATABASES LIKE '${U}\_%'" 2>/dev/null | grep -E '^[A-Za-z0-9_]{1,64}$' > "$T/dbs.list"
+    [ -n "$DUMP" ] || say "WARNING: mysqldump was not found: the databases cannot be copied"
+    while IFS= read -r db; do
+        [ -n "$DUMP" ] || break
+        say "Dumping database: $db"
+        if "$DUMP" --defaults-extra-file="$CNF" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$db" > "$X/mysql/$db.sql" 2> "$T/err"; then :; else
+            say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"
+            rm -f "$X/mysql/$db.sql"
+        fi
+    done < "$T/dbs.list"
+    q "SELECT DISTINCT User, Host FROM mysql.user WHERE User LIKE '${U}\_%'" 2>/dev/null | grep -E '^[A-Za-z0-9_]{1,64}	[A-Za-z0-9.%:_-]{1,255}$' > "$T/users.list"
+    while IFS="$(printf '\t')" read -r du host; do
+        q "SHOW GRANTS FOR '$du'@'$host'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql"
+    done < "$T/users.list"
+else
+    say "WARNING: the mysql client was not found: the databases cannot be copied"
+fi
+say "WARNING: DNS zones are not copied from InterWorx; the domains get this panel's default records"
+# Files: the main domain's html folder is the web root, each Maildir goes to
+# homedir/mail/<domain>/<box>; var/ (mail, logs) and the domains' log folders stay behind.
+esc() { printf '%s' "$1" | sed 's/[.[\*^$|]/\\&/g'; }
+XF=""
+: > "$T/mail.args"
+while IFS="$(printf '\t')" read -r box dom _rest; do
+    box=$(printf '%s' "$box" | tr 'A-Z' 'a-z'); dom=$(printf '%s' "$dom" | tr 'A-Z' 'a-z')
+    printf '%s' "$box" | grep -Eq '^[a-z0-9._+-]{1,64}$' || continue
+    printf '%s' "$dom" | grep -Eq '^[a-z0-9][a-z0-9.-]{0,252}$' || continue
+    rel="$dom/mail/$box/Maildir"
+    if [ -d "$H/var/$rel" ]; then
+        printf '%s\n' "$rel" >> "$T/mail.args"
+        XF="$XF;s|^$(esc "$rel")/|homedir/mail/$dom/$box/|;s|^$(esc "$rel")\$|homedir/mail/$dom/$box|"
+    else
+        say "WARNING: no mail folder was found for $box@$dom"
+    fi
+done < "$X/interworx/mail.tsv"
+ROOT=$(awk -F'\t' -v m="$MAIN" '$1 == m { print $2; exit }' "$X/interworx/domains.tsv")
+ROOT=${ROOT%/}
+case "$ROOT" in
+    "$H"/*) R=${ROOT#"$H"/}
+        XF="s|^$(esc "$B/$R")/|homedir/public_html/|;s|^$(esc "$B/$R")\$|homedir/public_html|$XF" ;;
+esac
+XF="$XF;s|^$(esc "$B")/|homedir/|;s|^$(esc "$B")\$|homedir|"
+set --
+while IFS= read -r rel; do set -- "$@" "$rel"; done < "$T/mail.args"
+[ "$#" -eq 0 ] || set -- -C "$H/var" "$@"
+say "Streaming the account's files and mail"
+tar -czf - --numeric-owner --ignore-failed-read --anchored --exclude="$B/var" --exclude="$B/*/logs" --exclude="$B/*/stats" \
+    --transform="${XF#;}" -C "$X" interworx mysql psql dnszones cron mysql.sql -C "$P" "$B" "$@"
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
 /// A panel whose accounts are fetched over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -1037,6 +1231,8 @@ pub enum Panel {
     Plesk,
     /// ISPConfig (one client is one account).
     Ispconfig,
+    /// InterWorx (one SiteWorx account is one account).
+    Interworx,
 }
 
 impl Panel {
@@ -1051,6 +1247,7 @@ impl Panel {
             Self::Vestacp => "vestacp",
             Self::Plesk => "plesk",
             Self::Ispconfig => "ispconfig",
+            Self::Interworx => "interworx",
         }
     }
 
@@ -1065,6 +1262,7 @@ impl Panel {
             Self::Vestacp => "VestaCP",
             Self::Plesk => "Plesk",
             Self::Ispconfig => "ISPConfig",
+            Self::Interworx => "InterWorx",
         }
     }
 
@@ -1077,6 +1275,7 @@ impl Panel {
             Self::Vestacp => VESTACP_SCAN,
             Self::Plesk => PLESK_SCAN,
             Self::Ispconfig => ISPCONFIG_SCAN,
+            Self::Interworx => INTERWORX_SCAN,
         }
     }
 
@@ -1090,6 +1289,7 @@ impl Panel {
             Self::Vestacp => VESTACP_EXPORT,
             Self::Plesk => PLESK_EXPORT,
             Self::Ispconfig => ISPCONFIG_EXPORT,
+            Self::Interworx => INTERWORX_EXPORT,
         };
         valid_account(user).then(|| script.replace("__USER__", user))
     }
@@ -1105,6 +1305,7 @@ impl Panel {
                 | Self::Vestacp
                 | Self::Plesk
                 | Self::Ispconfig
+                | Self::Interworx
         )
     }
 }
@@ -1673,6 +1874,45 @@ pub async fn ispconfig_import(
     import(&state, Panel::Ispconfig, &who, req).await
 }
 
+/// Scan an InterWorx server: show its host key, then (once it is confirmed) list its SiteWorx
+/// accounts. The login must be root.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/interworx/scan", tag = "migration",
+    operation_id = "scanInterworxServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the accounts once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_interworx`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn interworx_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Interworx, req).await
+}
+
+/// Import SiteWorx accounts from an InterWorx server: one transfer each, done one after the other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/interworx/import", tag = "migration",
+    operation_id = "importFromInterworx", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn interworx_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Interworx, &who, req).await
+}
+
 async fn scan(
     state: &MigrationState,
     panel: Panel,
@@ -1724,6 +1964,7 @@ async fn scan(
                 Panel::Vestacp => "not_vestacp",
                 Panel::Plesk => "not_plesk",
                 Panel::Ispconfig => "not_ispconfig",
+                Panel::Interworx => "not_interworx",
             },
             format!(
                 "{} is not installed on this server (or the login cannot read its accounts: use root).",
@@ -1936,6 +2177,7 @@ async fn import(
                     Panel::Vestacp => "migration.vestacp_import",
                     Panel::Plesk => "migration.plesk_import",
                     Panel::Ispconfig => "migration.ispconfig_import",
+                    Panel::Interworx => "migration.interworx_import",
                 },
                 who,
                 t.id,
@@ -2091,6 +2333,7 @@ mod tests {
             Panel::Vestacp,
             Panel::Plesk,
             Panel::Ispconfig,
+            Panel::Interworx,
         ] {
             assert!(
                 panel

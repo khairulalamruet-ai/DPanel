@@ -1366,6 +1366,82 @@ fn an_ispconfig_export_becomes_the_common_model() {
     assert_eq!(fwd("*").destinations, vec!["info@example.com"]);
 }
 
+/// What the panel's export script makes on an InterWorx server.
+fn interworx_export() -> Vec<u8> {
+    tar_gz(&[
+        ("interworx/user", "exampleco\n"),
+        ("interworx/home", "/home/exampleco\n"),
+        ("interworx/main", "example.com\n"),
+        (
+            "interworx/domains.tsv",
+            "blog.example.com\t/home/exampleco/example.com/html/blog\twww.blog.example.com\n\
+             example.com\t/home/exampleco/example.com/html\twww.example.com example.org\n\
+             shop.net\t/home/exampleco/shop.net/html\twww.shop.net\n",
+        ),
+        (
+            "interworx/mail.tsv",
+            "info\texample.com\t$1$abcdefgh$0123456789abcdefghijkl\t524288000S\n\
+             ops\texample.com\t\tNOQUOTA\n",
+        ),
+        (
+            "interworx/forwarders.tsv",
+            "sales\texample.com\tinfo@example.com\n\
+             sales\texample.com\tboss@gmail.com\n\
+             ops\texample.com\tteam@gmail.com\tkeep\n",
+        ),
+        ("mysql/exampleco_wp.sql", "CREATE TABLE t (id int);\n"),
+        (
+            "mysql.sql",
+            "GRANT ALL PRIVILEGES ON `exampleco_wp`.* TO `exampleco_u`@`localhost`;\n",
+        ),
+        ("cron/exampleco", "*/5 * * * * php cron.php\n"),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/shop.net/html/index.html", "shop"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn an_interworx_export_becomes_the_common_model() {
+    let m = read_backup(interworx_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Interworx);
+    assert_eq!(m.account.username, "exampleco");
+    assert_eq!(m.account.main_domain.as_deref(), Some("example.com"));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("blog.example.com").docroot.as_deref(),
+        Some("public_html/blog")
+    );
+    assert_eq!(d("shop.net").kind, DomainKind::Addon);
+    assert_eq!(d("shop.net").docroot.as_deref(), Some("shop.net/html"));
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert!(!m.domains.iter().any(|d| d.name.starts_with("www.")));
+    assert_eq!(m.databases.len(), 1);
+    assert_eq!(m.db_users[0].name, "exampleco_u");
+    assert_eq!(m.cron_jobs.len(), 1);
+    let info = m.mailboxes.iter().find(|b| b.local == "info").unwrap();
+    assert_eq!(info.quota_mb, Some(500));
+    assert!(info.maildir.is_some());
+    let ops = m.mailboxes.iter().find(|b| b.local == "ops").unwrap();
+    assert_eq!((ops.quota_mb, ops.password_hash.as_deref()), (None, None));
+    let codes: Vec<&str> = m.warnings.iter().map(|w| w.code.as_str()).collect();
+    for c in ["dns_not_copied", "mail_password_missing", "forward_copy"] {
+        assert!(codes.contains(&c), "{c}");
+    }
+    let fwd = |l: &str| m.forwarders.iter().find(|f| f.local == l).unwrap();
+    assert_eq!(
+        fwd("sales").destinations,
+        vec!["info@example.com", "boss@gmail.com"]
+    );
+    assert_eq!(fwd("ops").destinations, vec!["team@gmail.com"]);
+}
+
 /// Reads a real export or backup named by `BP_IMPORT_FILE` and prints its model (a check of a
 /// file made on a real or stand-in server).
 #[test]
