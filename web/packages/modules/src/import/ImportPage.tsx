@@ -51,6 +51,7 @@ const TABS: Record<string, Tab[]> = {
   directadmin: ["import", "enduser", "backup", "logs"],
   vestacp: ["import", "logs"],
   plesk: ["import", "logs"],
+  ispconfig: ["import", "logs"],
 };
 
 /** The panels whose accounts can come with their own login, or from a backup file. */
@@ -71,7 +72,7 @@ export function ImportPage({ source: given }: { source?: string } = {}) {
     k === "import"
       ? source === "vestacp"
         ? t("importMenu.tabServer")
-        : source === "cpanel" || source === "cwp" || source === "directadmin" || source === "plesk"
+        : source === "cpanel" || source === "cwp" || source === "directadmin" || source === "plesk" || source === "ispconfig"
         ? t("importMenu.tabMultiple")
         : t("importMenu.tabImport", { name })
       : t(`importMenu.tab.${k}`);
@@ -215,7 +216,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                       ? t("importMenu.vestaHost")
                       : panel === "plesk"
                         ? t("importMenu.pleskHost")
-                        : t("importMenu.host")}
+                        : panel === "ispconfig"
+                          ? t("importMenu.ispHost")
+                          : t("importMenu.host")}
             </span>
             <Input
               value={host}
@@ -224,7 +227,7 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
               data-testid="webuzo-host"
             />
           </label>
-          {panel !== "webuzo" && (
+          {panel !== "webuzo" && panel !== "ispconfig" && (
             <label className="space-y-1.5 text-sm">
               <span className="font-medium">
                 {panel === "cpanel"
@@ -239,7 +242,11 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
           )}
           <div className="space-y-1.5 text-sm">
             <span className="flex items-center justify-between font-medium">
-              {method === "password" ? t("importMenu.password") : t("importMenu.sshKey")}
+              {method === "password"
+                ? panel === "ispconfig"
+                  ? t("importMenu.rootPasswordRequired")
+                  : t("importMenu.password")
+                : t("importMenu.sshKey")}
               <select
                 className="h-7 rounded-md border border-input bg-background px-2 text-xs font-normal"
                 value={method}
@@ -311,7 +318,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                     ? t("importMenu.scanUsers")
                     : panel === "plesk"
                       ? t("importMenu.scanPlesk")
-                      : t("importMenu.scan")}
+                      : panel === "ispconfig"
+                        ? t("importMenu.scanIsp")
+                        : t("importMenu.scan")}
           </Button>
         </div>
         <p className="mt-4 text-center text-sm text-muted-foreground">
@@ -325,7 +334,9 @@ function ServerForm({ panel, onStarted }: { panel: ScanPanel; onStarted: () => v
                   ? t("importMenu.noteVesta")
                   : panel === "plesk"
                     ? t("importMenu.notePlesk")
-                    : t("importMenu.note")}
+                    : panel === "ispconfig"
+                      ? t("importMenu.noteIsp")
+                      : t("importMenu.note")}
         </p>
       </Panel>
 

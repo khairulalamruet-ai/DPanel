@@ -77,6 +77,8 @@ pub enum SourceKind {
     Vestacp,
     /// Plesk (a subscription exported by this panel over SSH).
     Plesk,
+    /// ISPConfig (a client exported by this panel over SSH).
+    Ispconfig,
 }
 
 /// Where the backup came from.

@@ -15,6 +15,7 @@ pub mod cwp;
 pub mod cyberpanel;
 pub mod directadmin;
 mod extract;
+pub mod ispconfig;
 mod model;
 mod plan;
 pub mod plesk;
@@ -81,6 +82,8 @@ pub struct Directadmin;
 pub struct Vestacp;
 /// Plesk (the export the panel makes on a Plesk server).
 pub struct Plesk;
+/// ISPConfig (the export the panel makes on an ISPConfig server).
+pub struct Ispconfig;
 
 impl ImportSource for Cpanel {
     fn kind(&self) -> SourceKind {
@@ -187,6 +190,21 @@ impl ImportSource for Plesk {
     }
 }
 
+impl ImportSource for Ispconfig {
+    fn kind(&self) -> SourceKind {
+        SourceKind::Ispconfig
+    }
+    fn detect(&self, a: &Archive) -> bool {
+        ispconfig::detect(a)
+    }
+    fn keep_home(&self, path: &str) -> bool {
+        ispconfig::keep_home(path)
+    }
+    fn parse(&self, a: &Archive) -> Result<ImportModel, ImportError> {
+        ispconfig::parse(a)
+    }
+}
+
 /// Every source this build can read.
 #[must_use]
 pub fn sources() -> Vec<Box<dyn ImportSource>> {
@@ -196,6 +214,7 @@ pub fn sources() -> Vec<Box<dyn ImportSource>> {
         Box::new(Directadmin),
         Box::new(Vestacp),
         Box::new(Plesk),
+        Box::new(Ispconfig),
         Box::new(Cpanel),
         Box::new(Cyberpanel),
     ]

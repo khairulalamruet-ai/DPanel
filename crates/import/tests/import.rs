@@ -1272,6 +1272,100 @@ fn a_plesk_export_becomes_the_common_model() {
     assert_eq!(fwd("ops").destinations, vec!["team@gmail.com"]);
 }
 
+/// What the panel's export script makes on an ISPConfig server.
+fn ispconfig_export() -> Vec<u8> {
+    tar_gz(&[
+        ("ispconfig/user", "shopco\n"),
+        ("ispconfig/home", "/var/www/clients/client1\n"),
+        ("ispconfig/account.tsv", "shopco\towner@shop.test\tGold\n"),
+        (
+            "ispconfig/web_domains.tsv",
+            "1\texample.com\tvhost\t0\t/var/www/clients/client1/web1\tweb\n\
+             2\tblog.example.com\tvhostsubdomain\t1\t/var/www/clients/client1/web1\tblog\n\
+             3\tshop.net\tvhost\t0\t/var/www/clients/client1/web2\tweb\n\
+             4\texample.org\talias\t1\t\t\n\
+             5\twww2.example.com\tsubdomain\t1\t\t\n",
+        ),
+        ("ispconfig/mail_domains.tsv", "example.com\nmailonly.org\n"),
+        (
+            "ispconfig/mail_users.tsv",
+            "info@example.com\t$6$abc$hashhash\t536870912\t/var/vmail/example.com/info\n\
+             log@mailonly.org\t$1$abcdefgh$0123456789abcdefghijkl\t0\t/var/vmail/mailonly.org/log\n",
+        ),
+        (
+            "ispconfig/forwardings.tsv",
+            "sales@example.com\tinfo@example.com,boss@gmail.com\talias\n\
+             @example.com\tinfo@example.com\tcatchall\n\
+             @shop.net\t@example.com\taliasdomain\n",
+        ),
+        (
+            "ispconfig/databases.tsv",
+            "c1shop\tmysql\tc1shopu\t*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19\n",
+        ),
+        ("mysql/c1shop.sql", "CREATE TABLE t (id int);\n"),
+        ("mysql.sql", ""),
+        ("dnszones/example.com.db", ZONE),
+        (
+            "cron/shopco",
+            "*/5 * * * * php /var/www/clients/client1/web1/web/cron.php\n",
+        ),
+        ("homedir/public_html/index.php", "<?php echo 1;"),
+        ("homedir/web1/blog/index.html", "blog"),
+        ("homedir/web2/web/index.html", "shop"),
+        (
+            "homedir/mail/example.com/info/cur/1700000000.M1:2,S",
+            "Subject: hi\n",
+        ),
+    ])
+}
+
+#[test]
+fn an_ispconfig_export_becomes_the_common_model() {
+    let m = read_backup(ispconfig_export().as_slice(), Limits::default()).unwrap();
+    assert_eq!(m.source.kind, SourceKind::Ispconfig);
+    assert_eq!(m.account.username, "shopco");
+    assert_eq!(m.account.plan.as_deref(), Some("Gold"));
+    assert_eq!(m.account.email.as_deref(), Some("owner@shop.test"));
+    let d = |n: &str| m.domains.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(m.domains[0].name, "example.com");
+    assert_eq!(d("example.com").kind, DomainKind::Main);
+    assert_eq!(d("example.com").docroot.as_deref(), Some("public_html"));
+    assert_eq!(d("blog.example.com").kind, DomainKind::Sub);
+    assert_eq!(d("blog.example.com").docroot.as_deref(), Some("web1/blog"));
+    assert_eq!(d("www2.example.com").kind, DomainKind::Sub);
+    assert_eq!(
+        d("www2.example.com").docroot.as_deref(),
+        Some("public_html")
+    );
+    assert_eq!(d("shop.net").kind, DomainKind::Addon);
+    assert_eq!(d("shop.net").docroot.as_deref(), Some("web2/web"));
+    assert_eq!(d("example.org").kind, DomainKind::Alias);
+    assert_eq!(d("mailonly.org").kind, DomainKind::Addon);
+    let u = m.db_users.iter().find(|u| u.name == "c1shopu").unwrap();
+    assert_eq!(
+        u.password_hash.as_deref(),
+        Some("*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19")
+    );
+    assert_eq!(u.grants[0].database, "c1shop");
+    assert_eq!(m.databases.len(), 1);
+    assert_eq!(m.dns_zones.len(), 1);
+    assert_eq!(m.cron_jobs.len(), 1);
+    assert!(m.warnings.iter().any(|w| w.code == "cron_path"));
+    assert!(m.warnings.iter().any(|w| w.code == "alias_domain_skipped"));
+    let info = m.mailboxes.iter().find(|b| b.local == "info").unwrap();
+    assert_eq!(info.password_hash.as_deref(), Some("$6$abc$hashhash"));
+    assert_eq!(info.quota_mb, Some(512));
+    assert!(info.maildir.is_some());
+    let log = m.mailboxes.iter().find(|b| b.local == "log").unwrap();
+    assert_eq!((log.quota_mb, log.maildir.is_none()), (None, true));
+    let fwd = |l: &str| m.forwarders.iter().find(|f| f.local == l).unwrap();
+    assert_eq!(
+        fwd("sales").destinations,
+        vec!["info@example.com", "boss@gmail.com"]
+    );
+    assert_eq!(fwd("*").destinations, vec!["info@example.com"]);
+}
+
 /// Reads a real export or backup named by `BP_IMPORT_FILE` and prints its model (a check of a
 /// file made on a real or stand-in server).
 #[test]

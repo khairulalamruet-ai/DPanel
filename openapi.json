@@ -6468,6 +6468,121 @@
         ]
       }
     },
+    "/api/v1/admin/migration/ispconfig/import": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Import clients from an ISPConfig server: one transfer each, done one after the other.",
+        "operationId": "importFromIspconfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The transfers, waiting their turn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MigrationTransferView"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_unavailable`: this panel cannot run imports",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/migration/ispconfig/scan": {
+      "post": {
+        "tags": [
+          "migration"
+        ],
+        "summary": "Scan an ISPConfig server: show its host key, then (once it is confirmed) list its clients\n(one account each). The login must be root.",
+        "operationId": "scanIspconfigServer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The host key, and the clients once it is confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelScan"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`host_key_changed`, `login_refused`, `server_unreachable` or `not_ispconfig`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/migration/plesk/import": {
       "post": {
         "tags": [

@@ -65,6 +65,14 @@ pub fn routes() -> Router<MigrationState> {
         )
         .route("/api/v1/admin/migration/plesk/scan", post(plesk_scan))
         .route("/api/v1/admin/migration/plesk/import", post(plesk_import))
+        .route(
+            "/api/v1/admin/migration/ispconfig/scan",
+            post(ispconfig_scan),
+        )
+        .route(
+            "/api/v1/admin/migration/ispconfig/import",
+            post(ispconfig_import),
+        )
 }
 
 /// Lists the accounts of a Webuzo server: one `BP-ACCOUNT <json>` line each.
@@ -853,6 +861,165 @@ s=$?
 say "The export is complete"
 "#;
 
+/// Lists the clients of an ISPConfig server (from its `dbispconfig` database, read with the
+/// MySQL login ISPConfig keeps in `server/lib/mysql_clientdb.conf`): one `BP-TSV` line each
+/// (client, first website or mail domain, email, limit template, reseller, created).
+const ISPCONFIG_SCAN: &str = r#"I=/usr/local/ispconfig
+[ -d "$I/server/lib" ] || { echo BP-NOT-PANEL; exit 0; }
+MYSQL=$(command -v mariadb || command -v mysql || true)
+[ -n "$MYSQL" ] || { echo BP-NOT-PANEL; exit 0; }
+v() { sed -n "s/^[[:space:]]*\$$1[[:space:]]*=[[:space:]]*'\(.*\)';.*/\1/p" "$2" 2>/dev/null | head -1 | sed 's/\\\(.\)/\1/g'; }
+c() { sed -n "s/^[[:space:]]*\$conf\['$1'\][[:space:]]*=[[:space:]]*'\(.*\)';.*/\1/p" "$I/server/lib/config.inc.php" 2>/dev/null | head -1 | sed 's/\\\(.\)/\1/g'; }
+DB=$(c db_database); [ -n "$DB" ] || DB=dbispconfig
+CU=$(v clientdb_user "$I/server/lib/mysql_clientdb.conf"); [ -n "$CU" ] || CU=root
+export MYSQL_PWD="$(v clientdb_password "$I/server/lib/mysql_clientdb.conf")"
+q() { "$MYSQL" -u"$CU" -N -B "$DB" -e "$1"; }
+q "SELECT 1 FROM client LIMIT 1" > /dev/null 2>&1 || { echo BP-NOT-PANEL; exit 0; }
+q "SELECT c.username,
+    COALESCE((SELECT w.domain FROM web_domain w JOIN sys_group g ON g.groupid = w.sys_groupid WHERE g.client_id = c.client_id AND w.type = 'vhost' ORDER BY w.domain_id LIMIT 1),
+             (SELECT m.domain FROM mail_domain m JOIN sys_group g ON g.groupid = m.sys_groupid WHERE g.client_id = c.client_id ORDER BY m.domain_id LIMIT 1), ''),
+    COALESCE(c.email, ''),
+    COALESCE((SELECT t.template_name FROM client_template t WHERE t.template_id = c.template_master), ''),
+    COALESCE((SELECT r.username FROM client r WHERE r.client_id = c.parent_client_id AND c.parent_client_id > 0), ''),
+    0
+  FROM client c ORDER BY 1" | awk '{ print "BP-TSV\t" $0 }'
+"#;
+
+/// Exports one ISPConfig client (`__USER__`) as a tar.gz on standard output: its rows of
+/// ISPConfig's database (tab-separated), a dump of each database with the grants, the DNS zones
+/// (written from ISPConfig's records), the cron jobs, the client folder
+/// (`/var/www/clients/client<id>`: one `web<n>` folder per website, the main one's `web` folder
+/// as the web root) and each mailbox's Maildir (packed as `homedir/mail/<domain>/<box>`). It
+/// says what it does on standard error, as `BP-LOG` lines; its temporary folder is removed
+/// however it ends.
+const ISPCONFIG_EXPORT: &str = r#"set -u
+U='__USER__'
+say() { printf 'BP-LOG %s\n' "$*" >&2; }
+I=/usr/local/ispconfig
+MYSQL=$(command -v mariadb || command -v mysql || true)
+DUMP=$(command -v mariadb-dump || command -v mysqldump || true)
+[ -d "$I/server/lib" ] && [ -n "$MYSQL" ] || { say "ERROR: ISPConfig was not found on this server"; exit 3; }
+T=$(mktemp -d /root/.builtpanel-export.XXXXXX) || { say "ERROR: no temporary folder could be made"; exit 4; }
+trap 'rm -rf "$T"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+cd /
+v() { sed -n "s/^[[:space:]]*\$$1[[:space:]]*=[[:space:]]*'\(.*\)';.*/\1/p" "$2" 2>/dev/null | head -1 | sed 's/\\\(.\)/\1/g'; }
+c() { sed -n "s/^[[:space:]]*\$conf\['$1'\][[:space:]]*=[[:space:]]*'\(.*\)';.*/\1/p" "$I/server/lib/config.inc.php" 2>/dev/null | head -1 | sed 's/\\\(.\)/\1/g'; }
+DB=$(c db_database); [ -n "$DB" ] || DB=dbispconfig
+CNF="$T/my.cnf"
+CU=$(v clientdb_user "$I/server/lib/mysql_clientdb.conf"); [ -n "$CU" ] || CU=root
+{ echo "[client]"; echo "user=$CU"; printf 'password="%s"\n' "$(v clientdb_password "$I/server/lib/mysql_clientdb.conf" | sed 's/[\\"]/\\&/g')"; } > "$CNF"
+q() { "$MYSQL" --defaults-extra-file="$CNF" -N -B "$DB" -e "$1"; }
+q "SELECT 1 FROM client LIMIT 1" > /dev/null 2>&1 || { say "ERROR: ISPConfig's database cannot be read"; exit 3; }
+CID=$(q "SELECT client_id FROM client WHERE username = '$U' LIMIT 1")
+case "$CID" in ''|*[!0-9]*) say "ERROR: $U is not an ISPConfig client on this server"; exit 3 ;; esac
+GID=$(q "SELECT groupid FROM sys_group WHERE client_id = $CID LIMIT 1")
+case "$GID" in ''|*[!0-9]*) say "ERROR: the group of $U was not found"; exit 3 ;; esac
+H=/var/www/clients/client$CID
+X="$T/x"
+mkdir -p "$X/ispconfig" "$X/mysql" "$X/psql" "$X/dnszones" "$X/cron"
+say "Bundling the client's metadata"
+printf '%s\n' "$U" > "$X/ispconfig/user"
+printf '%s\n' "$H" > "$X/ispconfig/home"
+# The client: user, email, limit template.
+q "SELECT username, COALESCE(email, ''), COALESCE((SELECT t.template_name FROM client_template t WHERE t.template_id = c.template_master), '') FROM client c WHERE client_id = $CID" > "$X/ispconfig/account.tsv" \
+  || { say "ERROR: the client could not be read"; exit 5; }
+# Websites and the other web domains: id, domain, type, parent, document root, web folder.
+q "SELECT domain_id, domain, type, COALESCE(parent_domain_id, 0), COALESCE(document_root, ''), COALESCE(web_folder, '') FROM web_domain WHERE sys_groupid = $GID ORDER BY domain_id" > "$X/ispconfig/web_domains.tsv" \
+  || say "WARNING: the websites could not be read"
+q "SELECT domain FROM mail_domain WHERE sys_groupid = $GID ORDER BY domain_id" > "$X/ispconfig/mail_domains.tsv" \
+  || say "WARNING: the mail domains could not be read"
+# Mailboxes: address, password hash, quota (bytes), mail folder.
+q "SELECT email, COALESCE(password, ''), COALESCE(quota, 0), COALESCE(maildir, '') FROM mail_user WHERE sys_groupid = $GID" > "$X/ispconfig/mail_users.tsv" \
+  || say "WARNING: the mailboxes could not be read"
+# Forwarding: source, destinations, type (alias, forward, catchall, aliasdomain).
+q "SELECT source, REPLACE(REPLACE(destination, '\r', ''), '\n', ','), type FROM mail_forwarding WHERE sys_groupid = $GID AND active = 'y'" > "$X/ispconfig/forwardings.tsv" \
+  || say "WARNING: the forwarders could not be read"
+# Databases: name, kind, user, the user's MySQL hash.
+q "SELECT d.database_name, COALESCE(d.type, 'mysql'), COALESCE(u.database_user, ''), COALESCE(u.database_password, '') FROM web_database d LEFT JOIN web_database_user u ON u.database_user_id = d.database_user_id WHERE d.sys_groupid = $GID" > "$X/ispconfig/databases.tsv" \
+  || say "WARNING: the databases could not be read"
+# Cron jobs, as a crontab.
+q "SELECT run_min, run_hour, run_mday, run_month, run_wday, command FROM cron WHERE sys_groupid = $GID AND active = 'y'" 2>/dev/null \
+  | awk -F'\t' '{ c = $6; if (c ~ /^https?:\/\//) c = "curl -fsS -o /dev/null \x27" c "\x27"; print $1, $2, $3, $4, $5, c }' > "$X/cron/$U"
+: > "$X/mysql.sql"
+while IFS="$(printf '\t')" read -r db ty du _hash; do
+    printf '%s' "$db" | grep -Eq '^[A-Za-z0-9_-]{1,64}$' || { say "WARNING: the database $db has a name that cannot be used"; continue; }
+    if [ "$ty" = pgsql ] || [ "$ty" = postgresql ]; then
+        say "WARNING: the PostgreSQL database $db is not copied"
+        continue
+    fi
+    [ -n "$DUMP" ] || { say "WARNING: mysqldump was not found: the database $db cannot be copied"; continue; }
+    say "Dumping database: $db"
+    if "$DUMP" --defaults-extra-file="$CNF" --single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4 "$db" > "$X/mysql/$db.sql" 2> "$T/err"; then :; else
+        say "WARNING: the database $db could not be dumped: $(head -c 300 "$T/err" | tr '\n' ' ')"
+        rm -f "$X/mysql/$db.sql"
+    fi
+    if printf '%s' "$du" | grep -Eq '^[A-Za-z0-9_-]{1,64}$'; then
+        for host in localhost '%' 127.0.0.1; do
+            q "SHOW GRANTS FOR '$du'@'$host'" 2>/dev/null | sed 's/$/;/' >> "$X/mysql.sql"
+        done
+    fi
+done < "$X/ispconfig/databases.tsv"
+# DNS zones, written from ISPConfig's records.
+q "SELECT id, origin FROM dns_soa WHERE sys_groupid = $GID" > "$T/zones.tsv" 2>/dev/null || : > "$T/zones.tsv"
+while IFS="$(printf '\t')" read -r zid origin; do
+    case "$zid" in ''|*[!0-9]*) continue ;; esac
+    z=$(printf '%s' "${origin%.}" | tr 'A-Z' 'a-z')
+    printf '%s' "$z" | grep -Eq '^[a-z0-9][a-z0-9.-]{0,252}$' || continue
+    { printf '$ORIGIN %s.\n' "$z"
+      q "SELECT name, type, COALESCE(aux, 0), data, COALESCE(ttl, '') FROM dns_rr WHERE zone = $zid AND active = 'Y'" \
+        | awk -F'\t' 'BEGIN { OFS = " " }
+          { n = ($1 == "" ? "@" : $1) }
+          $2 == "TXT" { v = $4; gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); print n, $5, "IN", "TXT", "\"" v "\""; next }
+          $2 == "MX" { print n, $5, "IN", "MX", $3, $4; next }
+          $2 == "SRV" { print n, $5, "IN", "SRV", $3, $4; next }
+          $2 ~ /^(A|AAAA|CNAME|NS|CAA|PTR)$/ { print n, $5, "IN", $2, $4 }'
+    } > "$X/dnszones/$z.db"
+done < "$T/zones.tsv"
+# Files: the client folder (only its websites' folders); the main website's web folder is the
+# web root; each mailbox's Maildir goes to homedir/mail/<domain>/<box>.
+esc() { printf '%s' "$1" | sed 's/[.[\*^$|]/\\&/g'; }
+XF=""
+: > "$T/mail.args"
+while IFS="$(printf '\t')" read -r addr _pw _quota md; do
+    box=$(printf '%s' "${addr%@*}" | tr 'A-Z' 'a-z'); dom=$(printf '%s' "${addr#*@}" | tr 'A-Z' 'a-z')
+    printf '%s' "$box" | grep -Eq '^[a-z0-9._+-]{1,64}$' || continue
+    printf '%s' "$dom" | grep -Eq '^[a-z0-9][a-z0-9.-]{0,252}$' || continue
+    md=${md%/}
+    case "$md" in /var/vmail/*) rel=${md#/var/vmail/} ;; *) rel="$dom/$box" ;; esac
+    case "$rel" in *..*) continue ;; esac
+    [ -d "/var/vmail/$rel/Maildir" ] && rel="$rel/Maildir"
+    if [ -d "/var/vmail/$rel" ]; then
+        printf '%s\n' "vmail/$rel" >> "$T/mail.args"
+        XF="$XF;s|^$(esc "vmail/$rel")/|homedir/mail/$dom/$box/|;s|^$(esc "vmail/$rel")\$|homedir/mail/$dom/$box|"
+    else
+        say "WARNING: no mail folder was found for $box@$dom"
+    fi
+done < "$X/ispconfig/mail_users.tsv"
+B=$(basename "$H")
+set --
+if [ -d "$H" ]; then
+    MAINWEB=$(awk -F'\t' '$3 == "vhost" { print $5 "\t" $6; exit }' "$X/ispconfig/web_domains.tsv")
+    MR=${MAINWEB%%	*}; MW=${MAINWEB#*	}; [ -n "$MW" ] && [ "$MW" != "$MAINWEB" ] || MW=web
+    case "$MR" in "$H"/*) R="${MR#"$H"/}/$MW"
+        XF="s|^$(esc "$B/$R")/|homedir/public_html/|;s|^$(esc "$B/$R")\$|homedir/public_html|$XF" ;;
+    esac
+    XF="$XF;s|^$(esc "$B")/|homedir/|;s|^$(esc "$B")\$|homedir|"
+    set -- -C /var/www/clients "$B"
+else
+    say "WARNING: the client folder $H was not found: no website files are copied"
+fi
+while IFS= read -r rel; do set -- "$@" -C /var "$rel"; done < "$T/mail.args"
+say "Streaming the client's files and mail"
+tar -czf - --numeric-owner --ignore-failed-read --anchored \
+    --exclude="$B/web*/log" --exclude="$B/web*/tmp" --exclude="$B/web*/ssl" --exclude="$B/web*/backup" \
+    --transform="${XF#;}" -C "$X" ispconfig mysql psql dnszones cron mysql.sql "$@"
+s=$?
+[ "$s" -le 1 ] || { say "ERROR: packing the files ended with status $s"; exit "$s"; }
+say "The export is complete"
+"#;
+
 /// A panel whose accounts are fetched over SSH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -868,6 +1035,8 @@ pub enum Panel {
     Vestacp,
     /// Plesk (one subscription is one account).
     Plesk,
+    /// ISPConfig (one client is one account).
+    Ispconfig,
 }
 
 impl Panel {
@@ -881,6 +1050,7 @@ impl Panel {
             Self::Directadmin => "directadmin",
             Self::Vestacp => "vestacp",
             Self::Plesk => "plesk",
+            Self::Ispconfig => "ispconfig",
         }
     }
 
@@ -894,6 +1064,7 @@ impl Panel {
             Self::Directadmin => "DirectAdmin",
             Self::Vestacp => "VestaCP",
             Self::Plesk => "Plesk",
+            Self::Ispconfig => "ISPConfig",
         }
     }
 
@@ -905,6 +1076,7 @@ impl Panel {
             Self::Directadmin => DIRECTADMIN_SCAN,
             Self::Vestacp => VESTACP_SCAN,
             Self::Plesk => PLESK_SCAN,
+            Self::Ispconfig => ISPCONFIG_SCAN,
         }
     }
 
@@ -917,6 +1089,7 @@ impl Panel {
             Self::Directadmin => DIRECTADMIN_EXPORT,
             Self::Vestacp => VESTACP_EXPORT,
             Self::Plesk => PLESK_EXPORT,
+            Self::Ispconfig => ISPCONFIG_EXPORT,
         };
         valid_account(user).then(|| script.replace("__USER__", user))
     }
@@ -931,6 +1104,7 @@ impl Panel {
                 | Self::Directadmin
                 | Self::Vestacp
                 | Self::Plesk
+                | Self::Ispconfig
         )
     }
 }
@@ -1460,6 +1634,45 @@ pub async fn plesk_import(
     import(&state, Panel::Plesk, &who, req).await
 }
 
+/// Scan an ISPConfig server: show its host key, then (once it is confirmed) list its clients
+/// (one account each). The login must be root.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/ispconfig/scan", tag = "migration",
+    operation_id = "scanIspconfigServer", security(("session" = [])),
+    request_body = PanelServer,
+    responses(
+        (status = 200, description = "The host key, and the clients once it is confirmed", body = PanelScan),
+        (status = 409, description = "`host_key_changed`, `login_refused`, `server_unreachable` or `not_ispconfig`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn ispconfig_scan(
+    State(state): State<MigrationState>,
+    Require(_who, _): Require<MigrationManage>,
+    Json(req): Json<PanelServer>,
+) -> Result<Json<PanelScan>, AppError> {
+    scan(&state, Panel::Ispconfig, req).await
+}
+
+/// Import clients from an ISPConfig server: one transfer each, done one after the other.
+#[utoipa::path(
+    post, path = "/api/v1/admin/migration/ispconfig/import", tag = "migration",
+    operation_id = "importFromIspconfig", security(("session" = [])),
+    request_body = PanelImport,
+    responses(
+        (status = 201, description = "The transfers, waiting their turn", body = Vec<MigrationTransferView>),
+        (status = 409, description = "`import_unavailable`: this panel cannot run imports", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid input", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn ispconfig_import(
+    State(state): State<MigrationState>,
+    Require(who, _): Require<MigrationManage>,
+    Json(req): Json<PanelImport>,
+) -> Result<(StatusCode, Json<Vec<MigrationTransferView>>), AppError> {
+    import(&state, Panel::Ispconfig, &who, req).await
+}
+
 async fn scan(
     state: &MigrationState,
     panel: Panel,
@@ -1510,6 +1723,7 @@ async fn scan(
                 Panel::Directadmin => "not_directadmin",
                 Panel::Vestacp => "not_vestacp",
                 Panel::Plesk => "not_plesk",
+                Panel::Ispconfig => "not_ispconfig",
             },
             format!(
                 "{} is not installed on this server (or the login cannot read its accounts: use root).",
@@ -1721,6 +1935,7 @@ async fn import(
                     Panel::Directadmin => "migration.directadmin_import",
                     Panel::Vestacp => "migration.vestacp_import",
                     Panel::Plesk => "migration.plesk_import",
+                    Panel::Ispconfig => "migration.ispconfig_import",
                 },
                 who,
                 t.id,
@@ -1875,6 +2090,7 @@ mod tests {
             Panel::Directadmin,
             Panel::Vestacp,
             Panel::Plesk,
+            Panel::Ispconfig,
         ] {
             assert!(
                 panel

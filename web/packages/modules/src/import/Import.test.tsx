@@ -328,4 +328,23 @@ describe("Import menu", () => {
       password: "pw",
     });
   });
+
+  it("scans an ISPConfig server with the root password only", async () => {
+    mockApiFetch.mockResolvedValue({ host_key: KEY, confirmed: false, accounts: [] });
+    render(<ImportPage source="ispconfig" />);
+    expect(screen.getByTestId("import-tab-import")).toHaveTextContent("importMenu.tabMultiple");
+    expect(screen.queryByTestId("cpanel-user")).toBeNull();
+    expect(screen.getByText("importMenu.rootPasswordRequired")).toBeInTheDocument();
+    expect(screen.getByTestId("webuzo-scan")).toHaveTextContent("importMenu.scanIsp");
+    fireEvent.change(screen.getByTestId("webuzo-host"), { target: { value: "isp.example.com" } });
+    fireEvent.change(screen.getByTestId("webuzo-password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByTestId("webuzo-scan"));
+    await screen.findByTestId("webuzo-hostkey");
+    expect(mockApiFetch.mock.calls[0][0]).toBe("/api/v1/admin/migration/ispconfig/scan");
+    expect(JSON.parse(mockApiFetch.mock.calls[0][1].body)).toMatchObject({
+      host: "isp.example.com",
+      ssh_port: 22,
+      password: "pw",
+    });
+  });
 });
