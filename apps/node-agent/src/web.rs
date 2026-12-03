@@ -176,6 +176,9 @@ pub struct WebContext {
     docker: std::sync::OnceLock<builtpanel_docker_manager::DockerManager>,
     /// The privileged helper's socket, to remove a stored certificate Caddy's files hold.
     helper_socket: std::sync::OnceLock<PathBuf>,
+    /// The web server's TLS log: where the web server writes it, and where the agent reads it
+    /// (the same file, seen from two places when the web server runs in a container).
+    tls_log: std::sync::OnceLock<(String, PathBuf)>,
     /// Names being renewed: left out of Caddy's automatic certificates for a moment, so it
     /// forgets the certificate it holds.
     renewing: std::sync::Mutex<BTreeSet<String>>,
@@ -213,6 +216,7 @@ impl WebContext {
             agent,
             docker: std::sync::OnceLock::new(),
             helper_socket: std::sync::OnceLock::new(),
+            tls_log: std::sync::OnceLock::new(),
             renewing: std::sync::Mutex::new(BTreeSet::new()),
             busy: Mutex::new(()),
         })
@@ -238,6 +242,29 @@ fn load_key_type(file: &Path) -> Option<String> {
     TLS_KEY_TYPES
         .contains(&key_type)
         .then(|| key_type.to_owned())
+}
+
+/// The name of the web server's log of what it does about certificates.
+const TLS_LOGGER: &str = "builtpanel_tls";
+/// Its place in the web server's configuration.
+const TLS_LOGGER_PATH: &str = "/config/logging/logs/builtpanel_tls";
+
+/// The web server's TLS log: getting, renewing and keeping certificates (not every
+/// handshake), as JSON lines in a file the agent can read, rolled at 10 MiB, three kept.
+fn tls_logger(path: &str) -> Value {
+    json!({
+        "writer": {
+            "output": "file",
+            "filename": path,
+            "mode": "0644",
+            "roll_size_mb": 10,
+            "roll_keep": 3,
+        },
+        "encoder": {"format": "json"},
+        "level": "INFO",
+        "include": ["tls"],
+        "exclude": ["tls.handshake"],
+    })
 }
 
 /// The certificate policies Caddy should run: the ones it has (the machine's own Caddyfile may
@@ -1127,6 +1154,35 @@ impl WebContext {
         let _ = self.helper_socket.set(socket);
     }
 
+    /// Has the web server keep a log of what it does about certificates in `caddy_path` (a
+    /// path on the web server's side), which the agent reads at `read_path`
+    /// ([`crate::tlslog::read_tls_log`]).
+    pub fn use_tls_log(&self, caddy_path: String, read_path: PathBuf) {
+        let _ = self.tls_log.set((caddy_path, read_path));
+    }
+
+    /// Where the agent reads the web server's TLS log, if it keeps one.
+    pub(crate) fn tls_log_path(&self) -> Option<&Path> {
+        self.tls_log.get().map(|(_, read)| read.as_path())
+    }
+
+    /// Makes the web server run `logger` as its TLS log, whatever part of the logging
+    /// configuration exists so far.
+    async fn load_tls_logger(self: &Arc<Self>, logger: Value, live: &Value) -> Result<(), String> {
+        let what = "the TLS log";
+        if live.pointer("/logging/logs").is_some() {
+            // POST sets the key whether or not it is there.
+            self.must("POST", TLS_LOGGER_PATH, Some(logger), what).await
+        } else if live.pointer("/logging").is_some() {
+            let body = json!({ TLS_LOGGER: logger });
+            self.must("PUT", "/config/logging/logs", Some(body), what)
+                .await
+        } else {
+            let body = json!({"logs": { TLS_LOGGER: logger }});
+            self.must("PUT", "/config/logging", Some(body), what).await
+        }
+    }
+
     /// Replaces every `bp-…:port` upstream of `config` by `127.0.0.1:<published port>`. A name
     /// that cannot be resolved (no such container yet) is left as it is: that site answers 502
     /// until the next round puts it right.
@@ -1244,6 +1300,17 @@ impl WebContext {
             .cloned();
         let live_certs = live.pointer("/apps/tls/certificates/load_pem").cloned();
         let mut changed = false;
+        // The TLS log before anything that may get a certificate, so that is logged too. A web
+        // server that refuses it still serves the sites.
+        if let Some((caddy_path, _)) = self.tls_log.get() {
+            let wanted = tls_logger(caddy_path);
+            if live.pointer(&format!("/logging/logs/{TLS_LOGGER}")) != Some(&wanted) {
+                match self.load_tls_logger(wanted, &live).await {
+                    Ok(()) => changed = true,
+                    Err(err) => eprintln!("builtpanel-agent: web server: {err}"),
+                }
+            }
+        }
         // Certificates first: the server that names them must find them loaded.
         let certs_ok = match &live_certs {
             Some(have) => have == &wanted_certs,

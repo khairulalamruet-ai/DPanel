@@ -941,6 +941,28 @@ pub const TLS_KEY_TYPES: [&str; 4] = ["p256", "p384", "rsa2048", "rsa4096"];
 /// Most names one [`Operation::RenewCertificates`] names.
 pub const MAX_RENEW_HOSTS: usize = 500;
 
+/// Most entries one [`Operation::ReadTlsLog`] returns.
+pub const MAX_TLS_LOG_ENTRIES: u32 = 500;
+
+/// One thing the web server did or failed to do about a certificate, from its TLS log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlsLogEntry {
+    /// When (Unix milliseconds, UTC).
+    pub at_ms: i64,
+    /// `debug`, `info`, `warn` or `error`.
+    pub level: String,
+    /// The part of the web server that wrote it (`tls.obtain`, `tls.renew`, ...).
+    pub logger: String,
+    /// The name it is about, when it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// What happened (cut at 200 characters).
+    pub message: String,
+    /// Why it failed, when it did (cut at 500 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// A certificate a person uploaded for one of their names, for the web server to use.
 ///
 /// The private key is not part of what the control plane records in its ledger:
@@ -3221,6 +3243,17 @@ pub enum Operation {
         /// The names (lower-case ASCII), at most [`MAX_RENEW_HOSTS`].
         hosts: Vec<String>,
     },
+    /// What the web server logged about getting and renewing certificates since a time, the
+    /// newest first. Answered with [`Output::TlsLog`].
+    ReadTlsLog {
+        /// Only entries about this name (lower-case), if given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        /// Entries before this time (Unix milliseconds) are left out.
+        since_ms: i64,
+        /// At most this many (1 to [`MAX_TLS_LOG_ENTRIES`]).
+        limit: u32,
+    },
     /// Put one domain's web server configuration (rendered by the control plane)
     /// into the tenant's web container and have it reloaded. The file is checked
     /// by the web server itself before it is used; when it is refused the
@@ -3373,6 +3406,7 @@ impl Operation {
         "set_user_agent_blocklist",
         "set_tls_options",
         "renew_certificates",
+        "read_tls_log",
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
@@ -3533,6 +3567,7 @@ impl Operation {
             Self::SetUserAgentBlocklist { .. } => "set_user_agent_blocklist",
             Self::SetTlsOptions { .. } => "set_tls_options",
             Self::RenewCertificates { .. } => "renew_certificates",
+            Self::ReadTlsLog { .. } => "read_tls_log",
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
@@ -3860,6 +3895,15 @@ pub enum Output {
         renewing: Vec<String>,
         /// Names left alone: not served here, uploaded, or without automatic SSL.
         skipped: Vec<String>,
+    },
+    /// Answer to [`Operation::ReadTlsLog`].
+    TlsLog {
+        /// The web server of this node keeps a TLS log and it is there to read.
+        available: bool,
+        /// The newest first.
+        entries: Vec<TlsLogEntry>,
+        /// More was there than were asked for, or the log was cut at its start.
+        partial: bool,
     },
     /// Answer to [`Operation::SetErrorPages`].
     ErrorPagesSet {
@@ -5430,6 +5474,11 @@ mod tests {
             Operation::RenewCertificates {
                 hosts: vec!["example.com".into()],
             },
+            Operation::ReadTlsLog {
+                host: Some("example.com".into()),
+                since_ms: 0,
+                limit: 100,
+            },
             Operation::OpenStudio {
                 username: "alice".into(),
                 host: "studio.example.com".into(),
@@ -5447,7 +5496,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            115,
+            116,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

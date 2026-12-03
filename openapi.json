@@ -12334,6 +12334,124 @@
         ]
       }
     },
+    "/api/v1/admin/ssl/logs": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "What a node's web server logged about certificates.",
+        "operationId": "adminSslLog",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "description": "Only what is about this domain; it also names the node. One of `domain` and `node_id`\nis needed.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "The node whose log is read, when no domain is given.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since_ms",
+            "in": "query",
+            "description": "Entries before this time (Unix milliseconds) are left out (default: all there are).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many, 1..=500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SslLog"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node is slow; ask again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SslLogPending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Neither a domain nor a node, or a number out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_unavailable`: the node could not read it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/ssl/renew": {
       "post": {
         "tags": [
@@ -42796,6 +42914,95 @@
           }
         },
         "additionalProperties": false
+      },
+      "SslLog": {
+        "type": "object",
+        "description": "A node's SSL log.",
+        "required": [
+          "node_id",
+          "available",
+          "entries",
+          "partial"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether the node's web server keeps the log (an older node or one without a web\nserver does not)."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SslLogEntry"
+            },
+            "description": "Newest first."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node read."
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "More was there than asked for, or the log did not reach back to `since_ms`."
+          }
+        }
+      },
+      "SslLogEntry": {
+        "type": "object",
+        "description": "One thing a web server did or failed to do about a certificate.",
+        "required": [
+          "at_ms",
+          "level",
+          "logger",
+          "message"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When (Unix milliseconds)."
+          },
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it is about, when it names one."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, when it did."
+          },
+          "level": {
+            "type": "string",
+            "description": "`debug`, `info`, `warn` or `error`."
+          },
+          "logger": {
+            "type": "string",
+            "description": "The part of the web server that wrote it (`tls.obtain`, `tls.renew`, ...)."
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened."
+          }
+        }
+      },
+      "SslLogPending": {
+        "type": "object",
+        "description": "The node is slow to answer.",
+        "required": [
+          "operation_id"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The read that is under way; ask again for its answer."
+          }
+        }
       },
       "SslView": {
         "type": "object",

@@ -4932,3 +4932,158 @@ async fn a_domains_page_cache_is_switched_purged_and_changes_the_web_file(pool: 
         ]
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_read_a_nodes_ssl_log_by_domain_or_node(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, tenant) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    e.call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+    let node: Uuid = sqlx::query_scalar("SELECT node_id FROM tenants WHERE id = $1")
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Plays the node: answers each read with what it was asked; "slow" never.
+    let answering = pool.clone();
+    let player = tokio::spawn(async move {
+        loop {
+            let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+                "SELECT id, payload FROM operations WHERE kind = 'read_tls_log' AND status = 'pending'",
+            )
+            .fetch_all(&answering)
+            .await
+            .unwrap();
+            for (id, payload) in rows {
+                if payload["limit"] == 7 {
+                    continue;
+                }
+                sqlx::query(
+                    "UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&answering)
+                .await
+                .unwrap();
+                let out = json!({"type": "tls_log", "available": true, "partial": false, "entries": [
+                    {"at_ms": 2000, "level": "error", "logger": "tls.obtain",
+                     "host": payload["host"].as_str().unwrap_or("any.example"),
+                     "message": format!("since {} limit {}", payload["since_ms"], payload["limit"]),
+                     "error": "HTTP 429 rate limited"},
+                    {"at_ms": 1000, "level": "info", "logger": "tls", "message": "cleaning storage unit"}]});
+                sqlx::query("UPDATE operations SET status = 'succeeded', output = $2, finished_at = now() WHERE id = $1")
+                    .bind(id)
+                    .bind(out)
+                    .execute(&answering)
+                    .await
+                    .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    });
+    let url = "/api/v1/admin/ssl/logs";
+
+    // By domain: the domain's node is asked about that name.
+    let (status, log) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{url}?domain=Example.COM&since_ms=5&limit=20"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{log}");
+    assert_eq!(log["node_id"], node.to_string());
+    assert_eq!(log["available"], true);
+    assert_eq!(log["entries"][0]["domain"], "example.com");
+    assert_eq!(log["entries"][0]["message"], "since 5 limit 20");
+    assert_eq!(log["entries"][0]["error"], "HTTP 429 rate limited");
+    assert_eq!(log["entries"][1]["domain"], Value::Null);
+    // By node: everything it logged.
+    let (status, log) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{url}?node_id={node}"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{log}");
+    assert_eq!(log["entries"][0]["domain"], "any.example");
+    assert_eq!(log["entries"][0]["message"], "since 0 limit 100");
+    let sent: Value = sqlx::query_scalar(
+        "SELECT payload FROM operations WHERE kind = 'read_tls_log' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(sent.get("host").is_none(), "{sent}");
+    // A node that does not answer in time: the read is named, to ask again.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{url}?node_id={node}&limit=7"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(body["operation_id"].as_str().is_some(), "{body}");
+
+    // Wrong questions.
+    for (query, want) in [
+        ("", StatusCode::UNPROCESSABLE_ENTITY),
+        ("?domain=%20", StatusCode::UNPROCESSABLE_ENTITY),
+        ("?domain=not_a_name!", StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "?domain=example.com&limit=0",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "?domain=example.com&limit=501",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "?domain=example.com&since_ms=-1",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("?domain=nowhere.com", StatusCode::NOT_FOUND),
+    ] {
+        let (status, body) = e
+            .call(Some(&root), "GET", &format!("{url}{query}"), None, false)
+            .await;
+        assert_eq!(status, want, "{query}: {body}");
+    }
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{url}?node_id={}", Uuid::now_v7()),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // Clients cannot read it.
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "GET",
+            &format!("{url}?node_id={node}"),
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    player.abort();
+}

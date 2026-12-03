@@ -575,6 +575,10 @@ impl Registry {
                 let context = context.clone();
                 move |op| crate::web::set_tls_options(context.clone(), op)
             });
+            self.register("read_tls_log", {
+                let context = context.clone();
+                move |op| crate::tlslog::read_tls_log(context.clone(), op)
+            });
             self.register("read_waf_events", {
                 let context = context.clone();
                 move |op| crate::wafevents::read_waf_events(context.clone(), op)

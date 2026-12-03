@@ -12,6 +12,7 @@ pub mod identity;
 pub mod ops;
 pub mod stream;
 pub mod studiogate;
+pub mod tlslog;
 pub mod verify;
 pub mod wafevents;
 pub mod web;

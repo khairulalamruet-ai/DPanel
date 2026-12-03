@@ -60,6 +60,7 @@ BUILTPANEL_TEST_CADDY_URL=http://127.0.0.1:18080 \
 BUILTPANEL_TEST_CADDY_TLS_PORT=18443 \
 BUILTPANEL_TEST_CADDY_CONTAINER="$CADDY" \
 BUILTPANEL_TEST_CADDY_DATA="$WORK/data/caddy" \
+BUILTPANEL_TEST_TLS_LOG_DIR="$WORK/data" \
 BUILTPANEL_TEST_WAF_DIR="${WAF_DIR:-}" \
   "$TEST_BIN" --include-ignored --nocapture --test-threads=1 2>&1 | grep -E "^test |test result|panicked|left|right|skipped|Caddy" -A3
 exit "${PIPESTATUS[0]}"

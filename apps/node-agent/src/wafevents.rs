@@ -187,6 +187,37 @@ pub async fn read_waf_events(
     read_file(&path, hosts, since_ms, limit).await
 }
 
+/// The last [`TAIL_BYTES`] of the file at `path` (`what` names it in errors), and whether that
+/// is not all of it (then its first line is a piece of one); `None` when there is no file.
+pub(crate) async fn read_tail(
+    path: &std::path::Path,
+    what: &str,
+) -> Result<Option<(String, bool)>, AgentError> {
+    let failed = |e: std::io::Error| {
+        AgentError::new(
+            ErrorCode::Internal,
+            format!("{what} cannot be read: {}", e.kind()),
+        )
+    };
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(failed(e)),
+    };
+    let size = file.metadata().await.map_err(failed)?.len();
+    let start = size.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).await.map_err(failed)?;
+    let mut bytes = Vec::with_capacity(usize::try_from(size - start).unwrap_or(0));
+    file.take(TAIL_BYTES)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(failed)?;
+    Ok(Some((
+        String::from_utf8_lossy(&bytes).into_owned(),
+        start > 0,
+    )))
+}
+
 /// Reads the end of the log at `path`.
 async fn read_file(
     path: &std::path::Path,
@@ -194,53 +225,17 @@ async fn read_file(
     since_ms: i64,
     limit: u32,
 ) -> Result<Output, AgentError> {
-    let unavailable = || Output::WafEvents {
-        available: false,
-        events: Vec::new(),
-        partial: false,
-    };
-    let mut file = match tokio::fs::File::open(path).await {
-        Ok(f) => f,
+    let Some((text, cut)) = read_tail(path, "the firewall's log").await? else {
         // No request has been refused yet, or the log is not mounted here.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(unavailable()),
-        Err(e) => {
-            return Err(AgentError::new(
-                ErrorCode::Internal,
-                format!("the firewall's log cannot be opened: {}", e.kind()),
-            ));
-        }
+        return Ok(Output::WafEvents {
+            available: false,
+            events: Vec::new(),
+            partial: false,
+        });
     };
-    let size = file
-        .metadata()
-        .await
-        .map_err(|e| {
-            AgentError::new(
-                ErrorCode::Internal,
-                format!("the log cannot be read: {}", e.kind()),
-            )
-        })?
-        .len();
-    let start = size.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start)).await.map_err(|e| {
-        AgentError::new(
-            ErrorCode::Internal,
-            format!("the log cannot be read: {}", e.kind()),
-        )
-    })?;
-    let mut bytes = Vec::with_capacity(usize::try_from(size - start).unwrap_or(0));
-    file.take(TAIL_BYTES)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|e| {
-            AgentError::new(
-                ErrorCode::Internal,
-                format!("the log cannot be read: {}", e.kind()),
-            )
-        })?;
-    let text = String::from_utf8_lossy(&bytes);
     let mut lines = text.lines();
     // The first line of a cut read is a piece of one.
-    if start > 0 {
+    if cut {
         lines.next();
     }
     let hosts: std::collections::BTreeSet<String> = hosts.into_iter().collect();
@@ -253,7 +248,7 @@ async fn read_file(
     Ok(Output::WafEvents {
         available: true,
         events,
-        partial: dropped || start > 0,
+        partial: dropped || cut,
     })
 }
 

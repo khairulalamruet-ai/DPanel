@@ -9,6 +9,7 @@
 
 use std::{process::Command, time::Duration};
 
+use builtpanel_node_agent::tlslog::read_tls_log;
 use builtpanel_node_agent::web::{
     Settings, WebContext, renew_certificates, report_certificates, set_custom_certificates,
     set_error_pages, set_site_routes, set_tls_options, set_user_agent_blocklist,
@@ -1286,6 +1287,150 @@ async fn a_renewed_certificate_is_replaced_at_once_and_a_name_without_auto_ssl_g
             .code,
         ErrorCode::InvalidArguments
     );
+    set_site_routes(web.clone(), set("alice", vec![]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a Caddy with HTTP and HTTPS ports and a folder both it and the test see (see the script)"]
+async fn the_web_server_keeps_a_tls_log_the_agent_reads_by_name() {
+    let (Some(admin), Some(tls_port), Some(log_dir)) = (
+        env("BUILTPANEL_TEST_CADDY_ADMIN"),
+        env("BUILTPANEL_TEST_CADDY_TLS_PORT"),
+        env("BUILTPANEL_TEST_TLS_LOG_DIR"),
+    ) else {
+        eprintln!("skipped: no Caddy with a shared folder (see the script)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("bp-web-tlslog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let read_path = std::path::Path::new(&log_dir).join("builtpanel-tls.log");
+    let _ = std::fs::remove_file(&read_path);
+    let settings = Settings {
+        admin: admin.clone(),
+        listen: vec![":18080".into(), ":18443".into()],
+        automatic_https: true,
+        data_dir: None,
+        waf_dir: None,
+        panel: None,
+    };
+    let ask = |web: std::sync::Arc<WebContext>, host: Option<&str>, since_ms: i64| {
+        read_tls_log(
+            web,
+            Operation::ReadTlsLog {
+                host: host.map(str::to_owned),
+                since_ms,
+                limit: 100,
+            },
+        )
+    };
+    // Without a log there is nothing to read.
+    let without = WebContext::new(settings.clone(), &dir);
+    assert_eq!(
+        ask(without, None, 0).await.unwrap(),
+        Output::TlsLog {
+            available: false,
+            entries: vec![],
+            partial: false
+        }
+    );
+    let web = WebContext::new(settings, &dir);
+    web.use_tls_log("/data/builtpanel-tls.log".into(), read_path.clone());
+    let start = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let start = i64::try_from(start).unwrap() - 1000;
+    set_site_routes(
+        web.clone(),
+        set(
+            "alice",
+            vec![site(
+                &["log.example.com"],
+                Some("bp-alice-web:8080"),
+                vec![],
+            )],
+        ),
+    )
+    .await
+    .unwrap();
+    // The logger is part of Caddy's configuration, and is kept there.
+    let logger = web_config_at(&admin, "/config/logging/logs/builtpanel_tls").await;
+    assert!(logger.contains("/data/builtpanel-tls.log"), "{logger}");
+    assert!(logger.contains("tls.handshake"), "{logger}");
+    assert!(!web.reconcile().await.unwrap(), "nothing to change twice");
+    wait_for_key(&tls_port, "log.example.com", &["id-ecPublicKey"]).await;
+    // The certificate it got is in the log, under its name.
+    let mut entries = vec![];
+    for _ in 0..20 {
+        let Output::TlsLog {
+            available,
+            entries: got,
+            ..
+        } = ask(web.clone(), Some("log.example.com"), start)
+            .await
+            .unwrap()
+        else {
+            panic!("not a TLS log");
+        };
+        assert!(available);
+        entries = got;
+        if entries.iter().any(|e| e.message.contains("obtained")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(
+        entries.iter().any(|e| e.message.contains("obtained")),
+        "{entries:?}\nthe log: {}",
+        std::fs::read_to_string(&read_path)
+            .unwrap_or_else(|e| e.to_string())
+            .chars()
+            .take(4000)
+            .collect::<String>()
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|e| e.host.as_deref() == Some("log.example.com")
+                && e.at_ms >= start
+                && e.logger.starts_with("tls"))
+    );
+    assert!(
+        entries.windows(2).all(|w| w[0].at_ms >= w[1].at_ms),
+        "newest first"
+    );
+    eprintln!("TLS log: {:?}", entries.first());
+    // Another name has none; later than now there is none.
+    let Output::TlsLog { entries, .. } = ask(web.clone(), Some("other.example.com"), 0)
+        .await
+        .unwrap()
+    else {
+        panic!("not a TLS log");
+    };
+    assert!(entries.is_empty(), "{entries:?}");
+    let Output::TlsLog { entries, .. } = ask(web.clone(), None, i64::MAX / 2).await.unwrap() else {
+        panic!("not a TLS log");
+    };
+    assert!(entries.is_empty());
+    // Out of range.
+    for (host, limit) in [(None, 0), (None, 501), (Some(String::new()), 10)] {
+        assert_eq!(
+            read_tls_log(
+                web.clone(),
+                Operation::ReadTlsLog {
+                    host,
+                    since_ms: 0,
+                    limit
+                }
+            )
+            .await
+            .unwrap_err()
+            .code,
+            ErrorCode::InvalidArguments
+        );
+    }
     set_site_routes(web.clone(), set("alice", vec![]))
         .await
         .unwrap();

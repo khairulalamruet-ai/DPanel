@@ -322,6 +322,18 @@ fn run_command(state_dir: PathBuf, stream_url: Option<String>) -> ExitCode {
                 web.use_docker(context.docker.clone());
                 web.use_helper(context.helper_socket.clone());
             }
+            // The web server's log of what it does about certificates (`BUILTPANEL_AGENT_TLS_LOG`,
+            // the file as the web server writes it; `BUILTPANEL_AGENT_TLS_LOG_READ` when the agent
+            // sees it elsewhere).
+            if let Some(path) = std::env::var("BUILTPANEL_AGENT_TLS_LOG")
+                .ok()
+                .filter(|p| p.starts_with('/'))
+            {
+                let read = std::env::var_os("BUILTPANEL_AGENT_TLS_LOG_READ")
+                    .filter(|p| !p.is_empty())
+                    .map_or_else(|| std::path::PathBuf::from(&path), std::path::PathBuf::from);
+                web.use_tls_log(path, read);
+            }
             tokio::spawn(web.clone().keep_in_sync(std::time::Duration::from_secs(20)));
         }
         // phpMyAdmin's temporary accounts are dropped when their time is up.

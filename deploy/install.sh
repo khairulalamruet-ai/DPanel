@@ -743,9 +743,13 @@ if [ "$WITH_AGENT" -eq 1 ]; then
     # The agent drives the web server on this machine (Caddy's admin API, which listens on this
     # machine only) and keeps the panel's own name in what it sends it.
     install -d -m 0755 /etc/systemd/system/builtpanel-agent.service.d
+    # The web server keeps a log of getting and renewing certificates there (mode 0644, rolled
+    # by the web server itself) for the agent to read; the agent adds it to its configuration.
+    install -d -m 0755 -o caddy -g caddy /var/log/caddy
     cat > /etc/systemd/system/builtpanel-agent.service.d/panel.conf <<CONF
 [Service]
 Environment=BUILTPANEL_AGENT_CADDY_ADMIN=http://127.0.0.1:2019
+Environment=BUILTPANEL_AGENT_TLS_LOG=/var/log/caddy/builtpanel-tls.log
 $([ "$NODE_ONLY" -eq 0 ] && printf 'Environment=BUILTPANEL_AGENT_PANEL_HOST=%s\nEnvironment=BUILTPANEL_AGENT_PANEL_UPSTREAM=127.0.0.1:8080\n' "$HOSTNAME_FQDN")
 $([ -n "$WEB_DIR" ] && printf 'Environment=BUILTPANEL_AGENT_PANEL_ADMIN_HOST=%s\nEnvironment=BUILTPANEL_AGENT_PANEL_WEB_ROOT=%s\n' "$ADMIN_HOSTNAME" "$WEB_ROOT")
 CONF

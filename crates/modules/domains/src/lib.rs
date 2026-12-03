@@ -1190,7 +1190,7 @@ pub async fn client_delete(
         nameservers::admin_check, nameservers::client_check, tls::ask, ssl::admin_ssl,
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
-        ssl_admin::set_auto
+        ssl_admin::set_auto, ssl_admin::logs
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1205,7 +1205,8 @@ pub async fn client_delete(
         nameservers::DelegationView, ssl::SslView, ssl::UploadCertificate,
         ssl_admin::CertificateEntry, ssl_admin::CertificateList, ssl_admin::DomainIds,
         ssl_admin::SetAutoSsl, ssl_admin::QueuedRenewal, ssl_admin::SkippedDomain,
-        ssl_admin::RenewQueued, ssl_admin::AutoSslSet
+        ssl_admin::RenewQueued, ssl_admin::AutoSslSet, ssl_admin::SslLog,
+        ssl_admin::SslLogEntry, ssl_admin::SslLogPending
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

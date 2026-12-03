@@ -6,6 +6,7 @@
 //! | POST | `/api/v1/admin/ssl/renew` | `admin.domains.manage` |
 //! | POST | `/api/v1/admin/ssl/install-missing` | `admin.domains.manage` |
 //! | PUT | `/api/v1/admin/ssl/auto` | `admin.domains.manage`, sudo mode |
+//! | GET | `/api/v1/admin/ssl/logs` | `admin.domains.read` |
 //!
 //! Every domain of every hosting account that has its containers, by name, with the
 //! certificate its web server holds (or `none` yet): who issued it, until when, its key and the
@@ -22,6 +23,11 @@
 //! it, the name answers over plain HTTP only, forced HTTPS is not applied, and the automatic
 //! certificate it had is forgotten. Turning it on gets one again. It goes to the node with the
 //! account's routes.
+//!
+//! **The SSL log** is what a node's web server wrote about getting, renewing and keeping
+//! certificates (T05.23), newest first, for one domain or for all of a node, read from the node
+//! at the moment it is asked. A node that is slow to answer gets `202` with the operation; asking
+//! again reads it again.
 
 use std::collections::BTreeMap;
 
@@ -37,7 +43,7 @@ use builtpanel_database::{
     operations::{self, EnqueueError, NewOperation},
 };
 use builtpanel_http_kit::{AppError, FieldError, ProblemDetails};
-use builtpanel_node_protocol::{MAX_RENEW_HOSTS, Operation};
+use builtpanel_node_protocol::{MAX_RENEW_HOSTS, MAX_TLS_LOG_ENTRIES, Operation, Output};
 use builtpanel_rbac::{
     Principal, Require, RequireRecent,
     permissions::{DomainsManage, DomainsRead},
@@ -61,6 +67,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .route("/api/v1/admin/ssl/renew", post(renew))
         .route("/api/v1/admin/ssl/install-missing", post(install_missing))
         .route("/api/v1/admin/ssl/auto", put(set_auto))
+        .route("/api/v1/admin/ssl/logs", get(logs))
 }
 
 /// Most domains one request names.
@@ -468,4 +475,224 @@ pub async fn set_auto(
     Ok(Json(AutoSslSet {
         changed: changed.len(),
     }))
+}
+
+/// How long a request waits for the node's answer before it gets `202`.
+const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// The operation once it has ended (succeeded or failed), looking every 60 ms for at most
+/// [`LOG_WAIT`]; `None` when it is still under way then (or is gone).
+async fn wait_until_done(
+    pool: &builtpanel_database::sqlx::PgPool,
+    id: Uuid,
+) -> Result<Option<operations::Operation>, builtpanel_database::sqlx::Error> {
+    let started = std::time::Instant::now();
+    loop {
+        let Some(row) = operations::get(pool, id).await? else {
+            return Ok(None);
+        };
+        if matches!(
+            row.status,
+            operations::Status::Succeeded | operations::Status::Failed
+        ) {
+            return Ok(Some(row));
+        }
+        if started.elapsed() >= LOG_WAIT {
+            return Ok(None);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    }
+}
+
+/// Which part of the SSL log.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SslLogQuery {
+    /// Only what is about this domain; it also names the node. One of `domain` and `node_id`
+    /// is needed.
+    pub domain: Option<String>,
+    /// The node whose log is read, when no domain is given.
+    pub node_id: Option<Uuid>,
+    /// Entries before this time (Unix milliseconds) are left out (default: all there are).
+    pub since_ms: Option<i64>,
+    /// At most this many, 1..=500 (default 100).
+    pub limit: Option<u32>,
+}
+
+/// One thing a web server did or failed to do about a certificate.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SslLogEntry {
+    /// When (Unix milliseconds).
+    pub at_ms: i64,
+    /// `debug`, `info`, `warn` or `error`.
+    pub level: String,
+    /// The part of the web server that wrote it (`tls.obtain`, `tls.renew`, ...).
+    pub logger: String,
+    /// The name it is about, when it names one.
+    pub domain: Option<String>,
+    /// What happened.
+    pub message: String,
+    /// Why it failed, when it did.
+    pub error: Option<String>,
+}
+
+/// A node's SSL log.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SslLog {
+    /// The node read.
+    pub node_id: Uuid,
+    /// Whether the node's web server keeps the log (an older node or one without a web
+    /// server does not).
+    pub available: bool,
+    /// Newest first.
+    pub entries: Vec<SslLogEntry>,
+    /// More was there than asked for, or the log did not reach back to `since_ms`.
+    pub partial: bool,
+}
+
+/// The node is slow to answer.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SslLogPending {
+    /// The read that is under way; ask again for its answer.
+    pub operation_id: Uuid,
+}
+
+/// What a node's web server logged about certificates.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/ssl/logs",
+    tag = "domains",
+    operation_id = "adminSslLog",
+    security(("session" = [])),
+    params(SslLogQuery),
+    responses(
+        (status = 200, description = "The entries, newest first", body = SslLog),
+        (status = 202, description = "The node is slow; ask again", body = SslLogPending),
+        (status = 403, description = "`permission_denied`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such domain or node", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Neither a domain nor a node, or a number out of range", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "`node_unavailable`: the node could not read it", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn logs(
+    State(state): State<DomainsState>,
+    Require(who, _): Require<DomainsRead>,
+    Query(q): Query<SslLogQuery>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse as _;
+    let limit = q.limit.unwrap_or(100);
+    let mut errors = Vec::new();
+    if !(1..=MAX_TLS_LOG_ENTRIES).contains(&limit) {
+        errors.push(FieldError::new(
+            "limit",
+            "out_of_range",
+            "Between 1 and 500 entries.",
+        ));
+    }
+    if q.since_ms.is_some_and(|t| t < 0) {
+        errors.push(FieldError::new(
+            "since_ms",
+            "out_of_range",
+            "A time after 1970.",
+        ));
+    }
+    let host = match q.domain.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => match builtpanel_domain::Fqdn::parse(d) {
+            Ok(f) => Some(f),
+            Err(_) => {
+                errors.push(FieldError::new("domain", "invalid", "Not a domain name."));
+                None
+            }
+        },
+        None => None,
+    };
+    if q.domain.as_deref().map(str::trim).is_none_or(str::is_empty) && q.node_id.is_none() {
+        errors.push(FieldError::new(
+            "domain",
+            "required",
+            "Name a domain or a node.",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(AppError::validation(errors));
+    }
+    let node_id = match &host {
+        Some(fqdn) => {
+            let domain = builtpanel_database::domains::find(&state.db, fqdn)
+                .await
+                .map_err(internal)?
+                .ok_or_else(|| AppError::not_found("domain"))?;
+            certificates::targets(&state.db, &[domain.id])
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .next()
+                .map(|t| t.node_id)
+                .ok_or_else(|| AppError::not_found("domain"))?
+        }
+        None => q.node_id.ok_or_else(|| AppError::not_found("node"))?,
+    };
+    let op = Operation::ReadTlsLog {
+        host: host.map(|f| f.as_str().to_owned()),
+        since_ms: q.since_ms.unwrap_or(0),
+        limit,
+    };
+    let payload = serde_json::to_value(&op).map_err(internal)?;
+    let queued = operations::enqueue(
+        &state.db,
+        &NewOperation {
+            node_id,
+            kind: op.type_name(),
+            tenant_id: None,
+            payload: &payload,
+            idempotency_key: &format!("tlslog:{}", Uuid::now_v7().simple()),
+            created_by: Some(who.account_id()),
+            ttl_secs: 60,
+            max_attempts: 1,
+        },
+    )
+    .await
+    .map_err(|e| match e {
+        EnqueueError::UnknownNode => AppError::not_found("node"),
+        other => internal(other),
+    })?;
+    let id = queued.operation().id;
+    let Some(row) = wait_until_done(&state.db, id).await.map_err(internal)? else {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(SslLogPending { operation_id: id }),
+        )
+            .into_response());
+    };
+    if row.status != operations::Status::Succeeded {
+        return Err(AppError::unavailable(
+            "node_unavailable",
+            "The node could not read its SSL log.",
+        ));
+    }
+    let Some(Output::TlsLog {
+        available,
+        entries,
+        partial,
+    }) = row.output.and_then(|o| serde_json::from_value(o).ok())
+    else {
+        return Err(internal(std::io::Error::other("an unreadable answer")));
+    };
+    Ok(Json(SslLog {
+        node_id,
+        available,
+        entries: entries
+            .into_iter()
+            .map(|e| SslLogEntry {
+                at_ms: e.at_ms,
+                level: e.level,
+                logger: e.logger,
+                domain: e.host,
+                message: e.message,
+                error: e.error,
+            })
+            .collect(),
+        partial,
+    })
+    .into_response())
 }
