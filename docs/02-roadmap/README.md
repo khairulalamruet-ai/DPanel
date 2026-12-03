@@ -41,6 +41,7 @@
 | [17](phase-17-license.md) | License Authority + client + integrity | ✅ (basic) | 01 |
 | [18](phase-18-admin-ux-notifications.md) | Dashboard, notification, branding, i18n, update | ✅ | 03 |
 | [19](phase-19-hardening-release.md) | Security review, load test, packaging, release | ✅ | সব |
+| [20](phase-20-networking.md) | Networking: IP তালিকা, IPv6, IP বরাদ্দ ও migration, hostname, resolver | v2 | 02, 05, 06 |
 
 **সমান্তরালে কাজ করা যায়:** 01 আর 02 একসাথে। 07, 08 আর 10 একসাথে। 17 আলাদা দল আলাদাভাবে করতে পারে।
 
