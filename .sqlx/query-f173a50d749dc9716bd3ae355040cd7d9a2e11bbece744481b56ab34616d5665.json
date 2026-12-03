@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", fqdn AS \"fqdn!\", kind AS \"kind!\", parent_id, status AS \"status!\",\n                  force_https AS \"force_https!\", hsts AS \"hsts!\", docroot AS \"docroot!\", php_version,\n                  (SELECT a.host FROM runtime_apps a\n                    WHERE a.domain_id = all_names.id AND a.status = 'ready'\n                      AND a.host IS NOT NULL) AS \"app_upstream?\"\n           FROM (\n               SELECT id, fqdn, kind, parent_domain_id AS parent_id, status, force_https, hsts,\n                      docroot, php_version\n               FROM domains WHERE tenant_id = $1\n               UNION ALL\n               SELECT id, host, 'alias', domain_id, 'active', false, false, '', NULL\n               FROM preview_links WHERE tenant_id = $1 AND expires_at > now()\n           ) AS all_names\n           ORDER BY fqdn",
+  "query": "SELECT id AS \"id!\", fqdn AS \"fqdn!\", kind AS \"kind!\", parent_id, status AS \"status!\",\n                  force_https AS \"force_https!\", hsts AS \"hsts!\", docroot AS \"docroot!\", php_version,\n                  (SELECT a.host FROM runtime_apps a\n                    WHERE a.domain_id = all_names.id AND a.status = 'ready'\n                      AND a.host IS NOT NULL) AS \"app_upstream?\",\n                  auto_ssl AS \"auto_ssl!\"\n           FROM (\n               SELECT id, fqdn, kind, parent_domain_id AS parent_id, status, force_https, hsts,\n                      docroot, php_version, auto_ssl\n               FROM domains WHERE tenant_id = $1\n               UNION ALL\n               SELECT id, host, 'alias', domain_id, 'active', false, false, '', NULL, true\n               FROM preview_links WHERE tenant_id = $1 AND expires_at > now()\n           ) AS all_names\n           ORDER BY fqdn",
   "describe": {
     "columns": [
       {
@@ -62,6 +62,12 @@
         "name": "app_upstream?",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "auto_ssl!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -79,8 +85,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "073c009b311d40433db747c26234a2e1d2db85d6bc7afddf6a01028e25af58d0"
+  "hash": "f173a50d749dc9716bd3ae355040cd7d9a2e11bbece744481b56ab34616d5665"
 }

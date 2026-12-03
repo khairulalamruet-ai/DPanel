@@ -43,6 +43,8 @@ pub struct RoutedDomain {
     /// The tenant's own application that shows this domain (`host:port` on the tenant's
     /// network), once it runs.
     pub app_upstream: Option<String>,
+    /// The web server gets a certificate for it (an administrator may turn that off).
+    pub auto_ssl: bool,
 }
 
 /// A redirect of a domain.
@@ -89,13 +91,14 @@ pub async fn domains(pool: &PgPool, tenant_id: Uuid) -> Result<Vec<RoutedDomain>
                   force_https AS "force_https!", hsts AS "hsts!", docroot AS "docroot!", php_version,
                   (SELECT a.host FROM runtime_apps a
                     WHERE a.domain_id = all_names.id AND a.status = 'ready'
-                      AND a.host IS NOT NULL) AS "app_upstream?"
+                      AND a.host IS NOT NULL) AS "app_upstream?",
+                  auto_ssl AS "auto_ssl!"
            FROM (
                SELECT id, fqdn, kind, parent_domain_id AS parent_id, status, force_https, hsts,
-                      docroot, php_version
+                      docroot, php_version, auto_ssl
                FROM domains WHERE tenant_id = $1
                UNION ALL
-               SELECT id, host, 'alias', domain_id, 'active', false, false, '', NULL
+               SELECT id, host, 'alias', domain_id, 'active', false, false, '', NULL, true
                FROM preview_links WHERE tenant_id = $1 AND expires_at > now()
            ) AS all_names
            ORDER BY fqdn"#,

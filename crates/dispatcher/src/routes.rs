@@ -62,6 +62,11 @@ pub fn build(
         let route = SiteRoute {
             waf: None,
             blocked_ips: Vec::new(),
+            no_auto_tls: if d.auto_ssl {
+                Vec::new()
+            } else {
+                vec![d.fqdn.clone()]
+            },
             hosts: vec![d.fqdn.clone()],
             upstream: (!suspended[&d.id]).then(|| upstream.to_owned()),
             redirects: redirects
@@ -75,8 +80,9 @@ pub fn build(
                     })
                 })
                 .collect(),
-            force_https: d.force_https,
-            hsts: d.hsts,
+            // Without a certificate, HTTPS cannot be forced.
+            force_https: d.force_https && d.auto_ssl,
+            hsts: d.hsts && d.force_https && d.auto_ssl,
             // Who suspended it decides which page visitors see.
             suspended_by: suspended[&d.id].then(|| {
                 if tenant_suspended {
@@ -99,6 +105,9 @@ pub fn build(
             // site shows the same page as the site.
             if !alias_suspended {
                 site.hosts.push(alias.fqdn.clone());
+                if !alias.auto_ssl {
+                    site.no_auto_tls.push(alias.fqdn.clone());
+                }
             }
         }
     }
@@ -136,6 +145,7 @@ mod tests {
             docroot: String::new(),
             php_version: None,
             app_upstream: None,
+            auto_ssl: true,
         }
     }
 
@@ -331,5 +341,23 @@ mod tests {
             Some(vec![942100])
         );
         assert!(routes[1].waf.is_none());
+    }
+
+    #[test]
+    fn a_name_without_automatic_ssl_is_listed_and_never_forced_to_https() {
+        let mut main = dom(1, "example.com", "primary", None, "active");
+        main.force_https = true;
+        main.hsts = true;
+        let mut alias = dom(2, "example.org", "alias", Some(1), "active");
+        alias.auto_ssl = false;
+        let routes = build("active", "bp-alice-web:8080", &[main.clone(), alias], &[]);
+        assert_eq!(routes[0].hosts, ["example.com", "example.org"]);
+        assert_eq!(routes[0].no_auto_tls, ["example.org"]);
+        assert!(routes[0].force_https && routes[0].hsts);
+        // The site's own name off: no forced HTTPS (it would lead nowhere).
+        main.auto_ssl = false;
+        let routes = build("active", "bp-alice-web:8080", &[main], &[]);
+        assert_eq!(routes[0].no_auto_tls, ["example.com"]);
+        assert!(!routes[0].force_https && !routes[0].hsts);
     }
 }

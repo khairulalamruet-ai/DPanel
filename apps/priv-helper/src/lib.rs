@@ -29,5 +29,6 @@ pub mod servertools;
 pub mod skeleton;
 pub mod sshaccess;
 pub mod tenant;
+pub mod webcerts;
 
 pub use protocol::{Action, ErrorCode, Request, Response};

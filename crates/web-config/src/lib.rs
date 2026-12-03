@@ -172,6 +172,7 @@ mod tests {
             docroot: docroot.into(),
             php_version: None,
             app_upstream: None,
+            auto_ssl: true,
         }
     }
 

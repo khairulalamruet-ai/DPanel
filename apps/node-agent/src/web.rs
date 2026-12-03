@@ -32,7 +32,7 @@ use builtpanel_domain::{
 use builtpanel_node_protocol::{
     AgentError, CertificateInfo, CustomCertificate, ErrorCode, MAX_CERTIFICATES_PER_REPORT,
     MAX_CUSTOM_CERTIFICATES_PER_TENANT, MAX_HOSTS_PER_TENANT, MAX_REDIRECTS_PER_TENANT,
-    MAX_SITES_PER_TENANT, Operation, Output, SiteRoute, TLS_KEY_TYPES,
+    MAX_RENEW_HOSTS, MAX_SITES_PER_TENANT, Operation, Output, SiteRoute, TLS_KEY_TYPES,
 };
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -174,6 +174,11 @@ pub struct WebContext {
     agent: ureq::Agent,
     /// Docker, to learn on which loopback port a site's web container is published.
     docker: std::sync::OnceLock<builtpanel_docker_manager::DockerManager>,
+    /// The privileged helper's socket, to remove a stored certificate Caddy's files hold.
+    helper_socket: std::sync::OnceLock<PathBuf>,
+    /// Names being renewed: left out of Caddy's automatic certificates for a moment, so it
+    /// forgets the certificate it holds.
+    renewing: std::sync::Mutex<BTreeSet<String>>,
     /// One change at a time: files and Caddy move together.
     busy: Mutex<()>,
 }
@@ -207,6 +212,8 @@ impl WebContext {
             state_dir: state_dir.to_path_buf(),
             agent,
             docker: std::sync::OnceLock::new(),
+            helper_socket: std::sync::OnceLock::new(),
+            renewing: std::sync::Mutex::new(BTreeSet::new()),
             busy: Mutex::new(()),
         })
     }
@@ -323,6 +330,11 @@ fn validate(username: &TenantUsername, routes: &[SiteRoute]) -> Result<(), Agent
         }
         if site.hsts && !site.force_https {
             return Err(invalid("hsts needs force_https"));
+        }
+        if site.no_auto_tls.iter().any(|h| !site.hosts.contains(h)) {
+            return Err(invalid(
+                "a name without automatic SSL is not one of the site's",
+            ));
         }
         for host in &site.hosts {
             let canonical = Fqdn::parse(host).map_err(|_| invalid("a name is not valid"))?;
@@ -759,7 +771,7 @@ fn replace_dials(value: &mut Value, resolved: &BTreeMap<String, String>) {
 /// an uploaded certificate are not given one of Caddy's own.
 fn compile(
     all: &BTreeMap<String, Vec<SiteRoute>>,
-    uploaded: &BTreeSet<String>,
+    skipped: &BTreeSet<String>,
     settings: &Settings,
     pages: &Pages,
     pma_host: Option<&str>,
@@ -822,8 +834,8 @@ fn compile(
         let mut automatic = json!({"disable_redirects": true});
         // Left out when empty: Caddy does not keep an empty list, and what we
         // compare with is what it answers.
-        if !uploaded.is_empty() {
-            automatic["skip_certificates"] = json!(uploaded);
+        if !skipped.is_empty() {
+            automatic["skip_certificates"] = json!(skipped);
         }
         automatic
     } else {
@@ -1109,6 +1121,12 @@ impl WebContext {
         let _ = self.docker.set(docker);
     }
 
+    /// Gives the context the privileged helper, which removes a certificate from Caddy's
+    /// storage when no data directory of its own is set ([`renew_certificates`]).
+    pub fn use_helper(&self, socket: PathBuf) {
+        let _ = self.helper_socket.set(socket);
+    }
+
     /// Replaces every `bp-…:port` upstream of `config` by `127.0.0.1:<published port>`. A name
     /// that cannot be resolved (no such container yet) is left as it is: that site answers 502
     /// until the next round puts it right.
@@ -1152,7 +1170,12 @@ impl WebContext {
         let mut hosts: BTreeSet<String> = load_all(&self.dir)
             .values()
             .flatten()
-            .flat_map(|site| site.hosts.iter().cloned())
+            .flat_map(|site| {
+                site.hosts
+                    .iter()
+                    .filter(|h| !site.no_auto_tls.contains(h))
+                    .cloned()
+            })
             .collect();
         if let Some(panel) = &self.settings.panel {
             hosts.extend(panel.sites.iter().map(|s| s.host.clone()));
@@ -1172,14 +1195,30 @@ impl WebContext {
 
     async fn reconcile_locked(self: &Arc<Self>) -> Result<bool, String> {
         let certificates = load_all_certificates(&self.certs_dir);
-        let uploaded: BTreeSet<String> = certificates
+        let sites = load_all(&self.dir);
+        // Names Caddy gets no certificate for: uploaded ones, ones without automatic SSL, and
+        // ones being renewed.
+        let mut skipped: BTreeSet<String> = certificates
             .values()
             .flatten()
             .map(|c| c.host.clone())
             .collect();
+        skipped.extend(
+            sites
+                .values()
+                .flatten()
+                .flat_map(|site| site.no_auto_tls.iter().cloned()),
+        );
+        skipped.extend(
+            self.renewing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .cloned(),
+        );
         let mut config = compile(
-            &load_all(&self.dir),
-            &uploaded,
+            &sites,
+            &skipped,
             &self.settings,
             &{
                 let mut pages = load_pages(&self.pages_file);
@@ -1882,6 +1921,115 @@ pub async fn set_tls_options(
     }
 }
 
+/// Removes what Caddy stored for `host`: directly when the agent knows Caddy's data directory
+/// (`BUILTPANEL_AGENT_CADDY_DATA`, a test or a single-user setup), else through the privileged
+/// helper, which does it as Caddy's own user.
+async fn drop_stored(context: &Arc<WebContext>, host: &str) -> Result<(), AgentError> {
+    if let Some(data) = context.settings.data_dir.clone() {
+        let host = host.to_owned();
+        return tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let Ok(issuers) = std::fs::read_dir(data.join("certificates")) else {
+                return Ok(());
+            };
+            for issuer in issuers.flatten() {
+                let folder = issuer.path().join(&host);
+                if std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+                    std::fs::remove_dir_all(&folder)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| AgentError::new(ErrorCode::Internal, "cancelled").retryable())?
+        .map_err(|e| {
+            AgentError::new(
+                ErrorCode::Internal,
+                format!("cannot remove the stored certificate: {}", e.kind()),
+            )
+        });
+    }
+    let Some(socket) = context.helper_socket.get().cloned() else {
+        return Err(AgentError::new(
+            ErrorCode::UnsupportedOperation,
+            "this node cannot reach the web server's stored certificates",
+        ));
+    };
+    let host = host.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::ops::tenant::ask_helper(
+            &socket,
+            builtpanel_priv_helper::protocol::Action::DropWebCertificate { host },
+        )
+    })
+    .await
+    .map_err(|_| AgentError::new(ErrorCode::Internal, "cancelled").retryable())?
+}
+
+/// `renew_certificates`: Caddy forgets the certificate of each name (it is left out of its
+/// automatic certificates for a moment), what it stored is removed, and the name is given
+/// back: Caddy then asks the issuer for a new one at once.
+///
+/// # Errors
+/// [`AgentError`]: too many or invalid names (not retryable); Caddy or the helper away
+/// (retryable). Every name is given back to Caddy whatever happens.
+pub async fn renew_certificates(
+    context: Arc<WebContext>,
+    op: Operation,
+) -> Result<Output, AgentError> {
+    let Operation::RenewCertificates { hosts } = op else {
+        return Err(crate::ops::wrong_operation());
+    };
+    if hosts.len() > MAX_RENEW_HOSTS
+        || hosts
+            .iter()
+            .any(|h| Fqdn::parse(h).map_or(true, |f| f.as_str() != h))
+    {
+        return Err(invalid("the names are not valid"));
+    }
+    let _guard = context.busy.lock().await;
+    let served = context.served_hosts();
+    let (renewing, skipped): (BTreeSet<String>, BTreeSet<String>) =
+        hosts.into_iter().partition(|h| served.contains(h));
+    if renewing.is_empty() {
+        return Ok(Output::CertificatesRenewing {
+            renewing: Vec::new(),
+            skipped: skipped.into_iter().collect(),
+        });
+    }
+    let unavailable = |e: String| AgentError::new(ErrorCode::Internal, e).retryable();
+    // 1. Caddy stops managing the names (and drops what it holds in memory).
+    context
+        .renewing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone_from(&renewing);
+    let left_out = context.reconcile_locked().await;
+    // 2. What it stored goes.
+    let mut dropped = Ok(());
+    if left_out.is_ok() {
+        for host in &renewing {
+            if let Err(e) = drop_stored(&context, host).await {
+                dropped = Err(e);
+                break;
+            }
+        }
+    }
+    // 3. The names come back, whatever happened: Caddy obtains them anew.
+    context
+        .renewing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    let back = context.reconcile_locked().await;
+    left_out.map_err(unavailable)?;
+    dropped?;
+    back.map_err(unavailable)?;
+    Ok(Output::CertificatesRenewing {
+        renewing: renewing.into_iter().collect(),
+        skipped: skipped.into_iter().collect(),
+    })
+}
+
 /// `report_web_service`: whether Caddy answers on its admin address.
 ///
 /// # Errors
@@ -1917,6 +2065,7 @@ mod tests {
         SiteRoute {
             waf: None,
             blocked_ips: Vec::new(),
+            no_auto_tls: Vec::new(),
             hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
             upstream: upstream.map(str::to_owned),
             redirects: vec![],

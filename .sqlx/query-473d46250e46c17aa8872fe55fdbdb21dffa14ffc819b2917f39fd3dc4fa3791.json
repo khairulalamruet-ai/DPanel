@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id AS domain_id, d.fqdn, t.node_id, d.auto_ssl, c.kind AS \"kind?\"\n           FROM domains d\n           JOIN tenants t ON t.id = d.tenant_id\n           LEFT JOIN certificates c ON c.domain_id = d.id\n           WHERE t.status = 'active' AND d.status = 'active' AND d.auto_ssl\n             AND (c.domain_id IS NULL OR (c.kind = 'acme' AND c.not_after <= now()))\n           ORDER BY d.fqdn\n           LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "domain_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fqdn",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "fqdn"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "node_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "auto_ssl",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "auto_ssl"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "473d46250e46c17aa8872fe55fdbdb21dffa14ffc819b2917f39fd3dc4fa3791"
+}

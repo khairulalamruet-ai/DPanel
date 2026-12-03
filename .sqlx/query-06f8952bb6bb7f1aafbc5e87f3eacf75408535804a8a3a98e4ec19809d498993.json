@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT d.id, d.fqdn, d.kind AS domain_kind, d.status AS domain_status,\n                  t.username, t.node_id,\n                  c.kind AS \"cert_kind?\", c.issuer AS \"issuer?\",\n                  extract(epoch FROM c.not_before)::bigint AS not_before,\n                  extract(epoch FROM c.not_after)::bigint AS not_after,\n                  extract(epoch FROM c.last_seen_at)::bigint AS last_seen_at,\n                  c.key_type AS \"key_type?\", c.names AS \"names?\"\n           FROM domains d\n           JOIN tenants t ON t.id = d.tenant_id\n           LEFT JOIN certificates c ON c.domain_id = d.id\n           WHERE t.status IN ('active', 'suspended')\n             AND ($1::text IS NULL OR d.fqdn ILIKE $1)\n             AND ($2::text IS NULL OR c.kind = $2)\n             AND ($3::text IS NULL OR $3 = CASE\n                     WHEN c.domain_id IS NULL THEN 'none'\n                     WHEN c.not_after <= now() THEN 'expired'\n                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'\n                     ELSE 'valid' END)\n           ORDER BY d.fqdn, d.id\n           LIMIT $5 OFFSET $6",
+  "query": "SELECT d.id, d.fqdn, d.kind AS domain_kind, d.status AS domain_status,\n                  t.username, t.node_id, d.auto_ssl,\n                  c.kind AS \"cert_kind?\", c.issuer AS \"issuer?\",\n                  extract(epoch FROM c.not_before)::bigint AS not_before,\n                  extract(epoch FROM c.not_after)::bigint AS not_after,\n                  extract(epoch FROM c.last_seen_at)::bigint AS last_seen_at,\n                  c.key_type AS \"key_type?\", c.names AS \"names?\"\n           FROM domains d\n           JOIN tenants t ON t.id = d.tenant_id\n           LEFT JOIN certificates c ON c.domain_id = d.id\n           WHERE t.status IN ('active', 'suspended')\n             AND ($1::text IS NULL OR d.fqdn ILIKE $1)\n             AND ($2::text IS NULL OR c.kind = $2)\n             AND ($3::text IS NULL OR $3 = CASE\n                     WHEN c.domain_id IS NULL THEN 'none'\n                     WHEN c.not_after <= now() THEN 'expired'\n                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'\n                     ELSE 'valid' END)\n           ORDER BY d.fqdn, d.id\n           LIMIT $5 OFFSET $6",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "auto_ssl",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "auto_ssl"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "cert_kind?",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "issuer?",
         "type_info": "Text",
         "origin": {
@@ -92,25 +103,25 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "not_before",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "not_after",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "last_seen_at",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "key_type?",
         "type_info": "Text",
         "origin": {
@@ -121,7 +132,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "names?",
         "type_info": "TextArray",
         "origin": {
@@ -151,6 +162,7 @@
       false,
       false,
       false,
+      false,
       null,
       null,
       null,
@@ -158,5 +170,5 @@
       false
     ]
   },
-  "hash": "f627f70fd45085d27cfc8ef9cc7bad9a98eb98ee804c49e3a7725e3747a62c7f"
+  "hash": "06f8952bb6bb7f1aafbc5e87f3eacf75408535804a8a3a98e4ec19809d498993"
 }

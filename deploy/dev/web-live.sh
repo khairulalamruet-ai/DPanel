@@ -27,7 +27,7 @@ trap cleanup EXIT
 cleanup_first() { docker rm -f "$CADDY" "$BACKEND" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
 cleanup_first || true
 
-mkdir -p "$WORK/www"
+mkdir -p "$WORK/www" "$WORK/data" "$WORK/config"
 echo "hello from alice" > "$WORK/www/index.html"
 echo "the new page" > "$WORK/www/new.html"
 # Admin API reachable from the host; HTTP on 18080 and HTTPS on 18443 (so the
@@ -45,7 +45,11 @@ JSON
 docker network create "$NET" >/dev/null
 docker run -d --name "$BACKEND" --network "$NET" -v "$WORK/www:/www:ro" "$BUSYBOX" httpd -f -p 8080 -h /www >/dev/null
 # `--restart unless-stopped`: the test stops Caddy through its API, as a crash would.
+# Caddy keeps its data in $WORK/data, so the test (as the agent with BUILTPANEL_AGENT_CADDY_DATA)
+# can read and remove what it stored: Docker is the login user's rootless one, whose root is
+# that user on the host.
 docker run -d --name "$CADDY" --network "$NET" --restart unless-stopped \
+  -v "$WORK/data:/data" -v "$WORK/config:/config" \
   -v "$WORK/caddy.json:/etc/caddy/init.json:ro" \
   -p 127.0.0.1:12019:2019 -p 127.0.0.1:18080:18080 -p 127.0.0.1:18443:18443 \
   "$CADDY_IMAGE" caddy run --config /etc/caddy/init.json >/dev/null
@@ -55,6 +59,7 @@ BUILTPANEL_TEST_CADDY_ADMIN=http://127.0.0.1:12019 \
 BUILTPANEL_TEST_CADDY_URL=http://127.0.0.1:18080 \
 BUILTPANEL_TEST_CADDY_TLS_PORT=18443 \
 BUILTPANEL_TEST_CADDY_CONTAINER="$CADDY" \
+BUILTPANEL_TEST_CADDY_DATA="$WORK/data/caddy" \
 BUILTPANEL_TEST_WAF_DIR="${WAF_DIR:-}" \
   "$TEST_BIN" --include-ignored --nocapture --test-threads=1 2>&1 | grep -E "^test |test result|panicked|left|right|skipped|Caddy" -A3
 exit "${PIPESTATUS[0]}"

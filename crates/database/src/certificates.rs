@@ -75,7 +75,7 @@ pub async fn record_reported(
                                         key_type, names)
                SELECT d.id, 'acme', $2, to_timestamp($3::bigint), to_timestamp($4::bigint), $5, $6, $7
                FROM domains d JOIN tenants t ON t.id = d.tenant_id
-               WHERE d.fqdn = $1 AND t.node_id = $5
+               WHERE d.fqdn = $1 AND t.node_id = $5 AND d.auto_ssl
                ON CONFLICT (domain_id) DO UPDATE
                SET issuer = EXCLUDED.issuer,
                    not_before = EXCLUDED.not_before,
@@ -350,6 +350,8 @@ pub struct OverviewRow {
     pub tenant_username: String,
     /// The node the account is on.
     pub node_id: Uuid,
+    /// Whether the web server gets a certificate for it.
+    pub auto_ssl: bool,
     /// The certificate, if any.
     pub certificate: Option<Certificate>,
 }
@@ -401,7 +403,7 @@ pub async fn overview(
     .await?;
     let rows = sqlx::query!(
         r#"SELECT d.id, d.fqdn, d.kind AS domain_kind, d.status AS domain_status,
-                  t.username, t.node_id,
+                  t.username, t.node_id, d.auto_ssl,
                   c.kind AS "cert_kind?", c.issuer AS "issuer?",
                   extract(epoch FROM c.not_before)::bigint AS not_before,
                   extract(epoch FROM c.not_after)::bigint AS not_after,
@@ -464,9 +466,96 @@ pub async fn overview(
                 domain_status: r.domain_status,
                 tenant_username: r.username,
                 node_id: r.node_id,
+                auto_ssl: r.auto_ssl,
                 certificate,
             }
         })
         .collect();
     Ok((items, total))
+}
+
+/// A domain whose certificate an administrator acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    /// The domain.
+    pub domain_id: Uuid,
+    /// Its name.
+    pub fqdn: String,
+    /// The node its account is on.
+    pub node_id: Uuid,
+    /// Whether the web server gets a certificate for it.
+    pub auto_ssl: bool,
+    /// `custom` when it has an uploaded certificate.
+    pub kind: Option<String>,
+}
+
+/// The domains among `ids` whose accounts have their containers (`active` or `suspended`).
+///
+/// # Errors
+/// Database errors.
+pub async fn targets(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<Target>, sqlx::Error> {
+    sqlx::query_as!(
+        Target,
+        r#"SELECT d.id AS domain_id, d.fqdn, t.node_id, d.auto_ssl, c.kind AS "kind?"
+           FROM domains d
+           JOIN tenants t ON t.id = d.tenant_id
+           LEFT JOIN certificates c ON c.domain_id = d.id
+           WHERE d.id = ANY($1) AND t.status IN ('active', 'suspended')
+           ORDER BY d.fqdn"#,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Active domains of active accounts, with automatic SSL, that have no certificate or one that
+/// has ended (at most `limit`): what "install everywhere" asks the web servers for.
+///
+/// # Errors
+/// Database errors.
+pub async fn missing(pool: &PgPool, limit: i64) -> Result<Vec<Target>, sqlx::Error> {
+    sqlx::query_as!(
+        Target,
+        r#"SELECT d.id AS domain_id, d.fqdn, t.node_id, d.auto_ssl, c.kind AS "kind?"
+           FROM domains d
+           JOIN tenants t ON t.id = d.tenant_id
+           LEFT JOIN certificates c ON c.domain_id = d.id
+           WHERE t.status = 'active' AND d.status = 'active' AND d.auto_ssl
+             AND (c.domain_id IS NULL OR (c.kind = 'acme' AND c.not_after <= now()))
+           ORDER BY d.fqdn
+           LIMIT $1"#,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Turns automatic SSL on or off for the domains among `ids`; turning it off also forgets the
+/// automatic certificate they had (an uploaded one stays). Returns the domains that changed.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_auto_ssl(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    enabled: bool,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    let changed = sqlx::query!(
+        "UPDATE domains SET auto_ssl = $2 WHERE id = ANY($1) AND auto_ssl <> $2 RETURNING id, fqdn",
+        ids,
+        enabled,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let changed: Vec<(Uuid, String)> = changed.into_iter().map(|r| (r.id, r.fqdn)).collect();
+    if !enabled {
+        let gone: Vec<Uuid> = changed.iter().map(|c| c.0).collect();
+        sqlx::query!(
+            "DELETE FROM certificates WHERE domain_id = ANY($1) AND kind = 'acme'",
+            &gone,
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(changed)
 }

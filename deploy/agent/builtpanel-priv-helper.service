@@ -19,6 +19,9 @@ ExecStart=/usr/local/bin/builtpanel-priv-helper --socket /run/builtpanel/priv-he
 ReadWritePaths=/srv/tenants
 # Where files wait between the network and a tenant's files (the agent's).
 ReadWritePaths=-/var/lib/builtpanel-transfers
+# The web server's stored certificates: one is removed (by a worker running as Caddy's own
+# user) when an administrator renews it (drop_web_certificate).
+ReadWritePaths=-/var/lib/caddy/.local/share/caddy
 StateDirectory=builtpanel-priv-helper
 StateDirectoryMode=0700
 # /run/builtpanel, root-owned; other users can look inside but the socket is 0600.

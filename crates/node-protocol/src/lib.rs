@@ -159,6 +159,10 @@ pub struct SiteRoute {
     /// `403` before anything else looks at the request; at most [`MAX_BLOCKED_IPS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_ips: Vec<String>,
+    /// Names of `hosts` the web server gets no certificate for (an administrator turned
+    /// automatic SSL off for them): they answer over plain HTTP only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_auto_tls: Vec<String>,
 }
 
 /// How the firewall acts for one site.
@@ -933,6 +937,9 @@ pub const MAX_ERROR_PAGE_BYTES: usize = 16 * 1024;
 /// The kinds of private key a web server certificate may get ([`Operation::SetTlsOptions`]):
 /// ECDSA on P-256 (the web server's own default) or P-384, RSA with 2048 or 4096 bits.
 pub const TLS_KEY_TYPES: [&str; 4] = ["p256", "p384", "rsa2048", "rsa4096"];
+
+/// Most names one [`Operation::RenewCertificates`] names.
+pub const MAX_RENEW_HOSTS: usize = 500;
 
 /// A certificate a person uploaded for one of their names, for the web server to use.
 ///
@@ -3205,6 +3212,15 @@ pub enum Operation {
         /// `p256`, `p384`, `rsa2048` or `rsa4096`.
         key_type: String,
     },
+    /// Makes the web server get a new certificate for each name at once: it stops using the
+    /// one it holds (from memory and from its storage) and asks the issuer again. A name with
+    /// none yet is asked for now rather than at the next retry. Only names the node serves with
+    /// an automatic certificate are touched; the others are listed back as skipped. Answered
+    /// with [`Output::CertificatesRenewing`].
+    RenewCertificates {
+        /// The names (lower-case ASCII), at most [`MAX_RENEW_HOSTS`].
+        hosts: Vec<String>,
+    },
     /// Put one domain's web server configuration (rendered by the control plane)
     /// into the tenant's web container and have it reloaded. The file is checked
     /// by the web server itself before it is used; when it is refused the
@@ -3356,6 +3372,7 @@ impl Operation {
         "update_malware_signatures",
         "set_user_agent_blocklist",
         "set_tls_options",
+        "renew_certificates",
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
@@ -3515,6 +3532,7 @@ impl Operation {
             Self::UpdateMalwareSignatures => "update_malware_signatures",
             Self::SetUserAgentBlocklist { .. } => "set_user_agent_blocklist",
             Self::SetTlsOptions { .. } => "set_tls_options",
+            Self::RenewCertificates { .. } => "renew_certificates",
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
@@ -3835,6 +3853,13 @@ pub enum Output {
         key_type: String,
         /// Whether the web server has it (it is kept either way).
         applied: bool,
+    },
+    /// Answer to [`Operation::RenewCertificates`].
+    CertificatesRenewing {
+        /// The names the web server is getting a new certificate for (in the background).
+        renewing: Vec<String>,
+        /// Names left alone: not served here, uploaded, or without automatic SSL.
+        skipped: Vec<String>,
     },
     /// Answer to [`Operation::SetErrorPages`].
     ErrorPagesSet {
@@ -5053,6 +5078,7 @@ mod tests {
                 routes: vec![SiteRoute {
                     waf: None,
                     blocked_ips: Vec::new(),
+                    no_auto_tls: Vec::new(),
                     hosts: vec!["example.com".into()],
                     upstream: Some("bp-alice-web:8080".into()),
                     redirects: vec![],
@@ -5401,6 +5427,9 @@ mod tests {
             Operation::SetTlsOptions {
                 key_type: "p384".into(),
             },
+            Operation::RenewCertificates {
+                hosts: vec!["example.com".into()],
+            },
             Operation::OpenStudio {
                 username: "alice".into(),
                 host: "studio.example.com".into(),
@@ -5418,7 +5447,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            114,
+            115,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

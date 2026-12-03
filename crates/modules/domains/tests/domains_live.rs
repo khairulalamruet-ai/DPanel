@@ -2607,6 +2607,223 @@ async fn administrators_see_every_domains_certificate_with_filters(pool: PgPool)
     );
 }
 
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_renew_install_missing_and_turn_automatic_ssl_off(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let (bobby, _) = client(&pool, "bobby", 10_001).await;
+    let a = e.sign_in(alice).await;
+    let b = e.sign_in(bobby).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let id_of = |v: &Value| v["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    let main = id_of(
+        &e.call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+            .await
+            .1,
+    );
+    let second = id_of(
+        &e.call(Some(&a), "POST", CLIENT, Some(domain("second.org")), true)
+            .await
+            .1,
+    );
+    let own = id_of(
+        &e.call(Some(&b), "POST", CLIENT, Some(domain("bobby.net")), true)
+            .await
+            .1,
+    );
+    sqlx::query(
+        "INSERT INTO certificates (domain_id, issuer, not_before, not_after)
+         VALUES ($1, 'R11', now() - interval '30 days', now() + interval '60 days')",
+    )
+    .bind(main)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO certificates (domain_id, kind, issuer, not_before, not_after, chain_pem, private_key_enc)
+         VALUES ($1, 'custom', 'My CA', now() - interval '1 day', now() + interval '300 days', 'x', '\\x00'::bytea)",
+    )
+    .bind(own)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let renew_ops = || async {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM operations WHERE kind = 'renew_certificates' ORDER BY created_at, id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p["hosts"].clone())
+        .collect::<Vec<_>>()
+    };
+    let unknown = Uuid::now_v7();
+
+    // Renew: one operation for the node; the uploaded one and an unknown id are listed back.
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            "/api/v1/admin/ssl/renew",
+            Some(json!({"domain_ids": [main, own, unknown]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+    assert_eq!(done["queued"].as_array().unwrap().len(), 1);
+    assert_eq!(done["queued"][0]["domains"], 1);
+    let reasons: Vec<(String, String)> = done["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["domain"].as_str().unwrap().to_owned(),
+                s["reason"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (String::new(), "not_found".to_owned()),
+            ("bobby.net".to_owned(), "custom".to_owned())
+        ]
+    );
+    assert_eq!(renew_ops().await, [json!(["example.com"])]);
+    // Install missing: only the active domain without a certificate.
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            "/api/v1/admin/ssl/install-missing",
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+    assert_eq!(renew_ops().await[1], json!(["second.org"]));
+
+    // Automatic SSL off: the certificate is forgotten, the routes go out again, renewing skips it.
+    let version = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT routes_version FROM tenants t JOIN domains d ON d.tenant_id = t.id WHERE d.id = $1",
+        )
+        .bind(main)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = version().await;
+    let (status, set) = e
+        .call(
+            Some(&root),
+            "PUT",
+            "/api/v1/admin/ssl/auto",
+            Some(json!({"domain_ids": [main], "enabled": false})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, set["changed"].clone()),
+        (StatusCode::OK, json!(1)),
+        "{set}"
+    );
+    assert!(version().await > before);
+    let (_, list) = e
+        .call(
+            Some(&root),
+            "GET",
+            "/api/v1/admin/ssl/certificates?q=example",
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(list["items"][0]["auto_ssl"], false);
+    assert_eq!(list["items"][0]["ssl"]["state"], "none");
+    let (_, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            "/api/v1/admin/ssl/renew",
+            Some(json!({"domain_ids": [main]})),
+            true,
+        )
+        .await;
+    assert_eq!(done["queued"], json!([]));
+    assert_eq!(done["skipped"][0]["reason"], "auto_ssl_off");
+    // The same again changes nothing; back on.
+    let (_, set) = e
+        .call(
+            Some(&root),
+            "PUT",
+            "/api/v1/admin/ssl/auto",
+            Some(json!({"domain_ids": [main], "enabled": false})),
+            true,
+        )
+        .await;
+    assert_eq!(set["changed"], 0);
+    let (_, set) = e
+        .call(
+            Some(&root),
+            "PUT",
+            "/api/v1/admin/ssl/auto",
+            Some(json!({"domain_ids": [main, second], "enabled": true})),
+            true,
+        )
+        .await;
+    assert_eq!(set["changed"], 1);
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_logs WHERE action LIKE 'ssl.%' ORDER BY at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audited,
+        [
+            "ssl.renew_requested",
+            "ssl.install_missing",
+            "ssl.auto_ssl_changed",
+            "ssl.renew_requested",
+            "ssl.auto_ssl_changed"
+        ]
+    );
+    // Bad requests; not for clients.
+    for body in [
+        json!({"domain_ids": []}),
+        json!({"domain_ids": [main], "x": 1}),
+    ] {
+        let status = e
+            .call(
+                Some(&root),
+                "POST",
+                "/api/v1/admin/ssl/renew",
+                Some(body),
+                true,
+            )
+            .await
+            .0;
+        assert!(status.is_client_error(), "{status}");
+    }
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "POST",
+            "/api/v1/admin/ssl/renew",
+            Some(json!({"domain_ids": [main]})),
+            true
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
 /// A CA, then a leaf for `names` signed by it: `(chain pem, key pem)`.
 fn make_certificate(names: &[&str], from_days: i64, to_days: i64) -> (String, String) {
     use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};

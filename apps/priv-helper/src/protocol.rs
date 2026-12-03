@@ -28,6 +28,13 @@ pub enum Action {
         /// Whether the redirects are in place.
         enabled: bool,
     },
+    /// Removes the certificate the web server (Caddy) keeps for one name, from every issuer's
+    /// folder of its data directory, so that it gets a new one (see [`crate::webcerts`]). The
+    /// data directory is the helper's own setting, never part of the request.
+    DropWebCertificate {
+        /// The name: lower-case letters, digits, `-` and `.` (a host name, no wildcard).
+        host: String,
+    },
     /// Creates a tenant's directories, owned by the tenant's host id
     /// (see [`crate::tenant`]).
     PrepareTenant {
@@ -234,6 +241,7 @@ impl Action {
             Self::PrepareTenant { .. } => "prepare_tenant",
             Self::SetStorageQuota { .. } => "set_storage_quota",
             Self::SetMailRedirect { .. } => "set_mail_redirect",
+            Self::DropWebCertificate { .. } => "drop_web_certificate",
             Self::SetDbFirewall { .. } => "set_db_firewall",
             Self::SetPgFirewall { .. } => "set_pg_firewall",
             Self::FileOp { .. } => "file_op",

@@ -258,6 +258,9 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
             inodes,
         } => tenant::set_storage_quota(&config.tenants, tenant_id, *uid, *disk_bytes, *inodes),
         Action::SetMailRedirect { enabled } => crate::mailports::set(*enabled),
+        Action::DropWebCertificate { host } => {
+            crate::webcerts::drop(&config.server.caddy_data, host)
+        }
         Action::SetDbFirewall { cidrs } => crate::firewall::set(config.db_port, cidrs),
         Action::SetPgFirewall { cidrs } => {
             crate::firewall::set_in(crate::firewall::TABLE_PG, config.pg_port, cidrs)

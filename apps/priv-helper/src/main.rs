@@ -62,6 +62,22 @@ fn main() -> ExitCode {
             None => ExitCode::from(64),
         };
     }
+    // The certificate worker: started by the helper itself, as the owner of the web server's data.
+    if std::env::args().nth(1).as_deref() == Some("dropcert") {
+        let args: Vec<String> = std::env::args().collect();
+        return match (args.get(2), args.get(3)) {
+            (Some(data), Some(host)) if args.len() == 4 => {
+                match builtpanel_priv_helper::webcerts::remove_copies(
+                    std::path::Path::new(data),
+                    host,
+                ) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(_) => ExitCode::FAILURE,
+                }
+            }
+            _ => ExitCode::from(64),
+        };
+    }
     // The file worker: started by the helper itself, as the tenant's user id.
     if std::env::args().nth(1).as_deref() == Some("fileop") {
         let root = std::env::args().nth(3).map(PathBuf::from);
@@ -118,6 +134,7 @@ fn main() -> ExitCode {
             "--sshd-config" => value().map(|v| server.sshd_config = v.into()),
             "--ssh-dropin" => value().map(|v| server.ssh_dropin = v.into()),
             "--root-keys" => value().map(|v| server.root_keys = v.into()),
+            "--caddy-data" => value().map(|v| server.caddy_data = v.into()),
             "--direct-server-tools" => {
                 server.direct = true;
                 Some(())

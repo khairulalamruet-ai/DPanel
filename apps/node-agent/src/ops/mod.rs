@@ -567,6 +567,10 @@ impl Registry {
                 let context = context.clone();
                 move |op| crate::web::set_user_agent_blocklist(context.clone(), op)
             });
+            self.register("renew_certificates", {
+                let context = context.clone();
+                move |op| crate::web::renew_certificates(context.clone(), op)
+            });
             self.register("set_tls_options", {
                 let context = context.clone();
                 move |op| crate::web::set_tls_options(context.clone(), op)

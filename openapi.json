@@ -12117,6 +12117,73 @@
         ]
       }
     },
+    "/api/v1/admin/ssl/auto": {
+      "put": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turn automatic SSL on or off for some domains.",
+        "operationId": "adminSetAutoSsl",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAutoSsl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; the nodes get it with the routes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoSslSet"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No domains, or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/ssl/certificates": {
       "get": {
         "tags": [
@@ -12194,6 +12261,140 @@
           },
           "422": {
             "description": "Invalid paging or filter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ssl/install-missing": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Get a certificate for every active domain that has none (or one that has ended).",
+        "operationId": "adminInstallMissingCertificates",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued, one operation per node (at most 5000 domains a call)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewQueued"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ssl/renew": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Get new certificates for some domains at once.",
+        "operationId": "adminRenewCertificates",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Queued, one operation per node; what was left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenewQueued"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No domains, or more than 500",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31246,6 +31447,20 @@
           }
         }
       },
+      "AutoSslSet": {
+        "type": "object",
+        "description": "What changed.",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "description": "How many domains changed (the others already were so).",
+            "minimum": 0
+          }
+        }
+      },
       "AutoUpdateView": {
         "type": "object",
         "description": "The automatic update's settings, and when it will act on the release on offer.",
@@ -32236,9 +32451,14 @@
           "domain_status",
           "username",
           "node_id",
+          "auto_ssl",
           "ssl"
         ],
         "properties": {
+          "auto_ssl": {
+            "type": "boolean",
+            "description": "Whether the web server gets a certificate for it (an administrator may turn it off)."
+          },
           "domain": {
             "type": "string",
             "description": "The domain.",
@@ -34228,6 +34448,24 @@
             "description": "Last change (RFC 3339, UTC)."
           }
         }
+      },
+      "DomainIds": {
+        "type": "object",
+        "description": "Domains to act on.",
+        "required": [
+          "domain_ids"
+        ],
+        "properties": {
+          "domain_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The domains' ids (1 to 500)."
+          }
+        },
+        "additionalProperties": false
       },
       "DomainList": {
         "type": "object",
@@ -39778,6 +40016,32 @@
           }
         }
       },
+      "QueuedRenewal": {
+        "type": "object",
+        "description": "One node's renewal.",
+        "required": [
+          "node_id",
+          "operation_id",
+          "domains"
+        ],
+        "properties": {
+          "domains": {
+            "type": "integer",
+            "description": "How many names it renews.",
+            "minimum": 0
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node."
+          },
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The operation that renews them (see the operations list)."
+          }
+        }
+      },
       "QuietRequest": {
         "type": "object",
         "description": "Pause and snooze, to set.",
@@ -40103,6 +40367,30 @@
           }
         },
         "additionalProperties": false
+      },
+      "RenewQueued": {
+        "type": "object",
+        "description": "What a renewal asked for.",
+        "required": [
+          "queued",
+          "skipped"
+        ],
+        "properties": {
+          "queued": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedRenewal"
+            },
+            "description": "One operation per node (and per 500 names)."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedDomain"
+            },
+            "description": "The domains left out."
+          }
+        }
       },
       "ResellerPlanView": {
         "type": "object",
@@ -41597,6 +41885,29 @@
         },
         "additionalProperties": false
       },
+      "SetAutoSsl": {
+        "type": "object",
+        "description": "Automatic SSL for some domains.",
+        "required": [
+          "domain_ids",
+          "enabled"
+        ],
+        "properties": {
+          "domain_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The domains' ids (1 to 500)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "On (the web server gets certificates for them) or off."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetCache": {
         "type": "object",
         "description": "A cache server to make (or to change the memory of).",
@@ -42062,6 +42373,30 @@
           "username": {
             "type": "string",
             "description": "Its name on the server."
+          }
+        }
+      },
+      "SkippedDomain": {
+        "type": "object",
+        "description": "A domain that was left out, and why.",
+        "required": [
+          "domain_id",
+          "domain",
+          "reason"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain (empty when it was not found)."
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain's id."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`not_found` (no such domain, or its account has no containers), `custom` (it has an\nuploaded certificate) or `auto_ssl_off`."
           }
         }
       },

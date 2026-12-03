@@ -41,6 +41,8 @@ pub struct Env {
     pub ssh_dropin: PathBuf,
     /// The keys that may log in as root.
     pub root_keys: PathBuf,
+    /// The web server's data directory (see [`crate::webcerts`]).
+    pub caddy_data: PathBuf,
 }
 
 impl Default for Env {
@@ -54,6 +56,7 @@ impl Default for Env {
             sshd_config: "/etc/ssh/sshd_config".into(),
             ssh_dropin: "/etc/ssh/sshd_config.d/00-builtpanel.conf".into(),
             root_keys: "/root/.ssh/authorized_keys".into(),
+            caddy_data: crate::webcerts::CADDY_DATA.into(),
         }
     }
 }

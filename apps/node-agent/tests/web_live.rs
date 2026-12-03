@@ -10,8 +10,8 @@
 use std::{process::Command, time::Duration};
 
 use builtpanel_node_agent::web::{
-    Settings, WebContext, report_certificates, set_custom_certificates, set_error_pages,
-    set_site_routes, set_tls_options, set_user_agent_blocklist,
+    Settings, WebContext, renew_certificates, report_certificates, set_custom_certificates,
+    set_error_pages, set_site_routes, set_tls_options, set_user_agent_blocklist,
 };
 use builtpanel_node_protocol::{
     CustomCertificate, ErrorCode, ErrorPage, Operation, Output, RouteRedirect, SiteRoute,
@@ -56,6 +56,7 @@ fn site(hosts: &[&str], upstream: Option<&str>, redirects: Vec<RouteRedirect>) -
     SiteRoute {
         waf: None,
         blocked_ips: Vec::new(),
+        no_auto_tls: Vec::new(),
         hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
         upstream: upstream.map(str::to_owned),
         redirects,
@@ -1159,6 +1160,131 @@ async fn certificates_are_reported_by_asking_the_web_server_itself() {
     assert!(
         first.not_before <= now && now < first.not_after,
         "{first:?}"
+    );
+    set_site_routes(web.clone(), set("alice", vec![]))
+        .await
+        .unwrap();
+}
+
+/// The serial number of the certificate Caddy shows for `host` (empty when none).
+fn served_serial(port: &str, host: &str) -> String {
+    let script = format!(
+        "openssl s_client -connect 127.0.0.1:{port} -servername {host} </dev/null 2>/dev/null \\
+         | openssl x509 -noout -serial 2>/dev/null"
+    );
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("openssl");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[tokio::test]
+#[ignore = "needs a Caddy with HTTP and HTTPS ports and its data directory (see the script)"]
+async fn a_renewed_certificate_is_replaced_at_once_and_a_name_without_auto_ssl_gets_none() {
+    let (Some(admin), Some(url), Some(tls_port), Some(data)) = (
+        env("BUILTPANEL_TEST_CADDY_ADMIN"),
+        env("BUILTPANEL_TEST_CADDY_URL"),
+        env("BUILTPANEL_TEST_CADDY_TLS_PORT"),
+        env("BUILTPANEL_TEST_CADDY_DATA"),
+    ) else {
+        eprintln!("skipped: no Caddy with its data directory (see the script)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("bp-web-renew-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let web = WebContext::new(
+        Settings {
+            admin,
+            listen: vec![":18080".into(), ":18443".into()],
+            automatic_https: true,
+            data_dir: Some(data.clone().into()),
+            waf_dir: None,
+            panel: None,
+        },
+        &dir,
+    );
+    let mut route = site(
+        &["renew.example.com", "plain.example.com"],
+        Some("bp-alice-web:8080"),
+        vec![],
+    );
+    route.no_auto_tls = vec!["plain.example.com".into()];
+    set_site_routes(web.clone(), set("alice", vec![route.clone()]))
+        .await
+        .unwrap();
+    wait_for_key(&tls_port, "renew.example.com", &["id-ecPublicKey"]).await;
+    let first = served_serial(&tls_port, "renew.example.com");
+    assert!(!first.is_empty());
+    // Automatic SSL off: no certificate at all, the site still answers over plain HTTP.
+    assert_eq!(served_serial(&tls_port, "plain.example.com"), "");
+    assert_eq!(get(&url, "plain.example.com", "/").await.0, 200);
+    let stored = |host: &str| {
+        std::fs::read_dir(std::path::Path::new(&data).join("certificates"))
+            .map(|issuers| {
+                issuers
+                    .flatten()
+                    .any(|i| i.path().join(host).join(format!("{host}.crt")).exists())
+            })
+            .unwrap_or(false)
+    };
+    assert!(stored("renew.example.com"));
+    assert!(!stored("plain.example.com"));
+    // Renewed: Caddy shows another certificate at once; the other names are skipped.
+    let out = renew_certificates(
+        web.clone(),
+        Operation::RenewCertificates {
+            hosts: vec![
+                "renew.example.com".into(),
+                "plain.example.com".into(),
+                "unknown.example.com".into(),
+            ],
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out,
+        Output::CertificatesRenewing {
+            renewing: vec!["renew.example.com".into()],
+            skipped: vec!["plain.example.com".into(), "unknown.example.com".into()],
+        }
+    );
+    let mut now = String::new();
+    for _ in 0..30 {
+        now = served_serial(&tls_port, "renew.example.com");
+        if !now.is_empty() && now != first {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(!now.is_empty() && now != first, "{first} -> {now}");
+    assert!(stored("renew.example.com"), "the new one is stored again");
+    // The data directory report sees the new one too.
+    let Output::Certificates { items } =
+        report_certificates(web.clone(), Operation::ReportCertificates)
+            .await
+            .unwrap()
+    else {
+        panic!("not a certificate report");
+    };
+    assert!(items.iter().any(|c| c.host == "renew.example.com"));
+    assert!(!items.iter().any(|c| c.host == "plain.example.com"));
+    // Turned back on: it gets one.
+    route.no_auto_tls.clear();
+    set_site_routes(web.clone(), set("alice", vec![route]))
+        .await
+        .unwrap();
+    wait_for_key(&tls_port, "plain.example.com", &["id-ecPublicKey"]).await;
+    // A name that is not one of the site's cannot be without automatic SSL.
+    let mut bad = site(&["x.example.com"], Some("bp-alice-web:8080"), vec![]);
+    bad.no_auto_tls = vec!["y.example.com".into()];
+    assert_eq!(
+        set_site_routes(web.clone(), set("alice", vec![bad]))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidArguments
     );
     set_site_routes(web.clone(), set("alice", vec![]))
         .await

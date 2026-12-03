@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM certificates WHERE domain_id = ANY($1) AND kind = 'acme'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd8006b909a84220deaa78bf5bbd254b20a54b3eae413cc1e6fe2bfbd530089c"
+}
