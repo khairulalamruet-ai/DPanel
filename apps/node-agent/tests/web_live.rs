@@ -10,8 +10,8 @@
 use std::{process::Command, time::Duration};
 
 use builtpanel_node_agent::web::{
-    Settings, WebContext, set_custom_certificates, set_error_pages, set_site_routes,
-    set_tls_options, set_user_agent_blocklist,
+    Settings, WebContext, report_certificates, set_custom_certificates, set_error_pages,
+    set_site_routes, set_tls_options, set_user_agent_blocklist,
 };
 use builtpanel_node_protocol::{
     CustomCertificate, ErrorCode, ErrorPage, Operation, Output, RouteRedirect, SiteRoute,
@@ -1094,6 +1094,72 @@ async fn new_certificates_get_the_chosen_key_type_and_the_choice_is_kept() {
     set_tls_options(web.clone(), key_type("p256"))
         .await
         .unwrap();
+    set_site_routes(web.clone(), set("alice", vec![]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a Caddy with HTTP and HTTPS ports (see the file header)"]
+async fn certificates_are_reported_by_asking_the_web_server_itself() {
+    let (Some(admin), Some(tls_port)) = (
+        env("BUILTPANEL_TEST_CADDY_ADMIN"),
+        env("BUILTPANEL_TEST_CADDY_TLS_PORT"),
+    ) else {
+        eprintln!("skipped: no Caddy (see the script)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("bp-web-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // No data directory: the agent cannot read Caddy's files, as on a real server.
+    let web = WebContext::new(
+        Settings {
+            admin,
+            listen: vec![":18080".into(), ":18443".into()],
+            automatic_https: true,
+            data_dir: None,
+            waf_dir: None,
+            panel: None,
+        },
+        &dir,
+    );
+    set_site_routes(
+        web.clone(),
+        set(
+            "alice",
+            vec![site(
+                &["probe.example.com", "www.probe.example.com"],
+                Some("bp-alice-web:8080"),
+                vec![],
+            )],
+        ),
+    )
+    .await
+    .unwrap();
+    // Caddy gets them in the background.
+    wait_for_key(&tls_port, "probe.example.com", &["id-ecPublicKey"]).await;
+    wait_for_key(&tls_port, "www.probe.example.com", &["id-ecPublicKey"]).await;
+    let Output::Certificates { items } =
+        report_certificates(web.clone(), Operation::ReportCertificates)
+            .await
+            .unwrap()
+    else {
+        panic!("not a certificate report");
+    };
+    let hosts: Vec<&str> = items.iter().map(|c| c.host.as_str()).collect();
+    assert_eq!(hosts, ["probe.example.com", "www.probe.example.com"]);
+    let first = &items[0];
+    assert!(first.issuer.contains("Caddy Local Authority"), "{first:?}");
+    assert_eq!(first.key_type.as_deref(), Some("p256"));
+    assert_eq!(first.names, ["probe.example.com"]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(
+        first.not_before <= now && now < first.not_after,
+        "{first:?}"
+    );
     set_site_routes(web.clone(), set("alice", vec![]))
         .await
         .unwrap();

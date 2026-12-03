@@ -881,6 +881,8 @@ async fn reported_certificates_are_kept_and_an_ending_one_is_announced_once(pool
         issuer: "R11".into(),
         not_before: now - 30 * day,
         not_after: now + ends_in_days * day,
+        key_type: Some("p256".into()),
+        names: vec![host.into()],
     };
     let ops = p.ops.clone();
     let report = |node_id: Uuid, items: Vec<CertificateInfo>| {
@@ -936,6 +938,14 @@ async fn reported_certificates_are_kept_and_an_ending_one_is_announced_once(pool
         kept.iter().map(|k| k.0.as_str()).collect::<Vec<_>>(),
         ["custom.com", "later.com", "soon.com"]
     );
+    let (key_type, names): (Option<String>, Vec<String>) = sqlx::query_as(
+        "SELECT c.key_type, c.names FROM certificates c JOIN domains d ON d.id = c.domain_id WHERE d.fqdn = 'later.com'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(key_type.as_deref(), Some("p256"));
+    assert_eq!(names, ["later.com"]);
     // A report from a node that does not host them changes nothing.
     report(other.id, vec![cert("soon.com", 400)]).await;
     let days: f64 = sqlx::query_scalar("SELECT (extract(epoch FROM c.not_after - now()) / 86400)::float8 FROM certificates c JOIN domains d ON d.id = c.domain_id WHERE d.fqdn = 'soon.com'")
@@ -1115,6 +1125,8 @@ async fn an_uploaded_certificate_reaches_the_node_with_its_key_and_the_ledger_ne
             chain_pem: "CHAIN-PEM",
             private_key_enc: b"sealed-bytes",
             uploaded_by: account,
+            key_type: None,
+            names: &[],
         },
     )
     .await

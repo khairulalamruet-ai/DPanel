@@ -41,6 +41,7 @@ pub mod records;
 pub mod redirects;
 pub mod services;
 pub mod ssl;
+pub mod ssl_admin;
 pub mod tls;
 pub mod vhost;
 pub mod vhost_templates;
@@ -133,6 +134,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(records::admin_router())
         .merge(nameservers::admin_router())
         .merge(ssl::admin_router())
+        .merge(ssl_admin::admin_router())
         .merge(dns::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
@@ -1187,7 +1189,7 @@ pub async fn client_delete(
         records::client_delete, nameservers::admin_nameservers, nameservers::client_nameservers,
         nameservers::admin_check, nameservers::client_check, tls::ask, ssl::admin_ssl,
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
-        ssl::client_remove
+        ssl::client_remove, ssl_admin::list
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1199,7 +1201,8 @@ pub async fn client_delete(
         redirects::UpdateRedirect, dns::TemplateLine, dns::DnsTemplateView, dns::DnsTemplateList,
         dns::DnsTemplateInput, records::RecordView, records::RecordList, records::ZoneView,
         records::AddRecord, records::UpdateRecord, nameservers::Nameservers,
-        nameservers::DelegationView, ssl::SslView, ssl::UploadCertificate
+        nameservers::DelegationView, ssl::SslView, ssl::UploadCertificate,
+        ssl_admin::CertificateEntry, ssl_admin::CertificateList
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

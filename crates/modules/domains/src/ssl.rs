@@ -89,9 +89,50 @@ pub struct SslView {
     /// When a node last reported it (RFC 3339, UTC).
     #[schema(format = DateTime)]
     pub last_seen_at: Option<String>,
+    /// The kind of its key: `p256`, `p384` (ECDSA), `rsa2048`, `rsa4096`... (absent when not
+    /// known yet).
+    #[schema(example = "p256")]
+    pub key_type: Option<String>,
+    /// The names it covers.
+    pub names: Vec<String>,
 }
 
-fn now() -> i64 {
+impl SslView {
+    /// No certificate yet.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            state: "none".to_owned(),
+            kind: None,
+            issuer: None,
+            not_before: None,
+            not_after: None,
+            days_left: None,
+            last_seen_at: None,
+            key_type: None,
+            names: Vec::new(),
+        }
+    }
+
+    /// A certificate as it stands at `at` (Unix seconds).
+    #[must_use]
+    pub fn of(cert: certificates::Certificate, at: i64) -> Self {
+        let (label, days_left) = state_of(cert.not_after, at);
+        Self {
+            state: label.to_owned(),
+            kind: Some(cert.kind),
+            issuer: Some(cert.issuer),
+            not_before: Some(rfc3339(cert.not_before)),
+            not_after: Some(rfc3339(cert.not_after)),
+            days_left: Some(days_left),
+            last_seen_at: Some(rfc3339(cert.last_seen_at)),
+            key_type: cert.key_type,
+            names: cert.names,
+        }
+    }
+}
+
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
@@ -119,30 +160,12 @@ async fn view(
     domain_id: Uuid,
 ) -> Result<Json<SslView>, AppError> {
     owned_domain(state, hosting.tenant.id, domain_id).await?;
-    let Some(cert) = certificates::of_domain(&state.db, domain_id)
+    let cert = certificates::of_domain(&state.db, domain_id)
         .await
-        .map_err(internal)?
-    else {
-        return Ok(Json(SslView {
-            state: "none".to_owned(),
-            kind: None,
-            issuer: None,
-            not_before: None,
-            not_after: None,
-            days_left: None,
-            last_seen_at: None,
-        }));
-    };
-    let (label, days_left) = state_of(cert.not_after, now());
-    Ok(Json(SslView {
-        state: label.to_owned(),
-        kind: Some(cert.kind),
-        issuer: Some(cert.issuer),
-        not_before: Some(rfc3339(cert.not_before)),
-        not_after: Some(rfc3339(cert.not_after)),
-        days_left: Some(days_left),
-        last_seen_at: Some(rfc3339(cert.last_seen_at)),
-    }))
+        .map_err(internal)?;
+    Ok(Json(
+        cert.map_or_else(SslView::none, |c| SslView::of(c, now())),
+    ))
 }
 
 /// The certificate of a domain.
@@ -256,6 +279,8 @@ async fn upload(
             chain_pem: &checked.certificate_pem,
             private_key_enc: &sealed,
             uploaded_by: who.account_id(),
+            key_type: checked.key_type.as_deref(),
+            names: &checked.names,
         },
     )
     .await

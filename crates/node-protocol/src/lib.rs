@@ -1757,7 +1757,6 @@ pub const MAX_CUSTOM_CERTIFICATES_PER_TENANT: usize = 100;
 
 /// A certificate the web server holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CertificateInfo {
     /// The name it is for (lower-case ASCII).
     pub host: String,
@@ -1767,6 +1766,12 @@ pub struct CertificateInfo {
     pub not_before: i64,
     /// Valid until (Unix seconds).
     pub not_after: i64,
+    /// The kind of its key: `p256`, `p384`, `rsa2048`, `rsa4096`... (absent when unknown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_type: Option<String>,
+    /// The names it covers (at most 100).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 /// Most certificates one report holds.

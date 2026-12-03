@@ -267,7 +267,7 @@ pub struct Filter<'a> {
     pub search: Option<&'a str>,
 }
 
-fn like_pattern(text: &str) -> String {
+pub(crate) fn like_pattern(text: &str) -> String {
     let mut out = String::from("%");
     for c in text.chars() {
         if matches!(c, '%' | '_' | '\\') {

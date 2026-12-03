@@ -17,6 +17,10 @@ pub struct Certificate {
     pub not_after: i64,
     /// When a node last reported it (Unix seconds).
     pub last_seen_at: i64,
+    /// The kind of its key (`p256`, `rsa2048`...), if known.
+    pub key_type: Option<String>,
+    /// The names it covers.
+    pub names: Vec<String>,
 }
 
 /// A certificate that is about to expire and has not been announced yet.
@@ -43,6 +47,10 @@ pub struct Reported<'a> {
     pub not_before: i64,
     /// Valid until (Unix seconds).
     pub not_after: i64,
+    /// The kind of its key, if known.
+    pub key_type: Option<&'a str>,
+    /// The names it covers.
+    pub names: &'a [String],
 }
 
 /// Keeps what a node reported: for each name that is a domain of a tenant on
@@ -63,14 +71,17 @@ pub async fn record_reported(
             continue;
         }
         let done = sqlx::query!(
-            r#"INSERT INTO certificates (domain_id, kind, issuer, not_before, not_after, source_node_id)
-               SELECT d.id, 'acme', $2, to_timestamp($3::bigint), to_timestamp($4::bigint), $5
+            r#"INSERT INTO certificates (domain_id, kind, issuer, not_before, not_after, source_node_id,
+                                        key_type, names)
+               SELECT d.id, 'acme', $2, to_timestamp($3::bigint), to_timestamp($4::bigint), $5, $6, $7
                FROM domains d JOIN tenants t ON t.id = d.tenant_id
                WHERE d.fqdn = $1 AND t.node_id = $5
                ON CONFLICT (domain_id) DO UPDATE
                SET issuer = EXCLUDED.issuer,
                    not_before = EXCLUDED.not_before,
                    not_after = EXCLUDED.not_after,
+                   key_type = EXCLUDED.key_type,
+                   names = EXCLUDED.names,
                    source_node_id = EXCLUDED.source_node_id,
                    last_seen_at = now(),
                    expiry_notified_at = CASE
@@ -82,6 +93,8 @@ pub async fn record_reported(
             item.not_before,
             item.not_after,
             node_id,
+            item.key_type.filter(|k| k.len() <= 16 && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())),
+            &item.names.iter().take(100).cloned().collect::<Vec<_>>(),
         )
         .execute(&mut *conn)
         .await?;
@@ -100,7 +113,8 @@ pub async fn of_domain(pool: &PgPool, domain_id: Uuid) -> Result<Option<Certific
         r#"SELECT domain_id, kind, issuer,
                   extract(epoch FROM not_before)::bigint AS "not_before!",
                   extract(epoch FROM not_after)::bigint AS "not_after!",
-                  extract(epoch FROM last_seen_at)::bigint AS "last_seen_at!"
+                  extract(epoch FROM last_seen_at)::bigint AS "last_seen_at!",
+                  key_type, names
            FROM certificates WHERE domain_id = $1"#,
         domain_id,
     )
@@ -170,6 +184,10 @@ pub struct NewCustom<'a> {
     pub private_key_enc: &'a [u8],
     /// Who uploaded it.
     pub uploaded_by: Uuid,
+    /// The kind of its key, if known.
+    pub key_type: Option<&'a str>,
+    /// The names it covers.
+    pub names: &'a [String],
 }
 
 /// Stores an uploaded certificate for a domain, replacing whatever it had.
@@ -179,10 +197,12 @@ pub struct NewCustom<'a> {
 pub async fn set_custom(conn: &mut PgConnection, new: &NewCustom<'_>) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO certificates
-             (domain_id, kind, issuer, not_before, not_after, chain_pem, private_key_enc, uploaded_by)
-         VALUES ($1, 'custom', $2, to_timestamp($3::bigint), to_timestamp($4::bigint), $5, $6, $7)
+             (domain_id, kind, issuer, not_before, not_after, chain_pem, private_key_enc, uploaded_by,
+              key_type, names)
+         VALUES ($1, 'custom', $2, to_timestamp($3::bigint), to_timestamp($4::bigint), $5, $6, $7, $8, $9)
          ON CONFLICT (domain_id) DO UPDATE
          SET kind = 'custom', issuer = EXCLUDED.issuer, not_before = EXCLUDED.not_before,
+             key_type = EXCLUDED.key_type, names = EXCLUDED.names,
              not_after = EXCLUDED.not_after, chain_pem = EXCLUDED.chain_pem,
              private_key_enc = EXCLUDED.private_key_enc, uploaded_by = EXCLUDED.uploaded_by,
              source_node_id = NULL, last_seen_at = now(), expiry_notified_at = NULL",
@@ -193,6 +213,8 @@ pub async fn set_custom(conn: &mut PgConnection, new: &NewCustom<'_>) -> Result<
         new.chain_pem,
         new.private_key_enc,
         new.uploaded_by,
+        new.key_type,
+        new.names,
     )
     .execute(conn)
     .await?;
@@ -311,4 +333,140 @@ pub async fn custom_key_of(
 #[must_use]
 pub fn key_context(domain_id: Uuid) -> Vec<u8> {
     format!("certificate-key:{domain_id}").into_bytes()
+}
+
+/// One domain in the SSL overview: the domain, whose it is, and its certificate if it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewRow {
+    /// The domain.
+    pub domain_id: Uuid,
+    /// Its name.
+    pub fqdn: String,
+    /// `primary`, `addon`, `sub` or `alias`.
+    pub domain_kind: String,
+    /// `active` or `suspended`.
+    pub domain_status: String,
+    /// The hosting account's system name.
+    pub tenant_username: String,
+    /// The node the account is on.
+    pub node_id: Uuid,
+    /// The certificate, if any.
+    pub certificate: Option<Certificate>,
+}
+
+/// Which certificates the overview shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverviewFilter<'a> {
+    /// Text to find in the domain's name.
+    pub search: Option<&'a str>,
+    /// Only this state: `none`, `valid`, `expiring` or `expired`.
+    pub state: Option<&'a str>,
+    /// Only this kind: `acme` or `custom`.
+    pub kind: Option<&'a str>,
+    /// How many days before its end a certificate is `expiring`.
+    pub expiring_days: i32,
+}
+
+/// Every domain of an account that has its containers (`active` or `suspended`), by name, with
+/// its certificate; and how many match in all.
+///
+/// # Errors
+/// Database errors.
+pub async fn overview(
+    pool: &PgPool,
+    filter: &OverviewFilter<'_>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<OverviewRow>, i64), sqlx::Error> {
+    let pattern = filter.search.map(crate::domains::like_pattern);
+    let total = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!"
+           FROM domains d
+           JOIN tenants t ON t.id = d.tenant_id
+           LEFT JOIN certificates c ON c.domain_id = d.id
+           WHERE t.status IN ('active', 'suspended')
+             AND ($1::text IS NULL OR d.fqdn ILIKE $1)
+             AND ($2::text IS NULL OR c.kind = $2)
+             AND ($3::text IS NULL OR $3 = CASE
+                     WHEN c.domain_id IS NULL THEN 'none'
+                     WHEN c.not_after <= now() THEN 'expired'
+                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'
+                     ELSE 'valid' END)"#,
+        pattern,
+        filter.kind,
+        filter.state,
+        filter.expiring_days,
+    )
+    .fetch_one(pool)
+    .await?;
+    let rows = sqlx::query!(
+        r#"SELECT d.id, d.fqdn, d.kind AS domain_kind, d.status AS domain_status,
+                  t.username, t.node_id,
+                  c.kind AS "cert_kind?", c.issuer AS "issuer?",
+                  extract(epoch FROM c.not_before)::bigint AS not_before,
+                  extract(epoch FROM c.not_after)::bigint AS not_after,
+                  extract(epoch FROM c.last_seen_at)::bigint AS last_seen_at,
+                  c.key_type AS "key_type?", c.names AS "names?"
+           FROM domains d
+           JOIN tenants t ON t.id = d.tenant_id
+           LEFT JOIN certificates c ON c.domain_id = d.id
+           WHERE t.status IN ('active', 'suspended')
+             AND ($1::text IS NULL OR d.fqdn ILIKE $1)
+             AND ($2::text IS NULL OR c.kind = $2)
+             AND ($3::text IS NULL OR $3 = CASE
+                     WHEN c.domain_id IS NULL THEN 'none'
+                     WHEN c.not_after <= now() THEN 'expired'
+                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'
+                     ELSE 'valid' END)
+           ORDER BY d.fqdn, d.id
+           LIMIT $5 OFFSET $6"#,
+        pattern,
+        filter.kind,
+        filter.state,
+        filter.expiring_days,
+        limit,
+        offset,
+    )
+    .fetch_all(pool)
+    .await?;
+    let items = rows
+        .into_iter()
+        .map(|r| {
+            let certificate = match (
+                r.cert_kind,
+                r.issuer,
+                r.not_before,
+                r.not_after,
+                r.last_seen_at,
+            ) {
+                (
+                    Some(kind),
+                    Some(issuer),
+                    Some(not_before),
+                    Some(not_after),
+                    Some(last_seen_at),
+                ) => Some(Certificate {
+                    domain_id: r.id,
+                    kind,
+                    issuer,
+                    not_before,
+                    not_after,
+                    last_seen_at,
+                    key_type: r.key_type,
+                    names: r.names.unwrap_or_default(),
+                }),
+                _ => None,
+            };
+            OverviewRow {
+                domain_id: r.id,
+                fqdn: r.fqdn,
+                domain_kind: r.domain_kind,
+                domain_status: r.domain_status,
+                tenant_username: r.username,
+                node_id: r.node_id,
+                certificate,
+            }
+        })
+        .collect();
+    Ok((items, total))
 }

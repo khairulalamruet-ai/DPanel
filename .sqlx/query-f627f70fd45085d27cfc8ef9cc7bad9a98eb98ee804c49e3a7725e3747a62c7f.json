@@ -1,0 +1,162 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.fqdn, d.kind AS domain_kind, d.status AS domain_status,\n                  t.username, t.node_id,\n                  c.kind AS \"cert_kind?\", c.issuer AS \"issuer?\",\n                  extract(epoch FROM c.not_before)::bigint AS not_before,\n                  extract(epoch FROM c.not_after)::bigint AS not_after,\n                  extract(epoch FROM c.last_seen_at)::bigint AS last_seen_at,\n                  c.key_type AS \"key_type?\", c.names AS \"names?\"\n           FROM domains d\n           JOIN tenants t ON t.id = d.tenant_id\n           LEFT JOIN certificates c ON c.domain_id = d.id\n           WHERE t.status IN ('active', 'suspended')\n             AND ($1::text IS NULL OR d.fqdn ILIKE $1)\n             AND ($2::text IS NULL OR c.kind = $2)\n             AND ($3::text IS NULL OR $3 = CASE\n                     WHEN c.domain_id IS NULL THEN 'none'\n                     WHEN c.not_after <= now() THEN 'expired'\n                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'\n                     ELSE 'valid' END)\n           ORDER BY d.fqdn, d.id\n           LIMIT $5 OFFSET $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fqdn",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "fqdn"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "domain_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "domain_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "username",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "node_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "node_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "cert_kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "issuer?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "issuer"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "not_before",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "not_after",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "last_seen_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "key_type?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "key_type"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "names?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "names"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "f627f70fd45085d27cfc8ef9cc7bad9a98eb98ee804c49e3a7725e3747a62c7f"
+}

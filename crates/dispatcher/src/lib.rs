@@ -1929,6 +1929,8 @@ impl Dispatcher {
                 issuer: &c.issuer,
                 not_before: c.not_before,
                 not_after: c.not_after,
+                key_type: c.key_type.as_deref(),
+                names: &c.names,
             })
             .collect();
         let result = async {

@@ -2498,6 +2498,115 @@ async fn a_domains_certificate_is_shown_to_its_owner_and_domain_events_are_publi
     assert_eq!(events[2].1["domain_id"], extra["id"]);
 }
 
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_see_every_domains_certificate_with_filters(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let (bobby, _) = client(&pool, "bobby", 10_001).await;
+    let a = e.sign_in(alice).await;
+    let b = e.sign_in(bobby).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+    e.call(Some(&a), "POST", CLIENT, Some(domain("second.org")), true)
+        .await;
+    let (_, other) = e
+        .call(Some(&b), "POST", CLIENT, Some(domain("bobby.net")), true)
+        .await;
+    let put = |id: &Value, days: i32, key: &str, names: &[&str]| {
+        let pool = pool.clone();
+        let id: Uuid = id["id"].as_str().unwrap().parse().unwrap();
+        let (key, names) = (
+            key.to_owned(),
+            names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
+        );
+        async move {
+            sqlx::query(
+                "INSERT INTO certificates (domain_id, issuer, not_before, not_after, key_type, names)
+                 VALUES ($1, 'R11', now() - interval '30 days', now() + make_interval(days => $2), $3, $4)",
+            )
+            .bind(id)
+            .bind(days)
+            .bind(key)
+            .bind(names)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    put(&main, 60, "rsa2048", &["example.com", "www.example.com"]).await;
+    put(&other, 5, "p256", &["bobby.net"]).await;
+    let list = |query: &str| {
+        let path = format!("/api/v1/admin/ssl/certificates{query}");
+        let e = &e;
+        let root = &root;
+        async move { e.call(Some(root), "GET", &path, None, false).await }
+    };
+    let (status, all) = list("").await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["total"], 3);
+    let names: Vec<&str> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["domain"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["bobby.net", "example.com", "second.org"]);
+    let first = &all["items"][1];
+    assert_eq!(first["username"], "alice");
+    assert_eq!(first["domain_kind"], "primary");
+    assert_eq!(first["ssl"]["state"], "valid");
+    assert_eq!(first["ssl"]["key_type"], "rsa2048");
+    assert_eq!(
+        first["ssl"]["names"],
+        json!(["example.com", "www.example.com"])
+    );
+    assert_eq!(all["items"][2]["ssl"]["state"], "none");
+    assert_eq!(all["items"][2]["ssl"]["names"], json!([]));
+    // Filters and paging.
+    let only = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["domain"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(only(&list("?state=expiring").await.1), ["bobby.net"]);
+    assert_eq!(only(&list("?state=none").await.1), ["second.org"]);
+    assert_eq!(
+        only(&list("?state=valid&kind=acme").await.1),
+        ["example.com"]
+    );
+    assert_eq!(only(&list("?kind=custom").await.1), Vec::<String>::new());
+    assert_eq!(only(&list("?q=EXAMPLE").await.1), ["example.com"]);
+    let (_, page) = list("?limit=1&offset=1").await;
+    assert_eq!(
+        (only(&page), page["total"].clone()),
+        (vec!["example.com".to_owned()], json!(3))
+    );
+    for bad in ["?state=old", "?kind=x", "?limit=0", "?limit=201"] {
+        assert_eq!(list(bad).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    // Not for clients.
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "GET",
+            "/api/v1/admin/ssl/certificates",
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
 /// A CA, then a leaf for `names` signed by it: `(chain pem, key pem)`.
 fn make_certificate(names: &[&str], from_days: i64, to_days: i64) -> (String, String) {
     use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};

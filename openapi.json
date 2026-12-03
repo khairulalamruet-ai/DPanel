@@ -12117,6 +12117,99 @@
         ]
       }
     },
+    "/api/v1/admin/ssl/certificates": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Every domain with its certificate.",
+        "operationId": "adminListCertificates",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries per page, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Entries to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to find in the domain's name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only this state: `none`, `valid`, `expiring` or `expired`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind: `acme` (obtained automatically) or `custom` (uploaded).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of domains and their certificates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificateList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.domains.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid paging or filter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/system-backup-schedule": {
       "get": {
         "tags": [
@@ -32133,6 +32226,74 @@
           }
         }
       },
+      "CertificateEntry": {
+        "type": "object",
+        "description": "One domain and its certificate.",
+        "required": [
+          "domain_id",
+          "domain",
+          "domain_kind",
+          "domain_status",
+          "username",
+          "node_id",
+          "ssl"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain.",
+            "example": "example.com"
+          },
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain's id."
+          },
+          "domain_kind": {
+            "type": "string",
+            "description": "`primary`, `addon`, `sub` or `alias`."
+          },
+          "domain_status": {
+            "type": "string",
+            "description": "`active` or `suspended`."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node the account is on."
+          },
+          "ssl": {
+            "$ref": "#/components/schemas/SslView",
+            "description": "Its certificate (`state` `none` when it has none yet)."
+          },
+          "username": {
+            "type": "string",
+            "description": "The hosting account's system name."
+          }
+        }
+      },
+      "CertificateList": {
+        "type": "object",
+        "description": "A page of the overview.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateEntry"
+            },
+            "description": "The domains on this page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
+          }
+        }
+      },
       "ChangeContainer": {
         "type": "object",
         "description": "Changes to a container (it is run again with them).",
@@ -42305,7 +42466,8 @@
         "type": "object",
         "description": "A domain's certificate.",
         "required": [
-          "state"
+          "state",
+          "names"
         ],
         "properties": {
           "days_left": {
@@ -42324,6 +42486,14 @@
             "description": "Who issued it.",
             "example": "R11"
           },
+          "key_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of its key: `p256`, `p384` (ECDSA), `rsa2048`, `rsa4096`... (absent when not\nknown yet).",
+            "example": "p256"
+          },
           "kind": {
             "type": [
               "string",
@@ -42338,6 +42508,13 @@
             ],
             "format": "date-time",
             "description": "When a node last reported it (RFC 3339, UTC)."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names it covers."
           },
           "not_after": {
             "type": [

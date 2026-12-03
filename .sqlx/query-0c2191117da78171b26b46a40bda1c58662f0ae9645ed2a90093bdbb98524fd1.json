@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT domain_id, kind, issuer,\n                  extract(epoch FROM not_before)::bigint AS \"not_before!\",\n                  extract(epoch FROM not_after)::bigint AS \"not_after!\",\n                  extract(epoch FROM last_seen_at)::bigint AS \"last_seen_at!\"\n           FROM certificates WHERE domain_id = $1",
+  "query": "SELECT domain_id, kind, issuer,\n                  extract(epoch FROM not_before)::bigint AS \"not_before!\",\n                  extract(epoch FROM not_after)::bigint AS \"not_after!\",\n                  extract(epoch FROM last_seen_at)::bigint AS \"last_seen_at!\",\n                  key_type, names\n           FROM certificates WHERE domain_id = $1",
   "describe": {
     "columns": [
       {
@@ -53,6 +53,28 @@
         "name": "last_seen_at!",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "key_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "key_type"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "names",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "certificates",
+            "name": "names"
+          }
+        }
       }
     ],
     "parameters": {
@@ -66,8 +88,10 @@
       false,
       null,
       null,
-      null
+      null,
+      true,
+      false
     ]
   },
-  "hash": "83028e0b9342480e04d95ae568441f5fdbd9a9a8b51ce61ca8a8a15415923a92"
+  "hash": "0c2191117da78171b26b46a40bda1c58662f0ae9645ed2a90093bdbb98524fd1"
 }

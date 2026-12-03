@@ -112,6 +112,10 @@ pub struct Checked {
     pub not_before: i64,
     /// Valid until (Unix seconds).
     pub not_after: i64,
+    /// The kind of its key ([`key_type`]).
+    pub key_type: Option<String>,
+    /// The names it covers ([`dns_names`]).
+    pub names: Vec<String>,
 }
 
 impl std::fmt::Debug for Checked {
@@ -123,10 +127,14 @@ impl std::fmt::Debug for Checked {
     }
 }
 
-/// Whether the names in `cert` cover `host` (exact, or a wildcard for one label).
-fn covers(cert: &X509Certificate<'_>, host: &str) -> bool {
-    let names: Vec<String> = cert
-        .extensions()
+/// Most names [`dns_names`] gives.
+pub const MAX_NAMES: usize = 100;
+
+/// The DNS names a certificate covers (its subject alternative names, lower-case, at most
+/// [`MAX_NAMES`]).
+#[must_use]
+pub fn dns_names(cert: &X509Certificate<'_>) -> Vec<String> {
+    cert.extensions()
         .iter()
         .filter_map(|e| match e.parsed_extension() {
             ParsedExtension::SubjectAlternativeName(san) => Some(san),
@@ -134,10 +142,78 @@ fn covers(cert: &X509Certificate<'_>, host: &str) -> bool {
         })
         .flat_map(|san| san.general_names.iter())
         .filter_map(|n| match n {
-            GeneralName::DNSName(d) => Some(d.to_ascii_lowercase()),
+            GeneralName::DNSName(d) if d.len() <= 253 && !d.chars().any(char::is_control) => {
+                Some(d.to_ascii_lowercase())
+            }
             _ => None,
         })
-        .collect();
+        .take(MAX_NAMES)
+        .collect()
+}
+
+/// The kind of a certificate's key, named as the web server's setting names them: `p256`,
+/// `p384` or `p521` (ECDSA on that curve), `rsa<bits>` such as `rsa2048`, or `ed25519`. `None`
+/// for anything else.
+#[must_use]
+pub fn key_type(cert: &X509Certificate<'_>) -> Option<String> {
+    use x509_parser::public_key::PublicKey;
+    let spki = cert.public_key();
+    if spki.algorithm.algorithm == x509_parser::oid_registry::OID_SIG_ED25519 {
+        return Some("ed25519".to_owned());
+    }
+    match spki.parsed().ok()? {
+        PublicKey::RSA(rsa) => Some(format!("rsa{}", rsa.key_size())),
+        PublicKey::EC(point) => match point.key_size() {
+            256 => Some("p256".to_owned()),
+            384 => Some("p384".to_owned()),
+            // A P-521 point is 133 bytes: (133 - 1) / 2 * 8.
+            521 | 528 => Some("p521".to_owned()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What is shown of a certificate: who issued it, when it is valid, its key and its names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    /// The issuer's common name.
+    pub issuer: String,
+    /// Valid from (Unix seconds).
+    pub not_before: i64,
+    /// Valid until (Unix seconds).
+    pub not_after: i64,
+    /// [`key_type`].
+    pub key_type: Option<String>,
+    /// [`dns_names`].
+    pub names: Vec<String>,
+}
+
+/// The [`Summary`] of a certificate in DER form; `None` when it cannot be read.
+#[must_use]
+pub fn summarize_der(der: &[u8]) -> Option<Summary> {
+    let (_, cert) = X509Certificate::from_der(der).ok()?;
+    Some(Summary {
+        issuer: issuer_name(&cert),
+        not_before: cert.validity().not_before.timestamp(),
+        not_after: cert.validity().not_after.timestamp(),
+        key_type: key_type(&cert),
+        names: dns_names(&cert),
+    })
+}
+
+/// The [`Summary`] of the first certificate of a PEM text; `None` when there is none.
+#[must_use]
+pub fn summarize_pem(pem: &str) -> Option<Summary> {
+    let block = Pem::iter_from_buffer(pem.as_bytes()).next()?.ok()?;
+    (block.label == "CERTIFICATE")
+        .then(|| summarize_der(&block.contents))
+        .flatten()
+}
+
+/// Whether the names in `cert` cover `host` (exact, or a wildcard for one label).
+fn covers(cert: &X509Certificate<'_>, host: &str) -> bool {
+    let names = dns_names(cert);
     names.iter().any(|name| {
         name == host
             || name.strip_prefix("*.").is_some_and(|rest| {
@@ -228,6 +304,8 @@ pub fn check(
         issuer: issuer_name(leaf),
         not_before,
         not_after,
+        key_type: key_type(leaf),
+        names: dns_names(leaf),
     })
 }
 
@@ -321,6 +399,32 @@ mod tests {
         assert_eq!(again.certificate_pem, ok.certificate_pem);
         // A leaf alone, without its chain, is fine too (the server may add the chain itself).
         assert!(check(&cert, &key.serialize_pem(), "example.com", now()).is_ok());
+    }
+
+    #[test]
+    fn the_summary_names_the_key_and_the_names() {
+        let p = pki();
+        let (cert, key) = leaf(&p.mid, &["example.com", "WWW.example.com"], -1, 90);
+        let ok = check(&cert, &key.serialize_pem(), "example.com", now()).unwrap();
+        assert_eq!(ok.key_type.as_deref(), Some("p256"));
+        assert_eq!(ok.names, ["example.com", "www.example.com"]);
+        let summary = summarize_pem(&cert).unwrap();
+        assert_eq!(summary.issuer, "Test Intermediate");
+        assert_eq!(summary.not_after, ok.not_after);
+        assert_eq!(summary.key_type.as_deref(), Some("p256"));
+        assert_eq!(summary.names, ok.names);
+        // P-384.
+        let mut params = CertificateParams::new(vec!["big.example.com".to_owned()]).unwrap();
+        params.distinguished_name.push(DnType::CommonName, "big");
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+        let pem = params.self_signed(&key).unwrap().pem();
+        assert_eq!(
+            summarize_pem(&pem).unwrap().key_type.as_deref(),
+            Some("p384")
+        );
+        // Not a certificate.
+        assert_eq!(summarize_pem("nothing"), None);
+        assert_eq!(summarize_pem(&key.serialize_pem()), None);
     }
 
     #[test]

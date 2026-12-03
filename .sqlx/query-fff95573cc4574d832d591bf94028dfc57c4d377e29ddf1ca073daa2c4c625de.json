@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\"\n           FROM domains d\n           JOIN tenants t ON t.id = d.tenant_id\n           LEFT JOIN certificates c ON c.domain_id = d.id\n           WHERE t.status IN ('active', 'suspended')\n             AND ($1::text IS NULL OR d.fqdn ILIKE $1)\n             AND ($2::text IS NULL OR c.kind = $2)\n             AND ($3::text IS NULL OR $3 = CASE\n                     WHEN c.domain_id IS NULL THEN 'none'\n                     WHEN c.not_after <= now() THEN 'expired'\n                     WHEN c.not_after < now() + make_interval(days => $4) THEN 'expiring'\n                     ELSE 'valid' END)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fff95573cc4574d832d591bf94028dfc57c4d377e29ddf1ca073daa2c4c625de"
+}

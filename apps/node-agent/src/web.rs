@@ -1141,6 +1141,29 @@ impl WebContext {
         replace_dials(config, &resolved);
     }
 
+    /// Every name the web server gets a certificate for: the sites', the panel's own and the
+    /// tools' names. Uploaded certificates' names are left out.
+    fn served_hosts(&self) -> BTreeSet<String> {
+        let uploaded: BTreeSet<String> = load_all_certificates(&self.certs_dir)
+            .values()
+            .flatten()
+            .map(|c| c.host.clone())
+            .collect();
+        let mut hosts: BTreeSet<String> = load_all(&self.dir)
+            .values()
+            .flatten()
+            .flat_map(|site| site.hosts.iter().cloned())
+            .collect();
+        if let Some(panel) = &self.settings.panel {
+            hosts.extend(panel.sites.iter().map(|s| s.host.clone()));
+        }
+        for file in [&self.pma_file, &self.webmail_file, &self.studio_file] {
+            hosts.extend(load_pma_host(file));
+        }
+        hosts.retain(|h| !uploaded.contains(h) && Fqdn::parse(h).is_ok_and(|f| f.as_str() == h));
+        hosts
+    }
+
     /// Caddy could not be reached or refused the configuration.
     pub async fn reconcile(self: &Arc<Self>) -> Result<bool, String> {
         let _guard = self.busy.lock().await;
@@ -1553,27 +1576,139 @@ pub async fn set_error_pages(
 // ------------------------------------------------------------- certificates
 
 /// The common name (or, failing that, the whole name) of an issuer.
-fn issuer_name(cert: &x509_parser::certificate::X509Certificate<'_>) -> String {
-    let issuer = cert.issuer();
-    let name = issuer
-        .iter_common_name()
-        .next()
-        .and_then(|cn| cn.as_str().ok())
-        .map_or_else(|| issuer.to_string(), str::to_owned);
-    name.chars().filter(|c| !c.is_control()).take(200).collect()
+fn info_of(host: &str, summary: builtpanel_pki::custom::Summary) -> CertificateInfo {
+    CertificateInfo {
+        host: host.to_owned(),
+        issuer: summary.issuer,
+        not_before: summary.not_before,
+        not_after: summary.not_after,
+        key_type: summary.key_type,
+        names: summary.names,
+    }
 }
 
 /// Reads one certificate file (the first certificate in it).
 fn read_certificate(path: &Path, host: &str) -> Option<CertificateInfo> {
-    let bytes = std::fs::read(path).ok()?;
-    let (_, pem) = x509_parser::pem::parse_x509_pem(&bytes).ok()?;
-    let cert = pem.parse_x509().ok()?;
-    Some(CertificateInfo {
-        host: host.to_owned(),
-        issuer: issuer_name(&cert),
-        not_before: cert.validity().not_before.timestamp(),
-        not_after: cert.validity().not_after.timestamp(),
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(info_of(host, builtpanel_pki::custom::summarize_pem(&text)?))
+}
+
+/// Whether one of `names` covers `host` (the name itself, or a wildcard for one label more).
+fn names_cover(names: &[String], host: &str) -> bool {
+    names.iter().any(|name| {
+        name == host
+            || name.strip_prefix("*.").is_some_and(|rest| {
+                host.split_once('.')
+                    .is_some_and(|(label, tail)| !label.is_empty() && tail == rest)
+            })
     })
+}
+
+/// Takes whatever certificate the web server shows: the agent only reads what its own server
+/// on this machine presents, to report it; nothing is sent over the connection.
+#[derive(Debug)]
+struct LookOnly(Arc<rustls::crypto::CryptoProvider>);
+
+impl rustls::client::danger::ServerCertVerifier for LookOnly {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// How long looking at one name's certificate may take, and all of them together.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+const PROBE_BUDGET: Duration = Duration::from_secs(240);
+
+/// The certificate the web server at `addr` shows for `host`, if it shows one that covers it.
+fn probe_one(
+    config: &Arc<rustls::ClientConfig>,
+    addr: std::net::SocketAddr,
+    host: &str,
+) -> Option<CertificateInfo> {
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
+    let mut conn = rustls::ClientConnection::new(config.clone(), name).ok()?;
+    let mut sock = std::net::TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).ok()?;
+    sock.set_read_timeout(Some(PROBE_TIMEOUT)).ok()?;
+    sock.set_write_timeout(Some(PROBE_TIMEOUT)).ok()?;
+    let started = std::time::Instant::now();
+    while conn.is_handshaking() && conn.peer_certificates().is_none() {
+        if started.elapsed() > PROBE_TIMEOUT {
+            return None;
+        }
+        conn.complete_io(&mut sock).ok()?;
+    }
+    let leaf = conn.peer_certificates()?.first()?;
+    let summary = builtpanel_pki::custom::summarize_der(leaf.as_ref())?;
+    // Another certificate the server falls back to is not this name's.
+    names_cover(&summary.names, host).then(|| info_of(host, summary))
+}
+
+/// The certificates the web server at `addr` shows for `hosts` (by a TLS handshake with each
+/// name: the agent needs no access to the server's files). Names without one are left out.
+fn probe_certificates(
+    addr: std::net::SocketAddr,
+    hosts: &BTreeSet<String>,
+) -> Vec<CertificateInfo> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let Ok(builder) = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+    else {
+        return Vec::new();
+    };
+    let config = Arc::new(
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(LookOnly(provider)))
+            .with_no_client_auth(),
+    );
+    let started = std::time::Instant::now();
+    let mut out = Vec::new();
+    for host in hosts {
+        if started.elapsed() > PROBE_BUDGET || out.len() >= MAX_CERTIFICATES_PER_REPORT {
+            break;
+        }
+        out.extend(probe_one(&config, addr, host));
+    }
+    out
 }
 
 /// The certificates Caddy keeps under `<data>/certificates/<issuer>/<host>/<host>.crt`.
@@ -1622,15 +1757,29 @@ pub async fn report_certificates(
     let Operation::ReportCertificates = op else {
         return Err(crate::ops::wrong_operation());
     };
-    let Some(dir) = context.settings.data_dir.clone() else {
-        return Err(AgentError::new(
-            ErrorCode::UnsupportedOperation,
-            "this node does not tell where its web server keeps certificates",
-        ));
-    };
-    let items = tokio::task::spawn_blocking(move || scan_certificates(&dir))
+    let cancelled = |_| AgentError::new(ErrorCode::Internal, "the scan was cancelled").retryable();
+    if let Some(dir) = context.settings.data_dir.clone() {
+        let items = tokio::task::spawn_blocking(move || scan_certificates(&dir))
+            .await
+            .map_err(cancelled)?;
+        return Ok(Output::Certificates { items });
+    }
+    // Without its files: ask the web server itself, on its HTTPS port on this machine, for the
+    // certificate of every name it serves (except the uploaded ones, which the panel knows).
+    let live = context
+        .live_config()
         .await
-        .map_err(|_| AgentError::new(ErrorCode::Internal, "the scan was cancelled").retryable())?;
+        .map_err(|e| AgentError::new(ErrorCode::Internal, e).retryable())?;
+    let port = live
+        .pointer("/apps/http/https_port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .unwrap_or(443);
+    let hosts = context.served_hosts();
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let items = tokio::task::spawn_blocking(move || probe_certificates(addr, &hosts))
+        .await
+        .map_err(cancelled)?;
     Ok(Output::Certificates { items })
 }
 
