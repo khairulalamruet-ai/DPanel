@@ -68,6 +68,8 @@ redb = "4"
 # Free and total disk space (statvfs) for the capability report, through a safe
 # API: this workspace forbids `unsafe`, so no direct libc calls (T02.13).
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+# Reads the addresses of the network interfaces (getifaddrs) for the IP list (T20.01).
+nix = { version = "0.32", default-features = false, features = ["net"] }
 
 [dev-dependencies]
 builtpanel-catalog.workspace = true
