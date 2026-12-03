@@ -4064,5 +4064,137 @@
     "daHost": "DirectAdmin server address (required)",
     "scanDa": "Scan DirectAdmin server",
     "noteDa": "The panel logs in to the DirectAdmin server as root over SSH, reads each chosen account from DirectAdmin's data, dumps its databases and brings its files, mail (with the old passwords), DNS and cron jobs here."
+  },
+  "sslAdmin": {
+    "title": "SSL for every domain",
+    "subtitle": "Certificates of all accounts, the certificates of the panel, mail and file services, the web server's SSL log and the key type of new certificates.",
+    "tab": {
+      "certificates": "Certificates",
+      "services": "Service certificates",
+      "log": "SSL log",
+      "settings": "Settings"
+    },
+    "state": {
+      "valid": "Valid",
+      "expiring": "Ends soon",
+      "expired": "Ended",
+      "none": "No certificate",
+      "pending": "Waiting for the server",
+      "applied": "In place",
+      "failed": "Failed",
+      "default": "Default"
+    },
+    "kind": {
+      "acme": "Automatic",
+      "custom": "Uploaded"
+    },
+    "skip": {
+      "not_found": "not found",
+      "custom": "uses an uploaded certificate",
+      "auto_ssl_off": "automatic SSL is off"
+    },
+    "certificates": {
+      "search": "Search domains",
+      "stateFilter": "State",
+      "anyState": "Any state",
+      "kindFilter": "Kind",
+      "anyKind": "Any kind",
+      "renewSelected": "Renew selected ({{count}})",
+      "autoOff": "Turn automatic SSL off",
+      "autoOn": "Turn automatic SSL on",
+      "installMissing": "Install missing certificates",
+      "empty": "No domains match.",
+      "selectAll": "Select all",
+      "domain": "Domain",
+      "account": "Account",
+      "issuer": "Issuer",
+      "key": "Key",
+      "until": "Valid until",
+      "state": "State",
+      "auto": "Automatic SSL",
+      "daysLeft": "{{days}} days left",
+      "renew": "Renew",
+      "shown": "{{from}}–{{to}} of {{total}}",
+      "queuedTitle": "Asked for new certificates",
+      "queued": "{{count}} domains will get a new certificate.",
+      "skipped": "Skipped: {{list}}",
+      "autoChanged": "Changed {{count}} domains."
+    },
+    "on": "On",
+    "off": "Off",
+    "previous": "Previous",
+    "next": "Next",
+    "service": {
+      "panel": "Panel",
+      "mail": "Mail server",
+      "ftp": "File server (FTP/SFTP)"
+    },
+    "source": {
+      "automatic": "Automatic (Let's Encrypt)",
+      "custom": "Upload a certificate",
+      "domain": "A domain's certificate",
+      "self_signed": "Self-signed"
+    },
+    "sourceHelp": {
+      "automatic": "The web server gets and renews a certificate for this name. The name must point to this server.",
+      "custom": "Paste a certificate chain and its private key in PEM form.",
+      "domain": "Use the certificate a hosted domain already has.",
+      "self_signed": "A certificate the server makes for itself. Clients will warn about it."
+    },
+    "services": {
+      "intro": "Choose the certificate each service of a server shows to clients.",
+      "saved": "The {{service}} certificate was sent to the server.",
+      "chooseTitle": "Certificate of the {{service}}",
+      "about": {
+        "panel": "The certificate of the panel's own address.",
+        "mail": "Used by IMAP, POP3 and SMTP.",
+        "ftp": "Used by FTP over TLS."
+      },
+      "host": "Name",
+      "certificate": "Certificate (PEM)",
+      "privateKey": "Private key (PEM)",
+      "domain": "Domain",
+      "pickDomain": "Choose a domain",
+      "noDomains": "No domain has a certificate yet.",
+      "save": "Save",
+      "source": "Source",
+      "default": {
+        "panel": "The web server's own certificate",
+        "mail": "A self-signed certificate",
+        "ftp": "A self-signed certificate"
+      },
+      "names": "Names",
+      "notReported": "The server has not reported yet.",
+      "change": "Change",
+      "reset": "Back to default",
+      "resetDone": "The {{service}} certificate is back to the default."
+    },
+    "log": {
+      "domain": "Domain (empty: the whole server)",
+      "onlyErrors": "Only errors",
+      "read": "Read the log",
+      "unavailable": "This server keeps no SSL log yet.",
+      "empty": "Nothing logged.",
+      "at": "Time",
+      "level": "Level",
+      "message": "Message",
+      "partial": "Only the newest part of the log was read."
+    },
+    "settings": {
+      "keyType": "Key type of new certificates",
+      "keyTypeHelp": "Certificates already issued keep their key until they are renewed.",
+      "save": "Save",
+      "saved": "Key type saved."
+    },
+    "keyType": {
+      "p256": "ECDSA P-256 (recommended)",
+      "p384": "ECDSA P-384",
+      "rsa2048": "RSA 2048",
+      "rsa4096": "RSA 4096"
+    },
+    "sudo": {
+      "title": "Confirm your password",
+      "description": "This change needs your password again."
+    }
   }
 }

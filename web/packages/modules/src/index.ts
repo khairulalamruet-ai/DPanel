@@ -25,6 +25,7 @@ export * from "./domains-hub";
 export * from "./applications";
 export * from "./dns";
 export * from "./ssl";
+export * from "./ssl-admin";
 export * from "./vhost";
 export * from "./php";
 export * from "./services";

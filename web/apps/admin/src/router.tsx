@@ -27,7 +27,7 @@ import {
   UserDetailPage,
   ClientDashboardPage,
   ClientDomainsPage,
-  SslPage,
+  AdminSslPage,
   PhpManagementPage,
   ServicesPage,
   ClientDatabasesPage,
@@ -314,11 +314,11 @@ const adminDnsClusterRoute = createRoute({
   component: AdminDnsClusterPage,
 });
 
-// 20. SSL / TLS Certificate route (T05.19)
+// 20. SSL / TLS for administrators (T05.19; every domain, services, log and key type: T05.25)
 const sslRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/ssl",
-  component: SslPage,
+  component: AdminSslPage,
 });
 
 // 21. VHost Template Management route (T06.07)

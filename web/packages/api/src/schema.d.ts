@@ -2620,6 +2620,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ssl/auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn automatic SSL on or off for some domains. */
+        put: operations["adminSetAutoSsl"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every domain with its certificate. */
+        get: operations["adminListCertificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/install-missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get a certificate for every active domain that has none (or one that has ended). */
+        post: operations["adminInstallMissingCertificates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a node's web server logged about certificates. */
+        get: operations["adminSslLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Get new certificates for some domains at once. */
+        post: operations["adminRenewCertificates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The certificates of a node's services. */
+        get: operations["adminListServiceCertificates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ssl/services/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose the certificate of one of a node's services. */
+        put: operations["adminSetServiceCertificate"];
+        post?: never;
+        /**
+         * Put a service back on its default certificate: the web server's own for the panel, a new
+         *     self-signed one for the mail and file servers.
+         */
+        delete: operations["adminResetServiceCertificate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/system-backup-schedule": {
         parameters: {
             query?: never;
@@ -7015,6 +7138,11 @@ export interface components {
             /** @description Pass as `cursor` to get the next (older) page; absent on the last page. */
             next_cursor?: string | null;
         };
+        /** @description What changed. */
+        AutoSslSet: {
+            /** @description How many domains changed (the others already were so). */
+            changed: number;
+        };
         /** @description The automatic update's settings, and when it will act on the release on offer. */
         AutoUpdateView: {
             /**
@@ -7467,6 +7595,44 @@ export interface components {
             /** @description By slug. */
             items: components["schemas"]["CatalogEntry"][];
         };
+        /** @description One domain and its certificate. */
+        CertificateEntry: {
+            /** @description Whether the web server gets a certificate for it (an administrator may turn it off). */
+            auto_ssl: boolean;
+            /**
+             * @description The domain.
+             * @example example.com
+             */
+            domain: string;
+            /**
+             * Format: uuid
+             * @description The domain's id.
+             */
+            domain_id: string;
+            /** @description `primary`, `addon`, `sub` or `alias`. */
+            domain_kind: string;
+            /** @description `active` or `suspended`. */
+            domain_status: string;
+            /**
+             * Format: uuid
+             * @description The node the account is on.
+             */
+            node_id: string;
+            /** @description Its certificate (`state` `none` when it has none yet). */
+            ssl: components["schemas"]["SslView"];
+            /** @description The hosting account's system name. */
+            username: string;
+        };
+        /** @description A page of the overview. */
+        CertificateList: {
+            /** @description The domains on this page. */
+            items: components["schemas"]["CertificateEntry"][];
+            /**
+             * Format: int64
+             * @description How many match in all.
+             */
+            total: number;
+        };
         /** @description Changes to a container (it is run again with them). */
         ChangeContainer: {
             /**
@@ -7596,6 +7762,33 @@ export interface components {
          * @enum {string}
          */
         CheckStatus: "ok" | "failed" | "timeout";
+        /** @description A choice for one service. */
+        ChooseServiceCertificate: {
+            /** @description `custom`: the certificate, then the ones that vouch for it, as PEM. */
+            certificate?: string | null;
+            /**
+             * Format: uuid
+             * @description `domain`: the domain whose uploaded certificate is used.
+             */
+            domain_id?: string | null;
+            /**
+             * @description The name (the mail and file servers; their default is the mail server's name). For
+             *     `custom`, the name the certificate must cover (default: its first name).
+             */
+            host?: string | null;
+            /**
+             * Format: uuid
+             * @description The node.
+             */
+            node_id: string;
+            /**
+             * Format: password
+             * @description `custom`: its private key, an unprotected PKCS#8 PEM.
+             */
+            private_key?: string | null;
+            /** @description `automatic`, `custom`, `domain` or `self_signed`. */
+            source: string;
+        };
         /** @description What a mail program needs to know. */
         ClientConfig: {
             /** @description Always true: the full address and the password. */
@@ -8453,6 +8646,11 @@ export interface components {
              * @description Last change (RFC 3339, UTC).
              */
             updated_at: string;
+        };
+        /** @description Domains to act on. */
+        DomainIds: {
+            /** @description The domains' ids (1 to 500). */
+            domain_ids: string[];
         };
         /** @description A page of domains. */
         DomainList: {
@@ -11267,6 +11465,21 @@ export interface components {
             /** @description `queued` or `deferred`. */
             status: string;
         };
+        /** @description One node's renewal. */
+        QueuedRenewal: {
+            /** @description How many names it renews. */
+            domains: number;
+            /**
+             * Format: uuid
+             * @description The node.
+             */
+            node_id: string;
+            /**
+             * Format: uuid
+             * @description The operation that renews them (see the operations list).
+             */
+            operation_id: string;
+        };
         /** @description Pause and snooze, to set. */
         QuietRequest: {
             /** @description Pause everything outside the inbox. */
@@ -11431,6 +11644,13 @@ export interface components {
              *     none wider than a /8).
              */
             cidrs: string[];
+        };
+        /** @description What a renewal asked for. */
+        RenewQueued: {
+            /** @description One operation per node (and per 500 names). */
+            queued: components["schemas"]["QueuedRenewal"][];
+            /** @description The domains left out. */
+            skipped: components["schemas"]["SkippedDomain"][];
         };
         /** @description A plan of a reseller. */
         ResellerPlanView: {
@@ -12080,6 +12300,80 @@ export interface components {
              */
             node_id: string;
         };
+        /** @description The choice is saved. */
+        ServiceCertificateChosen: {
+            /** @description The name, when it has one. */
+            host?: string | null;
+            /** @description The service. */
+            service: string;
+            /** @description What it will have: `automatic`, `custom` or `self_signed`. */
+            source: string;
+            /**
+             * Format: int32
+             * @description The choice's version; the list says when the node has it.
+             */
+            version: number;
+        };
+        /** @description The certificate a service reported it has. */
+        ServiceCertificateInfo: {
+            /** @description The name it is for. */
+            host?: string | null;
+            /** @description Who issued it. */
+            issuer: string;
+            /** @description The kind of its key (`p256`, `rsa2048`...). */
+            key_type?: string | null;
+            /** @description The names it covers. */
+            names: string[];
+            /**
+             * Format: int64
+             * @description Valid until (Unix seconds).
+             */
+            not_after: number;
+            /**
+             * Format: int64
+             * @description Valid from (Unix seconds).
+             */
+            not_before: number;
+            /** @description Where it came from: `automatic`, `custom` or `self_signed`. */
+            source?: string | null;
+        };
+        /** @description The services of a node. */
+        ServiceCertificateList: {
+            /** @description `panel`, `mail`, `ftp`. */
+            items: components["schemas"]["ServiceCertificateView"][];
+            /**
+             * @description The name the node's mail server goes by, if it has one (the default name of an
+             *     automatic certificate for the mail and file servers).
+             */
+            mail_hostname?: string | null;
+            /**
+             * Format: uuid
+             * @description The node.
+             */
+            node_id: string;
+        };
+        /** @description One service of a node. */
+        ServiceCertificateView: {
+            certificate?: components["schemas"]["ServiceCertificateInfo"] | null;
+            /** @description Why the node refused the choice, or why it cannot put it in place yet. */
+            error?: string | null;
+            /** @description The name chosen for it. */
+            host?: string | null;
+            /**
+             * Format: int64
+             * @description When the node last reported (Unix seconds).
+             */
+            reported_at?: number | null;
+            /** @description `panel`, `mail` or `ftp`. */
+            service: string;
+            /** @description What an administrator chose: `automatic`, `custom` or `self_signed` (none: the default). */
+            source?: string | null;
+            /**
+             * @description `default` (nothing chosen), `pending` (the node does not have it yet), `applied` or
+             *     `failed` (the node refused it; see `error`).
+             */
+            state: string;
+        };
         /** @description The services. */
         ServiceList: {
             /** @description By name. */
@@ -12169,6 +12463,13 @@ export interface components {
              * @example read_write
              */
             access: string;
+        };
+        /** @description Automatic SSL for some domains. */
+        SetAutoSsl: {
+            /** @description The domains' ids (1 to 500). */
+            domain_ids: string[];
+            /** @description On (the web server gets certificates for them) or off. */
+            enabled: boolean;
         };
         /** @description A cache server to make (or to change the memory of). */
         SetCache: {
@@ -12388,6 +12689,21 @@ export interface components {
             /** @description Its name on the server. */
             username: string;
         };
+        /** @description A domain that was left out, and why. */
+        SkippedDomain: {
+            /** @description The domain (empty when it was not found). */
+            domain: string;
+            /**
+             * Format: uuid
+             * @description The domain's id.
+             */
+            domain_id: string;
+            /**
+             * @description `not_found` (no such domain, or its account has no containers), `custom` (it has an
+             *     uploaded certificate) or `auto_ssl_off`.
+             */
+            reason: string;
+        };
         /** @description The mail server, to set. */
         SmtpRequest: {
             /** @description Whether mail is sent. */
@@ -12539,6 +12855,49 @@ export interface components {
             /** @description `yes`, `no`, `prohibit-password` or `forced-commands-only`. */
             root_login?: string | null;
         };
+        /** @description A node's SSL log. */
+        SslLog: {
+            /**
+             * @description Whether the node's web server keeps the log (an older node or one without a web
+             *     server does not).
+             */
+            available: boolean;
+            /** @description Newest first. */
+            entries: components["schemas"]["SslLogEntry"][];
+            /**
+             * Format: uuid
+             * @description The node read.
+             */
+            node_id: string;
+            /** @description More was there than asked for, or the log did not reach back to `since_ms`. */
+            partial: boolean;
+        };
+        /** @description One thing a web server did or failed to do about a certificate. */
+        SslLogEntry: {
+            /**
+             * Format: int64
+             * @description When (Unix milliseconds).
+             */
+            at_ms: number;
+            /** @description The name it is about, when it names one. */
+            domain?: string | null;
+            /** @description Why it failed, when it did. */
+            error?: string | null;
+            /** @description `debug`, `info`, `warn` or `error`. */
+            level: string;
+            /** @description The part of the web server that wrote it (`tls.obtain`, `tls.renew`, ...). */
+            logger: string;
+            /** @description What happened. */
+            message: string;
+        };
+        /** @description The node is slow to answer. */
+        SslLogPending: {
+            /**
+             * Format: uuid
+             * @description The read that is under way; ask again for its answer.
+             */
+            operation_id: string;
+        };
         /** @description A domain's certificate. */
         SslView: {
             /**
@@ -12551,6 +12910,12 @@ export interface components {
              * @example R11
              */
             issuer?: string | null;
+            /**
+             * @description The kind of its key: `p256`, `p384` (ECDSA), `rsa2048`, `rsa4096`... (absent when not
+             *     known yet).
+             * @example p256
+             */
+            key_type?: string | null;
             /** @description `acme` (obtained by the web server) or `custom` (uploaded). */
             kind?: string | null;
             /**
@@ -12558,6 +12923,8 @@ export interface components {
              * @description When a node last reported it (RFC 3339, UTC).
              */
             last_seen_at?: string | null;
+            /** @description The names it covers. */
+            names: string[];
             /**
              * Format: date-time
              * @description Valid until (RFC 3339, UTC).
@@ -22346,6 +22713,435 @@ export interface operations {
             };
             /** @description No such file */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetAutoSsl: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAutoSsl"];
+            };
+        };
+        responses: {
+            /** @description Saved; the nodes get it with the routes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoSslSet"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No domains, or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListCertificates: {
+        parameters: {
+            query?: {
+                /** @description Entries per page, 1..=200 (default 50). */
+                limit?: string;
+                /** @description Entries to skip (default 0). */
+                offset?: string;
+                /** @description Text to find in the domain's name. */
+                q?: string;
+                /** @description Only this state: `none`, `valid`, `expiring` or `expired`. */
+                state?: string;
+                /** @description Only this kind: `acme` (obtained automatically) or `custom` (uploaded). */
+                kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of domains and their certificates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid paging or filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminInstallMissingCertificates: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued, one operation per node (at most 5000 domains a call) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewQueued"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSslLog: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only what is about this domain; it also names the node. One of `domain` and `node_id`
+                 *     is needed.
+                 */
+                domain?: string;
+                /** @description The node whose log is read, when no domain is given. */
+                node_id?: string;
+                /** @description Entries before this time (Unix milliseconds) are left out (default: all there are). */
+                since_ms?: number;
+                /** @description At most this many, 1..=500 (default 100). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entries, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SslLog"];
+                };
+            };
+            /** @description The node is slow; ask again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SslLogPending"];
+                };
+            };
+            /** @description `permission_denied` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Neither a domain nor a node, or a number out of range */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_unavailable`: the node could not read it */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRenewCertificates: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainIds"];
+            };
+        };
+        responses: {
+            /** @description Queued, one operation per node; what was left out */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewQueued"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No domains, or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListServiceCertificates: {
+        parameters: {
+            query: {
+                /** @description The node. */
+                node_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The panel, mail and file servers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceCertificateList"];
+                };
+            };
+            /** @description `permission_denied` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetServiceCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description `panel`, `mail` or `ftp` */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChooseServiceCertificate"];
+            };
+        };
+        responses: {
+            /** @description Saved; the node gets it with the next round */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceCertificateChosen"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such service, node or domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_custom_certificate`: the domain has no uploaded certificate */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An unknown source, a bad name, or a certificate that is refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminResetServiceCertificate: {
+        parameters: {
+            query: {
+                /** @description The node. */
+                node_id: string;
+            };
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description `panel`, `mail` or `ftp` */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved; the node gets it with the next round */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceCertificateChosen"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such service or node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The mail or file server has no name to make a certificate for */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
