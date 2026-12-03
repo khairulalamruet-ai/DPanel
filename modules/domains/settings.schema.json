@@ -145,6 +145,26 @@
         "en": "Another name server of this panel (optional).",
         "bn": "প্যানেলের আরেকটি নেম সার্ভার (ঐচ্ছিক)।"
       }
+    },
+    "ssl_key_type": {
+      "type": "string",
+      "title": "Key type of new certificates",
+      "enum": [
+        "p256",
+        "p384",
+        "rsa2048",
+        "rsa4096"
+      ],
+      "default": "p256",
+      "x-scope": "global",
+      "x-title": {
+        "en": "Key type of new certificates",
+        "bn": "নতুন সার্টিফিকেটের key-এর ধরন"
+      },
+      "x-description": {
+        "en": "The private key every automatic certificate gets: ECDSA P-256 (p256, fast, the default), ECDSA P-384 (p384), RSA 2048-bit (rsa2048, for very old clients) or RSA 4096-bit (rsa4096). Certificates the servers already hold keep their key until they are renewed; renew them on the SSL page to switch at once.",
+        "bn": "প্রতিটি স্বয়ংক্রিয় সার্টিফিকেট কোন ধরনের private key পাবে: ECDSA P-256 (p256, দ্রুত, ডিফল্ট), ECDSA P-384 (p384), RSA 2048-bit (rsa2048, খুব পুরনো ক্লায়েন্টের জন্য) বা RSA 4096-bit (rsa4096)। সার্ভারে আগে থেকে থাকা সার্টিফিকেট renew না হওয়া পর্যন্ত আগের key রাখে; সঙ্গে সঙ্গে বদলাতে SSL পাতা থেকে renew করুন।"
+      }
     }
   }
 }

@@ -930,6 +930,10 @@ pub struct ErrorPage {
 /// Longest error page.
 pub const MAX_ERROR_PAGE_BYTES: usize = 16 * 1024;
 
+/// The kinds of private key a web server certificate may get ([`Operation::SetTlsOptions`]):
+/// ECDSA on P-256 (the web server's own default) or P-384, RSA with 2048 or 4096 bits.
+pub const TLS_KEY_TYPES: [&str; 4] = ["p256", "p384", "rsa2048", "rsa4096"];
+
 /// A certificate a person uploaded for one of their names, for the web server to use.
 ///
 /// The private key is not part of what the control plane records in its ledger:
@@ -3188,6 +3192,14 @@ pub enum Operation {
         /// [`MAX_USER_AGENT_PATTERNS`].
         patterns: Vec<String>,
     },
+    /// Sets how the node's web server obtains certificates: the kind of private key a new
+    /// certificate gets (one of [`TLS_KEY_TYPES`]). Certificates the server already holds keep
+    /// their key until they are renewed. The agent keeps the setting and puts it back whenever
+    /// the web server loses it. Answered with [`Output::TlsOptionsSet`].
+    SetTlsOptions {
+        /// `p256`, `p384`, `rsa2048` or `rsa4096`.
+        key_type: String,
+    },
     /// Put one domain's web server configuration (rendered by the control plane)
     /// into the tenant's web container and have it reloaded. The file is checked
     /// by the web server itself before it is used; when it is refused the
@@ -3338,6 +3350,7 @@ impl Operation {
         "inventory_wordpress",
         "update_malware_signatures",
         "set_user_agent_blocklist",
+        "set_tls_options",
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
@@ -3496,6 +3509,7 @@ impl Operation {
             Self::InventoryWordPress { .. } => "inventory_wordpress",
             Self::UpdateMalwareSignatures => "update_malware_signatures",
             Self::SetUserAgentBlocklist { .. } => "set_user_agent_blocklist",
+            Self::SetTlsOptions { .. } => "set_tls_options",
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
@@ -3808,6 +3822,13 @@ pub enum Output {
         /// How many texts the node has now.
         count: usize,
         /// Whether the web server has them (they are kept either way).
+        applied: bool,
+    },
+    /// Answer to [`Operation::SetTlsOptions`].
+    TlsOptionsSet {
+        /// The key type the node keeps now.
+        key_type: String,
+        /// Whether the web server has it (it is kept either way).
         applied: bool,
     },
     /// Answer to [`Operation::SetErrorPages`].
@@ -5372,6 +5393,9 @@ mod tests {
             Operation::SetStudioHost {
                 host: Some("studio.example.com".into()),
             },
+            Operation::SetTlsOptions {
+                key_type: "p384".into(),
+            },
             Operation::OpenStudio {
                 username: "alice".into(),
                 host: "studio.example.com".into(),
@@ -5389,7 +5413,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            113,
+            114,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

@@ -190,7 +190,7 @@ impl Dispatcher {
                 _ = tick.tick() => { self.tick().await; }
                 _ = capabilities.tick() => { self.request_capabilities().await; }
                 _ = purges.tick() => { self.request_purges().await; }
-                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
+                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
                 _ = certificates.tick() => { self.request_certificates().await; self.request_db_sizes().await; }
                 _ = mail_reports.tick() => { self.request_mail_reports().await; }
                 _ = expiry.tick() => { self.announce_expiring().await; }
@@ -627,6 +627,70 @@ impl Dispatcher {
                 Ok(builtpanel_operations::Enqueued::Created(_)) => told += 1,
                 Ok(builtpanel_operations::Enqueued::Existing(_)) => {}
                 Err(error) => tracing::warn!(%node, %error, "could not queue the User-Agent list"),
+            }
+        }
+        told
+    }
+
+    /// Sends the kind of key new certificates get (the `domains` setting `ssl_key_type`) to every
+    /// connected node whenever it changed (the key is made from the value, so each node is told
+    /// once per value, and a node that connects later is told too). Returns how many were told.
+    pub async fn request_tls_options(&self) -> usize {
+        let stored = match self.ops.db().acquire().await {
+            Ok(mut conn) => {
+                builtpanel_database::settings::load(&mut conn, "global", None, "domains").await
+            }
+            Err(err) => Err(err),
+        };
+        let stored = match stored {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not read the certificate key type");
+                return 0;
+            }
+        };
+        // Not stored: the default, which is also the web server's own.
+        let key_type = stored
+            .into_iter()
+            .find(|(key, _)| key == "ssl_key_type")
+            .and_then(|(_, value)| value.as_str().map(str::to_owned))
+            .filter(|k| builtpanel_node_protocol::TLS_KEY_TYPES.contains(&k.as_str()))
+            .unwrap_or_else(|| "p256".to_owned());
+        let mut told = 0;
+        for node in self.gateway.connected_nodes() {
+            // Sent again only when the node's newest one asked for another value (a value set,
+            // changed and set back must reach the node again). One that failed for good is not
+            // repeated on every round: a node without a web server refuses it each time.
+            match builtpanel_database::operations::latest_of_kind(
+                self.ops.db(),
+                node,
+                "set_tls_options",
+            )
+            .await
+            {
+                Ok(Some((_, payload)))
+                    if payload.get("key_type").and_then(serde_json::Value::as_str)
+                        == Some(key_type.as_str()) =>
+                {
+                    continue;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%node, %error, "could not read the last key type sent");
+                    continue;
+                }
+            }
+            let request = builtpanel_operations::Request::new(
+                node,
+                builtpanel_node_protocol::Operation::SetTlsOptions {
+                    key_type: key_type.clone(),
+                },
+                format!("tlsoptions:{key_type}:{}", uuid::Uuid::now_v7().simple()),
+            );
+            match self.ops.enqueue(&request).await {
+                Ok(builtpanel_operations::Enqueued::Created(_)) => told += 1,
+                Ok(builtpanel_operations::Enqueued::Existing(_)) => {}
+                Err(error) => tracing::warn!(%node, %error, "could not queue the key type"),
             }
         }
         told

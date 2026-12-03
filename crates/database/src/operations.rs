@@ -292,6 +292,27 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<Operation>, sqlx::Err
     Ok(row.map(Into::into))
 }
 
+/// The status and payload of the newest operation of `kind` for a node, if there is one: for
+/// settings that are sent again whenever what the node last got differs from what is wanted.
+///
+/// # Errors
+/// Database errors.
+pub async fn latest_of_kind(
+    pool: &PgPool,
+    node_id: Uuid,
+    kind: &str,
+) -> Result<Option<(String, Value)>, sqlx::Error> {
+    sqlx::query_as::<_, (String, Value)>(
+        "SELECT status, payload FROM operations
+         WHERE node_id = $1 AND kind = $2
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(node_id)
+    .bind(kind)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Takes up to `limit` operations that are due (pending or retryable, not
 /// expired, for the given nodes) and marks them `dispatched`, counting the
 /// attempt. Several workers can call this at once: each operation goes to

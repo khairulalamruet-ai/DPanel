@@ -2718,3 +2718,58 @@ async fn a_plan_with_dedicated_databases_moves_a_tenants_databases_and_back(pool
     agent_stop.send(true).unwrap();
     agent.await.unwrap();
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn the_key_type_reaches_every_node_again_whenever_it_changes(pool: PgPool) {
+    let p = plane(&pool).await;
+    let d = Dispatcher::new(p.ops.clone(), p.gateway.clone(), None, dispatch_settings());
+    let node = make_node(&p, &pool, "keytype").await;
+    let (agent_stop, agent) = node.start_agent(p.addr);
+    wait_connected(&p, node.id).await;
+    let sent = || async {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT payload FROM operations WHERE kind = 'set_tls_options' ORDER BY created_at, id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p["key_type"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>()
+    };
+    let choose = |value: Option<&'static str>| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("DELETE FROM settings WHERE module = 'domains' AND key = 'ssl_key_type'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Some(v) = value {
+                sqlx::query(
+                    "INSERT INTO settings (scope, module, key, value) VALUES ('global', 'domains', 'ssl_key_type', $1)",
+                )
+                .bind(serde_json::json!(v))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+    };
+    // Nothing chosen: the default, once.
+    assert_eq!(d.request_tls_options().await, 1);
+    assert_eq!(d.request_tls_options().await, 0);
+    choose(Some("rsa2048")).await;
+    assert_eq!(d.request_tls_options().await, 1);
+    assert_eq!(d.request_tls_options().await, 0);
+    // Back to the default (no stored value): told again, though it was sent before.
+    choose(None).await;
+    assert_eq!(d.request_tls_options().await, 1);
+    assert_eq!(d.request_tls_options().await, 0);
+    // Something that is not a key type (written behind the settings' back): the default.
+    choose(Some("ed25519")).await;
+    assert_eq!(d.request_tls_options().await, 0);
+    assert_eq!(sent().await, ["p256", "rsa2048", "p256"]);
+    agent_stop.send(true).unwrap();
+    agent.await.unwrap();
+}

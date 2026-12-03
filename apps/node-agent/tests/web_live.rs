@@ -11,7 +11,7 @@ use std::{process::Command, time::Duration};
 
 use builtpanel_node_agent::web::{
     Settings, WebContext, set_custom_certificates, set_error_pages, set_site_routes,
-    set_user_agent_blocklist,
+    set_tls_options, set_user_agent_blocklist,
 };
 use builtpanel_node_protocol::{
     CustomCertificate, ErrorCode, ErrorPage, Operation, Output, RouteRedirect, SiteRoute,
@@ -952,4 +952,174 @@ async fn a_listed_user_agent_is_refused_before_any_site_and_the_list_is_kept() {
     set_user_agent_blocklist(web.clone(), list(&[]))
         .await
         .unwrap();
+}
+
+/// What `openssl x509 -text` says of the key of the certificate Caddy shows for `host`.
+fn served_key(port: &str, host: &str) -> String {
+    let script = format!(
+        "openssl s_client -connect 127.0.0.1:{port} -servername {host} </dev/null 2>/dev/null \
+         | openssl x509 -noout -text 2>/dev/null | grep -E 'Public Key Algorithm|Public-Key|ASN1 OID'"
+    );
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .output()
+        .expect("openssl");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Waits until the certificate for `host` has a key that says `want` (Caddy gets it in the
+/// background), then gives what it says.
+async fn wait_for_key(port: &str, host: &str, want: &[&str]) -> String {
+    let mut key = String::new();
+    for _ in 0..30 {
+        key = served_key(port, host);
+        if want.iter().all(|w| key.contains(w)) {
+            return key;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("{host}: wanted {want:?}, got {key}");
+}
+
+#[tokio::test]
+#[ignore = "needs a Caddy with HTTP and HTTPS ports (see the file header)"]
+async fn new_certificates_get_the_chosen_key_type_and_the_choice_is_kept() {
+    let (Some(admin), Some(tls_port)) = (
+        env("BUILTPANEL_TEST_CADDY_ADMIN"),
+        env("BUILTPANEL_TEST_CADDY_TLS_PORT"),
+    ) else {
+        eprintln!("skipped: no Caddy (see the script)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("bp-web-keytype-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = || Settings {
+        admin: admin.clone(),
+        listen: vec![":18080".into(), ":18443".into()],
+        automatic_https: true,
+        data_dir: None,
+        waf_dir: None,
+        panel: None,
+    };
+    let web = WebContext::new(settings(), &dir);
+    let key_type = |k: &str| Operation::SetTlsOptions {
+        key_type: k.to_owned(),
+    };
+    let out = set_tls_options(web.clone(), key_type("rsa2048"))
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        Output::TlsOptionsSet {
+            key_type: "rsa2048".into(),
+            applied: true
+        }
+    );
+    // The script's catch-all policy (Caddy's own CA) keeps its issuer and gets the key type.
+    let policies = || async {
+        let text = web_config_at(&admin, "/config/apps/tls/automation/policies").await;
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(
+        policies().await,
+        serde_json::json!([{"issuers": [{"module": "internal"}], "key_type": "rsa2048"}])
+    );
+    set_site_routes(
+        web.clone(),
+        set(
+            "alice",
+            vec![site(
+                &["rsakey.example.com"],
+                Some("bp-alice-web:8080"),
+                vec![],
+            )],
+        ),
+    )
+    .await
+    .unwrap();
+    wait_for_key(
+        &tls_port,
+        "rsakey.example.com",
+        &["rsaEncryption", "2048 bit"],
+    )
+    .await;
+    // Another choice: a new name gets it, the one already held keeps its key until renewed.
+    set_tls_options(web.clone(), key_type("p384"))
+        .await
+        .unwrap();
+    set_site_routes(
+        web.clone(),
+        set(
+            "alice",
+            vec![site(
+                &["rsakey.example.com", "eckey.example.com"],
+                Some("bp-alice-web:8080"),
+                vec![],
+            )],
+        ),
+    )
+    .await
+    .unwrap();
+    wait_for_key(
+        &tls_port,
+        "eckey.example.com",
+        &["id-ecPublicKey", "secp384r1"],
+    )
+    .await;
+    wait_for_key(&tls_port, "rsakey.example.com", &["rsaEncryption"]).await;
+    // Caddy loses it (its own file loaded again): the agent puts it back, also after a restart.
+    patch_config(
+        &admin,
+        "/config/apps/tls/automation/policies",
+        serde_json::json!([{"issuers": [{"module": "internal"}]}]),
+    )
+    .await;
+    let again = WebContext::new(settings(), &dir);
+    assert!(again.reconcile().await.unwrap());
+    assert_eq!(
+        policies().await,
+        serde_json::json!([{"issuers": [{"module": "internal"}], "key_type": "p384"}])
+    );
+    assert!(
+        !again.reconcile().await.unwrap(),
+        "nothing to do the second time"
+    );
+    // An unknown kind is refused and changes nothing.
+    let e = set_tls_options(web.clone(), key_type("ed25519"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArguments);
+    assert_eq!(policies().await[0]["key_type"], "p384");
+    // Back to the default for the other tests.
+    set_tls_options(web.clone(), key_type("p256"))
+        .await
+        .unwrap();
+    set_site_routes(web.clone(), set("alice", vec![]))
+        .await
+        .unwrap();
+}
+
+/// One part of Caddy's live configuration, as text.
+async fn web_config_at(admin: &str, path: &str) -> String {
+    let url = format!("{admin}{path}");
+    tokio::task::spawn_blocking(move || {
+        ureq::get(&url)
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_to_string()
+            .unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+/// Replaces one part of Caddy's live configuration, as someone else would.
+async fn patch_config(admin: &str, path: &str, body: serde_json::Value) {
+    let url = format!("{admin}{path}");
+    tokio::task::spawn_blocking(move || {
+        ureq::patch(&url).send_json(body).unwrap();
+    })
+    .await
+    .unwrap();
 }

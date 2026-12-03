@@ -32,7 +32,7 @@ use builtpanel_domain::{
 use builtpanel_node_protocol::{
     AgentError, CertificateInfo, CustomCertificate, ErrorCode, MAX_CERTIFICATES_PER_REPORT,
     MAX_CUSTOM_CERTIFICATES_PER_TENANT, MAX_HOSTS_PER_TENANT, MAX_REDIRECTS_PER_TENANT,
-    MAX_SITES_PER_TENANT, Operation, Output, SiteRoute,
+    MAX_SITES_PER_TENANT, Operation, Output, SiteRoute, TLS_KEY_TYPES,
 };
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -161,6 +161,8 @@ pub struct WebContext {
     pages_file: PathBuf,
     /// The User-Agent texts the web server refuses (a JSON list).
     agents_file: PathBuf,
+    /// The kind of key new certificates get (one line), if an administrator chose one.
+    tls_file: PathBuf,
     /// The name phpMyAdmin is served under (one line), if any.
     pma_file: PathBuf,
     /// The name webmail is served under (one line), if any.
@@ -198,6 +200,7 @@ impl WebContext {
             certs_dir: state_dir.join("certs"),
             pages_file: state_dir.join("error-pages.json"),
             agents_file: state_dir.join("user-agent-blocklist.json"),
+            tls_file: state_dir.join("tls-key-type"),
             pma_file: state_dir.join("phpmyadmin-host"),
             webmail_file: state_dir.join("webmail-host"),
             studio_file: state_dir.join("studio-host"),
@@ -219,6 +222,33 @@ fn load_agents(file: &Path) -> Vec<String> {
         .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
         .map(|v| v.into_iter().filter(|p| agent_pattern_ok(p)).collect())
         .unwrap_or_default()
+}
+
+/// The kind of key new certificates get, if one was chosen (and is one we know).
+fn load_key_type(file: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let key_type = text.trim();
+    TLS_KEY_TYPES
+        .contains(&key_type)
+        .then(|| key_type.to_owned())
+}
+
+/// The certificate policies Caddy should run: the ones it has (the machine's own Caddyfile may
+/// have some, such as `tls internal` for the server's address), with the catch-all policy (the one
+/// that names no subjects) given `key_type`; one is added at the end when there is none.
+fn wanted_policies(live: Option<&Value>, key_type: &str) -> Value {
+    let mut policies: Vec<Value> = live.and_then(Value::as_array).cloned().unwrap_or_default();
+    let catch_all = policies.iter_mut().find(|p| {
+        p.is_object()
+            && p.get("subjects")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty)
+    });
+    match catch_all {
+        Some(policy) => policy["key_type"] = json!(key_type),
+        None => policies.push(json!({"key_type": key_type})),
+    }
+    Value::Array(policies)
 }
 
 fn agent_pattern_ok(p: &str) -> bool {
@@ -1038,6 +1068,36 @@ impl WebContext {
         }
     }
 
+    /// Makes Caddy run exactly `policies` as its certificate policies, whatever part of the TLS
+    /// configuration exists so far.
+    async fn load_policies(self: &Arc<Self>, policies: Value, live: &Value) -> Result<(), String> {
+        let what = "the certificate policy";
+        if live.pointer("/apps/tls/automation/policies").is_some() {
+            self.must(
+                "PATCH",
+                "/config/apps/tls/automation/policies",
+                Some(policies),
+                what,
+            )
+            .await
+        } else if live.pointer("/apps/tls/automation").is_some() {
+            self.must(
+                "PUT",
+                "/config/apps/tls/automation/policies",
+                Some(policies),
+                what,
+            )
+            .await
+        } else if live.pointer("/apps/tls").is_some() {
+            let body = json!({"policies": policies});
+            self.must("PUT", "/config/apps/tls/automation", Some(body), what)
+                .await
+        } else {
+            let body = json!({"automation": {"policies": policies}});
+            self.must("PUT", "/config/apps/tls", Some(body), what).await
+        }
+    }
+
     /// Compiles the saved sites and loads them if Caddy does not already run
     /// exactly that. Returns whether it had to load.
     ///
@@ -1130,6 +1190,21 @@ impl WebContext {
         if !certs_ok {
             self.load_certificates(wanted_certs, &live).await?;
             changed = true;
+        }
+        // The kind of key new certificates get; left as Caddy has it until one is chosen.
+        if let Some(key_type) = load_key_type(&self.tls_file) {
+            // Loading the certificates may have made the TLS part of the configuration.
+            let live = if changed {
+                self.live_config().await?
+            } else {
+                live.clone()
+            };
+            let have = live.pointer("/apps/tls/automation/policies");
+            let wanted = wanted_policies(have, &key_type);
+            if have != Some(&wanted) {
+                self.load_policies(wanted, &live).await?;
+                changed = true;
+            }
         }
         if live_server.as_ref() != Some(&wanted) {
             self.load(wanted, live_server.is_some()).await?;
@@ -1607,6 +1682,52 @@ pub async fn set_user_agent_blocklist(
         }
         Err(_) => Ok(Output::UserAgentBlocklistSet {
             count,
+            applied: false,
+        }),
+    }
+}
+
+/// `set_tls_options`.
+///
+/// # Errors
+/// [`AgentError`]: a key type that is not one of [`TLS_KEY_TYPES`] (not retryable); kept for the
+/// next pass when Caddy cannot be reached.
+pub async fn set_tls_options(
+    context: Arc<WebContext>,
+    op: Operation,
+) -> Result<Output, AgentError> {
+    let Operation::SetTlsOptions { key_type } = op else {
+        return Err(crate::ops::wrong_operation());
+    };
+    if !TLS_KEY_TYPES.contains(&key_type.as_str()) {
+        return Err(invalid("unknown key type"));
+    }
+    let _guard = context.busy.lock().await;
+    let tmp = context.tls_file.with_extension("tmp");
+    let write = || -> std::io::Result<()> {
+        if let Some(parent) = context.tls_file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&tmp, format!("{key_type}\n"))?;
+        std::fs::rename(&tmp, &context.tls_file)
+    };
+    write().map_err(|e| {
+        AgentError::new(
+            ErrorCode::Internal,
+            format!("cannot keep the key type: {}", e.kind()),
+        )
+        .retryable()
+    })?;
+    match context.reconcile_locked().await {
+        Ok(_) => Ok(Output::TlsOptionsSet {
+            key_type,
+            applied: true,
+        }),
+        Err(message) if message.starts_with("Caddy refused") => {
+            Err(AgentError::new(ErrorCode::Internal, message))
+        }
+        Err(_) => Ok(Output::TlsOptionsSet {
+            key_type,
             applied: false,
         }),
     }
@@ -2249,6 +2370,43 @@ mod tests {
         save_certificates(&dir, "alice", &[]).unwrap();
         save_certificates(&dir, "alice", &[]).unwrap();
         assert!(load_all_certificates(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_key_type_goes_into_the_catch_all_policy_only() {
+        // No TLS configuration yet: one catch-all policy.
+        assert_eq!(
+            wanted_policies(None, "rsa2048"),
+            json!([{"key_type": "rsa2048"}])
+        );
+        // The Caddyfile's policy for the server's address is left alone; a catch-all is added.
+        let caddyfile = json!([{"subjects": ["203.0.113.5"], "issuers": [{"module": "internal"}]}]);
+        assert_eq!(
+            wanted_policies(Some(&caddyfile), "p384"),
+            json!([
+                {"subjects": ["203.0.113.5"], "issuers": [{"module": "internal"}]},
+                {"key_type": "p384"}
+            ])
+        );
+        // A catch-all that is there already gets the key type, and keeps the rest.
+        let have = json!([{"issuers": [{"module": "acme", "email": "a@example.com"}], "key_type": "p256"}]);
+        assert_eq!(
+            wanted_policies(Some(&have), "rsa4096"),
+            json!([{"issuers": [{"module": "acme", "email": "a@example.com"}], "key_type": "rsa4096"}])
+        );
+    }
+
+    #[test]
+    fn only_a_known_key_type_is_read_back() {
+        let dir = std::env::temp_dir().join(format!("bp-keytype-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tls-key-type");
+        assert_eq!(load_key_type(&file), None);
+        std::fs::write(&file, "rsa4096\n").unwrap();
+        assert_eq!(load_key_type(&file).as_deref(), Some("rsa4096"));
+        std::fs::write(&file, "ed25519\n").unwrap();
+        assert_eq!(load_key_type(&file), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
