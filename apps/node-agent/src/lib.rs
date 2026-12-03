@@ -10,6 +10,7 @@
 pub mod enroll;
 pub mod identity;
 pub mod ops;
+pub mod service_certs;
 pub mod stream;
 pub mod studiogate;
 pub mod tlslog;

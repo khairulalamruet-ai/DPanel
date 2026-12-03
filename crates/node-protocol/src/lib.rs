@@ -941,6 +941,70 @@ pub const TLS_KEY_TYPES: [&str; 4] = ["p256", "p384", "rsa2048", "rsa4096"];
 /// Most names one [`Operation::RenewCertificates`] names.
 pub const MAX_RENEW_HOSTS: usize = 500;
 
+/// The services of a node whose certificate an administrator chooses
+/// ([`Operation::SetServiceCertificate`]): the panel's own names (served by the web server), the
+/// mail server and the file server (FTPS).
+pub const CERTIFICATE_SERVICES: [&str; 3] = ["panel", "mail", "ftp"];
+
+/// Where a service's certificate comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ServiceCertificateSource {
+    /// The web server gets one from its issuer (Let's Encrypt) and renews it; the agent hands
+    /// each new one to the service. For the panel these are its own names (`host` is not
+    /// used); a mail or file server needs `host`, which must point at this node.
+    Automatic {
+        /// The name (lower-case ASCII).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
+    /// An uploaded certificate. The key is not part of what the control plane records in its
+    /// ledger: there it is absent, and the dispatcher fills it in when the message is sent.
+    Custom {
+        /// The chain, the server's certificate first (PEM).
+        certificate_pem: String,
+        /// Its private key (PEM).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        private_key_pem: Option<DbPassword>,
+    },
+    /// A new self-signed certificate for `host` (the mail and file servers only).
+    SelfSigned {
+        /// The name (lower-case ASCII).
+        host: String,
+    },
+}
+
+impl ServiceCertificateSource {
+    /// `automatic`, `custom` or `self_signed`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Automatic { .. } => "automatic",
+            Self::Custom { .. } => "custom",
+            Self::SelfSigned { .. } => "self_signed",
+        }
+    }
+}
+
+/// The certificate a service of a node has ([`Output::ServiceCertificates`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceCertificate {
+    /// `panel`, `mail` or `ftp`.
+    pub service: String,
+    /// `automatic`, `custom` or `self_signed`.
+    pub source: String,
+    /// The name the service's certificate is for, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The certificate it has now (absent when it has none, or is not set up on this node).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<CertificateInfo>,
+    /// Why the chosen certificate is not in place yet (the web server has none for the name
+    /// yet, say).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Most entries one [`Operation::ReadTlsLog`] returns.
 pub const MAX_TLS_LOG_ENTRIES: u32 = 500;
 
@@ -3243,6 +3307,19 @@ pub enum Operation {
         /// The names (lower-case ASCII), at most [`MAX_RENEW_HOSTS`].
         hosts: Vec<String>,
     },
+    /// Chooses the certificate of one of the node's services (one of
+    /// [`CERTIFICATE_SERVICES`]): kept by the agent (a key in a file only it can read) and put
+    /// in place; an automatic one is handed to the service again whenever the web server
+    /// renews it. Answered with [`Output::ServiceCertificateSet`].
+    SetServiceCertificate {
+        /// `panel`, `mail` or `ftp`.
+        service: String,
+        /// Where the certificate comes from.
+        source: ServiceCertificateSource,
+    },
+    /// The certificates the node's services have. Answered with
+    /// [`Output::ServiceCertificates`].
+    ReportServiceCertificates,
     /// What the web server logged about getting and renewing certificates since a time, the
     /// newest first. Answered with [`Output::TlsLog`].
     ReadTlsLog {
@@ -3407,6 +3484,8 @@ impl Operation {
         "set_tls_options",
         "renew_certificates",
         "read_tls_log",
+        "set_service_certificate",
+        "report_service_certificates",
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
@@ -3568,6 +3647,8 @@ impl Operation {
             Self::SetTlsOptions { .. } => "set_tls_options",
             Self::RenewCertificates { .. } => "renew_certificates",
             Self::ReadTlsLog { .. } => "read_tls_log",
+            Self::SetServiceCertificate { .. } => "set_service_certificate",
+            Self::ReportServiceCertificates => "report_service_certificates",
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
@@ -3895,6 +3976,19 @@ pub enum Output {
         renewing: Vec<String>,
         /// Names left alone: not served here, uploaded, or without automatic SSL.
         skipped: Vec<String>,
+    },
+    /// Answer to [`Operation::SetServiceCertificate`].
+    ServiceCertificateSet {
+        /// The service.
+        service: String,
+        /// The service has it now; false while an automatic one is still being obtained (it
+        /// is handed over as soon as it is there).
+        applied: bool,
+    },
+    /// Answer to [`Operation::ReportServiceCertificates`].
+    ServiceCertificates {
+        /// One per service the node has.
+        items: Vec<ServiceCertificate>,
     },
     /// Answer to [`Operation::ReadTlsLog`].
     TlsLog {
@@ -4813,6 +4907,22 @@ mod tests {
     }
 
     #[test]
+    fn a_service_certificate_source_says_what_it_is_and_hides_its_key() {
+        let custom = ServiceCertificateSource::Custom {
+            certificate_pem: "chain".into(),
+            private_key_pem: Some(DbPassword("secret".into())),
+        };
+        let wire = serde_json::to_value(&custom).unwrap();
+        assert_eq!(wire["source"], "custom");
+        assert_eq!(custom.kind(), "custom");
+        assert!(!format!("{custom:?}").contains("secret"));
+        let auto: ServiceCertificateSource =
+            serde_json::from_str(r#"{"source":"automatic"}"#).unwrap();
+        assert_eq!(auto, ServiceCertificateSource::Automatic { host: None });
+        assert!(serde_json::from_str::<ServiceCertificateSource>(r#"{"source":"other"}"#).is_err());
+    }
+
+    #[test]
     fn the_wire_format_is_pinned() {
         // These strings are the contract with deployed agents: change them only
         // together with PROTOCOL_VERSION or as a purely additive extension.
@@ -5479,6 +5589,13 @@ mod tests {
                 since_ms: 0,
                 limit: 100,
             },
+            Operation::SetServiceCertificate {
+                service: "mail".into(),
+                source: ServiceCertificateSource::Automatic {
+                    host: Some("mail.example.com".into()),
+                },
+            },
+            Operation::ReportServiceCertificates,
             Operation::OpenStudio {
                 username: "alice".into(),
                 host: "studio.example.com".into(),
@@ -5496,7 +5613,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            116,
+            118,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

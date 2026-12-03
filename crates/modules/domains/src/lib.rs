@@ -42,6 +42,7 @@ pub mod redirects;
 pub mod services;
 pub mod ssl;
 pub mod ssl_admin;
+pub mod ssl_services;
 pub mod tls;
 pub mod vhost;
 pub mod vhost_templates;
@@ -135,6 +136,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(nameservers::admin_router())
         .merge(ssl::admin_router())
         .merge(ssl_admin::admin_router())
+        .merge(ssl_services::admin_router())
         .merge(dns::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
@@ -1190,7 +1192,8 @@ pub async fn client_delete(
         nameservers::admin_check, nameservers::client_check, tls::ask, ssl::admin_ssl,
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
-        ssl_admin::set_auto, ssl_admin::logs
+        ssl_admin::set_auto, ssl_admin::logs, ssl_services::list, ssl_services::choose,
+        ssl_services::reset
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1206,7 +1209,9 @@ pub async fn client_delete(
         ssl_admin::CertificateEntry, ssl_admin::CertificateList, ssl_admin::DomainIds,
         ssl_admin::SetAutoSsl, ssl_admin::QueuedRenewal, ssl_admin::SkippedDomain,
         ssl_admin::RenewQueued, ssl_admin::AutoSslSet, ssl_admin::SslLog,
-        ssl_admin::SslLogEntry, ssl_admin::SslLogPending
+        ssl_admin::SslLogEntry, ssl_admin::SslLogPending, ssl_services::ServiceCertificateInfo,
+        ssl_services::ServiceCertificateView, ssl_services::ServiceCertificateList,
+        ssl_services::ChooseServiceCertificate, ssl_services::ServiceCertificateChosen
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

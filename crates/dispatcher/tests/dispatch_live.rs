@@ -2785,3 +2785,87 @@ async fn the_key_type_reaches_every_node_again_whenever_it_changes(pool: PgPool)
     agent_stop.send(true).unwrap();
     agent.await.unwrap();
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn a_service_certificate_choice_reaches_its_node_once_and_its_outcome_is_kept(pool: PgPool) {
+    use builtpanel_database::service_certificates as store;
+    let p = plane(&pool).await;
+    let d = Dispatcher::new(p.ops.clone(), p.gateway.clone(), None, dispatch_settings());
+    let node = make_node(&p, &pool, "servicecerts").await;
+    let (agent_stop, agent) = node.start_agent(p.addr);
+    wait_connected(&p, node.id).await;
+    let choose = |service: &'static str, source: &'static str| {
+        let pool = pool.clone();
+        let node_id = node.id;
+        async move {
+            let mut conn = pool.acquire().await.unwrap();
+            store::choose(
+                &mut conn,
+                &store::Choice {
+                    node_id,
+                    service,
+                    source,
+                    host: Some("mail.example.com"),
+                    chain_pem: (source == "custom").then_some("the chain"),
+                    private_key_enc: (source == "custom").then_some(b"sealed".as_slice()),
+                },
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(d.request_service_certificates().await, 0, "nothing chosen");
+    choose("mail", "custom").await;
+    choose("ftp", "automatic").await;
+    assert_eq!(d.request_service_certificates().await, 2);
+    assert_eq!(
+        d.request_service_certificates().await,
+        0,
+        "once per version"
+    );
+    let sent: Vec<(String, serde_json::Value)> = sqlx::query_as(
+        "SELECT idempotency_key, payload FROM operations WHERE kind = 'set_service_certificate' ORDER BY idempotency_key",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sent[0].0, "servicecert:ftp:1");
+    assert_eq!(sent[0].1["source"]["host"], "mail.example.com");
+    assert_eq!(sent[1].0, "servicecert:mail:1");
+    assert_eq!(sent[1].1["source"]["certificate_pem"], "the chain");
+    assert!(
+        sent[1].1["source"].get("private_key_pem").is_none(),
+        "no key in the ledger"
+    );
+    // The node did the one and refused the other: kept on the next round.
+    sqlx::query("UPDATE operations SET status = 'dispatched', attempts = 1 WHERE kind = 'set_service_certificate'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE operations SET status = 'succeeded', output = '{\"type\":\"service_certificate_set\",\"service\":\"mail\",\"applied\":true}', finished_at = now() WHERE idempotency_key = 'servicecert:mail:1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE operations SET status = 'failed', error = '{\"code\":\"internal\",\"message\":\"the file server failed\",\"retryable\":false}', finished_at = now() WHERE idempotency_key = 'servicecert:ftp:1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(d.request_service_certificates().await, 0);
+    let rows = store::of_node(&pool, node.id).await.unwrap();
+    let row = |s: &str| rows.iter().find(|r| r.service == s).unwrap().clone();
+    assert_eq!((row("mail").applied_version, row("mail").error), (1, None));
+    assert_eq!(
+        (row("ftp").applied_version, row("ftp").error.as_deref()),
+        (1, Some("the file server failed"))
+    );
+    assert_eq!(d.request_service_certificates().await, 0, "nothing ahead");
+    // A new choice: told again.
+    assert_eq!(choose("ftp", "self_signed").await, 2);
+    assert_eq!(d.request_service_certificates().await, 1);
+    // And it is asked what its services have, once per slot.
+    assert_eq!(d.request_service_reports().await, 1);
+    assert_eq!(d.request_service_reports().await, 0);
+    agent_stop.send(true).unwrap();
+    agent.await.unwrap();
+}

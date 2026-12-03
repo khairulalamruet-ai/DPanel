@@ -575,6 +575,14 @@ impl Registry {
                 let context = context.clone();
                 move |op| crate::web::set_tls_options(context.clone(), op)
             });
+            self.register("set_service_certificate", {
+                let context = context.clone();
+                move |op| crate::service_certs::set_service_certificate(context.clone(), op)
+            });
+            self.register("report_service_certificates", {
+                let context = context.clone();
+                move |op| crate::service_certs::report_service_certificates(context.clone(), op)
+            });
             self.register("read_tls_log", {
                 let context = context.clone();
                 move |op| crate::tlslog::read_tls_log(context.clone(), op)

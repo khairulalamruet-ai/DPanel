@@ -237,6 +237,15 @@ fn execute(
     let _only_one = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Action::ReadWebCertificate { host } = action {
+        return crate::webcerts::read(&config.server.caddy_data, host).and_then(|found| {
+            found
+                .map(|c| {
+                    serde_json::to_value(c).map_err(|_| (ErrorCode::Failed, "unreadable answer"))
+                })
+                .transpose()
+        });
+    }
     if let Action::ReadSsh = action {
         return crate::sshaccess::read_all(&config.server).map(Some);
     }
@@ -282,7 +291,7 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
         Action::SignalHost { pid, kill } => {
             crate::servertools::signal_host(&config.server, *pid, *kill)
         }
-        Action::ReadSsh => Ok(()),
+        Action::ReadSsh | Action::ReadWebCertificate { .. } => Ok(()),
         Action::AddSshKey { key } => crate::sshaccess::add_key(&config.server, key),
         Action::RemoveSshKey { blob } => crate::sshaccess::remove_key(&config.server, blob),
         Action::SetSshSettings {

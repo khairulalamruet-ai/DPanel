@@ -56,6 +56,7 @@ pub mod resellers;
 pub mod routes;
 pub mod runtime_apps;
 pub mod server_migrations;
+pub mod service_certificates;
 pub mod settings;
 pub mod skeleton;
 pub mod system_jobs;

@@ -35,6 +35,13 @@ pub enum Action {
         /// The name: lower-case letters, digits, `-` and `.` (a host name, no wildcard).
         host: String,
     },
+    /// Reads the certificate and key the web server keeps for one name (answered with
+    /// [`crate::webcerts::StoredCertificate`] as data, or none when it has none), for the
+    /// agent to give to a service of the node (see [`crate::webcerts`]).
+    ReadWebCertificate {
+        /// The name, as for [`Action::DropWebCertificate`].
+        host: String,
+    },
     /// Creates a tenant's directories, owned by the tenant's host id
     /// (see [`crate::tenant`]).
     PrepareTenant {
@@ -242,6 +249,7 @@ impl Action {
             Self::SetStorageQuota { .. } => "set_storage_quota",
             Self::SetMailRedirect { .. } => "set_mail_redirect",
             Self::DropWebCertificate { .. } => "drop_web_certificate",
+            Self::ReadWebCertificate { .. } => "read_web_certificate",
             Self::SetDbFirewall { .. } => "set_db_firewall",
             Self::SetPgFirewall { .. } => "set_pg_firewall",
             Self::FileOp { .. } => "file_op",

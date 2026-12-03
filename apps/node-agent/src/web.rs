@@ -39,6 +39,8 @@ use tokio::sync::Mutex;
 
 /// The name of the server inside Caddy's configuration.
 const LOAD_PEM: &str = "/config/apps/tls/certificates/load_pem";
+/// The names the web server gets certificates for without serving them (a service's name).
+const AUTOMATE: &str = "/config/apps/tls/certificates/automate";
 const SERVER: &str = "builtpanel";
 /// Time allowed for one call to Caddy.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -179,6 +181,8 @@ pub struct WebContext {
     /// The web server's TLS log: where the web server writes it, and where the agent reads it
     /// (the same file, seen from two places when the web server runs in a container).
     tls_log: std::sync::OnceLock<(String, PathBuf)>,
+    /// The node's services (mail and file servers), to hand them their certificates.
+    tenants: std::sync::OnceLock<Arc<crate::ops::tenant::TenantContext>>,
     /// Names being renewed: left out of Caddy's automatic certificates for a moment, so it
     /// forgets the certificate it holds.
     renewing: std::sync::Mutex<BTreeSet<String>>,
@@ -217,6 +221,7 @@ impl WebContext {
             docker: std::sync::OnceLock::new(),
             helper_socket: std::sync::OnceLock::new(),
             tls_log: std::sync::OnceLock::new(),
+            tenants: std::sync::OnceLock::new(),
             renewing: std::sync::Mutex::new(BTreeSet::new()),
             busy: Mutex::new(()),
         })
@@ -1161,6 +1166,158 @@ impl WebContext {
         let _ = self.tls_log.set((caddy_path, read_path));
     }
 
+    /// Gives the context the node's services, whose certificates it hands over
+    /// ([`crate::service_certs`]).
+    pub fn use_tenants(&self, tenants: Arc<crate::ops::tenant::TenantContext>) {
+        let _ = self.tenants.set(tenants);
+    }
+
+    /// The node's services, when this agent runs them.
+    pub(crate) fn tenants(&self) -> Option<&Arc<crate::ops::tenant::TenantContext>> {
+        self.tenants.get()
+    }
+
+    /// Where the services' certificate choices are kept.
+    pub(crate) fn services_dir(&self) -> PathBuf {
+        self.state_dir.join("service-certs")
+    }
+
+    /// The panel's own names on this machine (none when the panel does not run here).
+    pub(crate) fn panel_hosts(&self) -> Vec<String> {
+        self.settings
+            .panel
+            .as_ref()
+            .map(|p| p.sites.iter().map(|s| s.host.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The uploaded certificates: the sites', and the panel's own when an administrator chose
+    /// one (for each of the panel's names it covers).
+    fn all_certificates(&self) -> BTreeMap<String, Vec<CustomCertificate>> {
+        let mut all = load_all_certificates(&self.certs_dir);
+        if let Some((certificate, key)) =
+            crate::service_certs::panel_certificate(&self.services_dir())
+        {
+            let names = builtpanel_pki::custom::summarize_pem(&certificate)
+                .map(|s| s.names)
+                .unwrap_or_default();
+            let items: Vec<CustomCertificate> = self
+                .panel_hosts()
+                .into_iter()
+                .filter(|h| names_cover(&names, h))
+                .map(|host| CustomCertificate {
+                    host,
+                    certificate: certificate.clone(),
+                    private_key: Some(key.clone()),
+                })
+                .collect();
+            if !items.is_empty() {
+                // Not a tenant's name, so it never meets one.
+                all.insert("~panel".to_owned(), items);
+            }
+        }
+        all
+    }
+
+    /// The certificate and key the web server keeps for `host`, read from its data directory
+    /// (or through the privileged helper); `None` when it has none yet.
+    ///
+    /// # Errors
+    /// [`AgentError`]: the files cannot be read, or this node has no way to them.
+    pub(crate) async fn stored_certificate(
+        &self,
+        host: &str,
+    ) -> Result<Option<builtpanel_priv_helper::webcerts::StoredCertificate>, AgentError> {
+        let cancelled = |_| AgentError::new(ErrorCode::Internal, "cancelled").retryable();
+        if let Some(data) = self.settings.data_dir.clone() {
+            let host = host.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                builtpanel_priv_helper::webcerts::read_copy(&data, &host)
+            })
+            .await
+            .map_err(cancelled)?
+            .map_err(|(_, why)| {
+                AgentError::new(
+                    ErrorCode::Internal,
+                    format!("the web server's certificate cannot be read: {why}"),
+                )
+            });
+        }
+        let Some(socket) = self.helper_socket.get().cloned() else {
+            return Err(AgentError::new(
+                ErrorCode::UnsupportedOperation,
+                "this node cannot reach the web server's stored certificates",
+            ));
+        };
+        let host = host.to_owned();
+        let data = tokio::task::spawn_blocking(move || {
+            crate::ops::tenant::ask_helper_data(
+                &socket,
+                builtpanel_priv_helper::protocol::Action::ReadWebCertificate { host },
+            )
+        })
+        .await
+        .map_err(cancelled)??;
+        data.filter(|d| !d.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| {
+                AgentError::new(
+                    ErrorCode::Internal,
+                    "the privileged helper gave an unreadable certificate",
+                )
+            })
+    }
+
+    /// The certificates the web server shows for the panel's own names.
+    pub(crate) async fn probe_panel(self: &Arc<Self>) -> Vec<CertificateInfo> {
+        let hosts: BTreeSet<String> = self.panel_hosts().into_iter().collect();
+        if hosts.is_empty() {
+            return Vec::new();
+        }
+        let port = self
+            .live_config()
+            .await
+            .ok()
+            .and_then(|live| {
+                live.pointer("/apps/http/https_port")
+                    .and_then(Value::as_u64)
+            })
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or(443);
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        tokio::task::spawn_blocking(move || probe_certificates(addr, &hosts))
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Makes the web server get certificates for exactly `hosts` without serving them,
+    /// whatever part of the TLS configuration exists so far.
+    async fn load_automate(self: &Arc<Self>, hosts: Value, live: &Value) -> Result<(), String> {
+        let empty = hosts.as_array().is_some_and(Vec::is_empty);
+        let what = "the services' names";
+        if live.pointer("/apps/tls/certificates/automate").is_some() {
+            return if empty {
+                self.must("DELETE", AUTOMATE, None, what).await
+            } else {
+                self.must("PATCH", AUTOMATE, Some(hosts), what).await
+            };
+        }
+        if empty {
+            return Ok(());
+        }
+        if live.pointer("/apps/tls/certificates").is_some() {
+            self.must("PUT", AUTOMATE, Some(hosts), what).await
+        } else if live.pointer("/apps/tls").is_some() {
+            let body = json!({ "automate": hosts });
+            self.must("PUT", "/config/apps/tls/certificates", Some(body), what)
+                .await
+        } else {
+            let body = json!({"certificates": { "automate": hosts }});
+            self.must("PUT", "/config/apps/tls", Some(body), what).await
+        }
+    }
+
     /// Where the agent reads the web server's TLS log, if it keeps one.
     pub(crate) fn tls_log_path(&self) -> Option<&Path> {
         self.tls_log.get().map(|(_, read)| read.as_path())
@@ -1218,7 +1375,8 @@ impl WebContext {
     /// Every name the web server gets a certificate for: the sites', the panel's own and the
     /// tools' names. Uploaded certificates' names are left out.
     fn served_hosts(&self) -> BTreeSet<String> {
-        let uploaded: BTreeSet<String> = load_all_certificates(&self.certs_dir)
+        let uploaded: BTreeSet<String> = self
+            .all_certificates()
             .values()
             .flatten()
             .map(|c| c.host.clone())
@@ -1250,7 +1408,7 @@ impl WebContext {
     }
 
     async fn reconcile_locked(self: &Arc<Self>) -> Result<bool, String> {
-        let certificates = load_all_certificates(&self.certs_dir);
+        let certificates = self.all_certificates();
         let sites = load_all(&self.dir);
         // Names Caddy gets no certificate for: uploaded ones, ones without automatic SSL, and
         // ones being renewed.
@@ -1334,6 +1492,27 @@ impl WebContext {
                 self.load_policies(wanted, &live).await?;
                 changed = true;
             }
+        }
+        // The services' names (a mail server's), after the certificates: loading those may make
+        // or replace the part of the configuration these sit in.
+        let automate = Value::Array(
+            crate::service_certs::automatic_hosts(&self.services_dir())
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        );
+        let live = if changed {
+            self.live_config().await?
+        } else {
+            live
+        };
+        let have = live
+            .pointer("/apps/tls/certificates/automate")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        if have != automate {
+            self.load_automate(automate, &live).await?;
+            changed = true;
         }
         if live_server.as_ref() != Some(&wanted) {
             self.load(wanted, live_server.is_some()).await?;
@@ -1700,7 +1879,7 @@ fn read_certificate(path: &Path, host: &str) -> Option<CertificateInfo> {
 }
 
 /// Whether one of `names` covers `host` (the name itself, or a wildcard for one label more).
-fn names_cover(names: &[String], host: &str) -> bool {
+pub(crate) fn names_cover(names: &[String], host: &str) -> bool {
     names.iter().any(|name| {
         name == host
             || name.strip_prefix("*.").is_some_and(|rest| {

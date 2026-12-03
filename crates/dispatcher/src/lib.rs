@@ -190,8 +190,8 @@ impl Dispatcher {
                 _ = tick.tick() => { self.tick().await; }
                 _ = capabilities.tick() => { self.request_capabilities().await; }
                 _ = purges.tick() => { self.request_purges().await; }
-                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
-                _ = certificates.tick() => { self.request_certificates().await; self.request_db_sizes().await; }
+                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_service_certificates().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
+                _ = certificates.tick() => { self.request_certificates().await; self.request_service_reports().await; self.request_db_sizes().await; }
                 _ = mail_reports.tick() => { self.request_mail_reports().await; }
                 _ = expiry.tick() => { self.announce_expiring().await; }
                 Some(report) = results.recv() => self.handle_result(report).await,
@@ -694,6 +694,146 @@ impl Dispatcher {
             }
         }
         told
+    }
+
+    /// Sends each connected node the certificates an administrator chose for its services
+    /// (T05.24), one operation per choice (the key carries the version), and records the
+    /// outcome of each one that has ended. A custom certificate's key is left out of the ledger
+    /// and filled in when it is sent. Returns how many were sent.
+    pub async fn request_service_certificates(&self) -> usize {
+        use builtpanel_node_protocol::{Operation, ServiceCertificateSource};
+        let connected = self.gateway.connected_nodes();
+        if connected.is_empty() {
+            return 0;
+        }
+        let pending =
+            match builtpanel_database::service_certificates::pending(self.ops.db(), &connected)
+                .await
+            {
+                Ok(p) => p,
+                Err(err) => {
+                    tracing::warn!(error = %err, "could not read the service certificates");
+                    return 0;
+                }
+            };
+        let mut sent = 0;
+        for p in pending {
+            let source = match p.source.as_str() {
+                "automatic" => ServiceCertificateSource::Automatic {
+                    host: p.host.clone(),
+                },
+                "custom" => ServiceCertificateSource::Custom {
+                    certificate_pem: p.chain_pem.clone().unwrap_or_default(),
+                    private_key_pem: None,
+                },
+                _ => ServiceCertificateSource::SelfSigned {
+                    host: p.host.clone().unwrap_or_default(),
+                },
+            };
+            let mut request = builtpanel_operations::Request::new(
+                p.node_id,
+                Operation::SetServiceCertificate {
+                    service: p.service.clone(),
+                    source,
+                },
+                format!("servicecert:{}:{}", p.service, p.version),
+            );
+            request.max_attempts = 3;
+            let ended = match self.ops.enqueue(&request).await {
+                Ok(builtpanel_operations::Enqueued::Created(_)) => {
+                    sent += 1;
+                    None
+                }
+                Ok(builtpanel_operations::Enqueued::Existing(row)) => match row.status {
+                    builtpanel_operations::Status::Succeeded => Some(None),
+                    builtpanel_operations::Status::Failed => Some(Some(
+                        row.error
+                            .as_ref()
+                            .and_then(|e| e.get("message"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("the node could not do it")
+                            .to_owned(),
+                    )),
+                    _ => None,
+                },
+                Err(error) => {
+                    tracing::warn!(node = %p.node_id, %error, "could not queue a service certificate");
+                    None
+                }
+            };
+            if let Some(error) = ended
+                && let Err(err) = builtpanel_database::service_certificates::applied(
+                    self.ops.db(),
+                    p.node_id,
+                    &p.service,
+                    p.version,
+                    error.as_deref(),
+                )
+                .await
+            {
+                tracing::warn!(node = %p.node_id, error = %err, "could not record a service certificate");
+            }
+        }
+        sent
+    }
+
+    /// Asks each connected node which certificates its services have, once per
+    /// `certificates_every` (the key carries the time slot). Returns how many were asked.
+    pub async fn request_service_reports(&self) -> usize {
+        let slot = u64::try_from(unix_now()).unwrap_or(0)
+            / self.settings.certificates_every.as_secs().max(1);
+        let mut asked = 0;
+        for node in self.gateway.connected_nodes() {
+            let request = builtpanel_operations::Request::new(
+                node,
+                builtpanel_node_protocol::Operation::ReportServiceCertificates,
+                format!("servicecerts:{slot}"),
+            );
+            match self.ops.enqueue(&request).await {
+                Ok(builtpanel_operations::Enqueued::Created(_)) => asked += 1,
+                Ok(builtpanel_operations::Enqueued::Existing(_)) => {}
+                Err(err) => {
+                    tracing::warn!(%node, error = %err, "could not ask for service certificates");
+                }
+            }
+        }
+        asked
+    }
+
+    async fn store_service_certificates(
+        &self,
+        node_id: Uuid,
+        items: &[builtpanel_node_protocol::ServiceCertificate],
+    ) {
+        let reported: Vec<builtpanel_database::service_certificates::Reported<'_>> = items
+            .iter()
+            .map(|i| builtpanel_database::service_certificates::Reported {
+                service: &i.service,
+                source: &i.source,
+                host: i.host.as_deref(),
+                certificate: i.certificate.as_ref().map(|c| {
+                    builtpanel_database::service_certificates::ReportedCertificate {
+                        issuer: &c.issuer,
+                        not_before: c.not_before,
+                        not_after: c.not_after,
+                        key_type: c.key_type.as_deref(),
+                        names: &c.names,
+                    }
+                }),
+                error: i.error.as_deref(),
+            })
+            .collect();
+        let result = async {
+            let mut conn = self.ops.db().acquire().await?;
+            builtpanel_database::service_certificates::record_reported(
+                &mut conn, node_id, &reported,
+            )
+            .await
+        }
+        .await;
+        if let Err(err) = result {
+            tracing::warn!(%node_id, error = %err, "could not keep the service certificates a node reported");
+        }
     }
 
     /// Sends each connected node its firewall policy whenever it changed (the key is made from
@@ -2113,6 +2253,11 @@ impl Dispatcher {
                 }
                 if let Some(builtpanel_node_protocol::Output::Certificates { items }) = &output {
                     self.store_certificates(node_id, items).await;
+                }
+                if let Some(builtpanel_node_protocol::Output::ServiceCertificates { items }) =
+                    &output
+                {
+                    self.store_service_certificates(node_id, items).await;
                 }
                 if let Some(builtpanel_node_protocol::Output::DbSizes { items }) = &output {
                     self.store_db_sizes(node_id, items).await;

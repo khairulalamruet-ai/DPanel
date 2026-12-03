@@ -11,6 +11,11 @@
 //! The folders are Caddy's own (mode 0700) and the helper has no power over other users'
 //! files, so the removal runs in a worker started **as the owner of the data directory**
 //! (`setpriv`, no groups, no new privileges), like the file manager's workers.
+//!
+//! The same worker **reads** one name's certificate and key (T05.24): the web server gets and
+//! renews the certificate of a service's name (the mail server's), and the agent hands it to
+//! that service. Only `<data>/certificates/*/<host>/<host>.{crt,key}` can be read, each file at
+//! most 64 KiB; the newest issuer's copy wins.
 
 use std::{
     os::unix::fs::MetadataExt as _,
@@ -42,6 +47,164 @@ pub fn valid_host(host: &str) -> bool {
 
 /// Longest a removal may take.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
+/// Largest certificate or key file read.
+const MAX_FILE: u64 = 64 * 1024;
+/// Most the worker may write back (a certificate and its key, as JSON).
+const MAX_ANSWER: u64 = 3 * MAX_FILE;
+
+/// What [`read`] finds: one name's certificate chain and private key, in PEM.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredCertificate {
+    /// The chain.
+    pub certificate_pem: String,
+    /// The key.
+    pub private_key_pem: String,
+}
+
+/// Runs this program as `mode <data> <host>` as the owner of `data` (never root), and gives
+/// back what it wrote (at most [`MAX_ANSWER`] bytes) when it succeeded.
+fn run_worker(data: &Path, mode: &str, host: &str, uid: u32, gid: u32) -> Result<Vec<u8>, Failure> {
+    use std::io::Read as _;
+    let program = std::env::current_exe()
+        .map_err(|_| (ErrorCode::Failed, "cannot find the helper itself"))?;
+    let setpriv = ["/usr/bin/setpriv", "/bin/setpriv"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .ok_or((ErrorCode::Failed, "setpriv (util-linux) is missing"))?;
+    let mut child = Command::new(setpriv)
+        .arg(format!("--reuid={uid}"))
+        .arg(format!("--regid={gid}"))
+        .arg("--clear-groups")
+        .arg("--no-new-privs")
+        .arg("--")
+        .arg(program)
+        .arg(mode)
+        .arg(data)
+        .arg(host)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| (ErrorCode::Failed, "cannot start the certificate worker"))?;
+    let reader = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.take(MAX_ANSWER).read_to_end(&mut bytes);
+            bytes
+        })
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return Ok(reader.and_then(|r| r.join().ok()).unwrap_or_default());
+            }
+            Ok(Some(_)) | Err(_) => {
+                return Err((ErrorCode::Failed, "the certificate worker failed"));
+            }
+            Ok(None) if started.elapsed() > TIME_LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err((ErrorCode::Failed, "the certificate worker took too long"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+/// The owner of the data directory, when it is a folder that is not root's; `None` when there
+/// is none.
+fn owner_of(data: &Path) -> Result<Option<(u32, u32)>, Failure> {
+    let Ok(meta) = std::fs::symlink_metadata(data) else {
+        return Ok(None);
+    };
+    if !meta.is_dir() {
+        return Err((ErrorCode::Failed, "the data directory is not a folder"));
+    }
+    Ok(Some((meta.uid(), meta.gid())))
+}
+
+/// The certificate and key the web server keeps for `host`, read as the owner of `data`;
+/// `None` when it has none (or there is no data directory).
+///
+/// # Errors
+/// [`Failure`]: a name that is not a host name, or files that cannot be read.
+pub fn read(data: &Path, host: &str) -> Result<Option<StoredCertificate>, Failure> {
+    if !valid_host(host) {
+        return Err((ErrorCode::InvalidArguments, "not a host name"));
+    }
+    let Some((uid, gid)) = owner_of(data)? else {
+        return Ok(None);
+    };
+    if uid == rustix::process::geteuid().as_raw() {
+        return read_copy(data, host);
+    }
+    if uid == 0 {
+        return Err((ErrorCode::Failed, "the data directory belongs to root"));
+    }
+    let out = run_worker(data, "readcert", host, uid, gid)?;
+    serde_json::from_slice(&out).map_err(|_| (ErrorCode::Failed, "unreadable certificate"))
+}
+
+/// One file of at most [`MAX_FILE`] bytes, not a link.
+fn read_small(path: &Path) -> Result<Option<String>, Failure> {
+    use std::io::Read as _;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Ok(None);
+    };
+    if !meta.is_file() || meta.len() > MAX_FILE {
+        return Err((ErrorCode::Failed, "the certificate is not a small file"));
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_FILE).read_to_string(&mut text))
+        .map_err(|_| (ErrorCode::Failed, "cannot read the certificate"))?;
+    Ok(Some(text))
+}
+
+/// The worker's part of [`read`]: the newest issuer's copy of `host`, as whoever runs it.
+///
+/// # Errors
+/// As [`read`].
+pub fn read_copy(data: &Path, host: &str) -> Result<Option<StoredCertificate>, Failure> {
+    if !valid_host(host) {
+        return Err((ErrorCode::InvalidArguments, "not a host name"));
+    }
+    let Ok(issuers) = std::fs::read_dir(data.join("certificates")) else {
+        return Ok(None);
+    };
+    let mut newest: Option<(std::time::SystemTime, StoredCertificate)> = None;
+    for issuer in issuers.flatten() {
+        if !issuer.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let folder = issuer.path().join(host);
+        if !std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let crt = folder.join(format!("{host}.crt"));
+        let (Some(certificate_pem), Some(private_key_pem)) = (
+            read_small(&crt)?,
+            read_small(&folder.join(format!("{host}.key")))?,
+        ) else {
+            continue;
+        };
+        let at = std::fs::metadata(&crt)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if newest.as_ref().is_none_or(|(t, _)| at > *t) {
+            newest = Some((
+                at,
+                StoredCertificate {
+                    certificate_pem,
+                    private_key_pem,
+                },
+            ));
+        }
+    }
+    Ok(newest.map(|(_, c)| c))
+}
 
 /// Removes `<data>/certificates/*/<host>/` (each issuer's copy) as the owner of `data`. A name
 /// that has none, or a server without the data directory, is fine.
@@ -52,55 +215,16 @@ pub fn drop(data: &Path, host: &str) -> Result<(), Failure> {
     if !valid_host(host) {
         return Err((ErrorCode::InvalidArguments, "not a host name"));
     }
-    let Ok(meta) = std::fs::symlink_metadata(data) else {
+    let Some((uid, gid)) = owner_of(data)? else {
         return Ok(());
     };
-    if !meta.is_dir() {
-        return Err((ErrorCode::Failed, "the data directory is not a folder"));
-    }
-    if meta.uid() == rustix::process::geteuid().as_raw() {
+    if uid == rustix::process::geteuid().as_raw() {
         return remove_copies(data, host);
     }
-    if meta.uid() == 0 {
+    if uid == 0 {
         return Err((ErrorCode::Failed, "the data directory belongs to root"));
     }
-    let program = std::env::current_exe()
-        .map_err(|_| (ErrorCode::Failed, "cannot find the helper itself"))?;
-    let setpriv = ["/usr/bin/setpriv", "/bin/setpriv"]
-        .into_iter()
-        .find(|p| Path::new(p).exists())
-        .ok_or((ErrorCode::Failed, "setpriv (util-linux) is missing"))?;
-    let mut child = Command::new(setpriv)
-        .arg(format!("--reuid={}", meta.uid()))
-        .arg(format!("--regid={}", meta.gid()))
-        .arg("--clear-groups")
-        .arg("--no-new-privs")
-        .arg("--")
-        .arg(program)
-        .arg("dropcert")
-        .arg(data)
-        .arg(host)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| (ErrorCode::Failed, "cannot start the certificate worker"))?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) | Err(_) => {
-                return Err((ErrorCode::Failed, "cannot remove the certificate"));
-            }
-            Ok(None) if started.elapsed() > TIME_LIMIT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err((ErrorCode::Failed, "removing the certificate took too long"));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
+    run_worker(data, "dropcert", host, uid, gid).map(|_| ())
 }
 
 /// The worker's part of [`drop`]: removes the folders, as whoever runs it.
@@ -198,6 +322,22 @@ mod tests {
         );
         // Nothing there, or no data directory at all: fine.
         drop(&data, "example.com").unwrap();
+        // Reading: the newest issuer's copy, and nothing for a name without one.
+        let older = data.join("certificates/acme.zerossl.com-v2-dv90/other.com");
+        std::fs::write(older.join("other.com.key"), "old key").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let newer = data.join("certificates/acme-v02.api.letsencrypt.org-directory/other.com");
+        std::fs::write(newer.join("other.com.crt"), "new cert").unwrap();
+        std::fs::write(newer.join("other.com.key"), "new key").unwrap();
+        assert_eq!(
+            read(&data, "other.com").unwrap(),
+            Some(StoredCertificate {
+                certificate_pem: "new cert".into(),
+                private_key_pem: "new key".into(),
+            })
+        );
+        assert_eq!(read(&data, "example.com").unwrap(), None);
+        assert!(read(&data, "../acme").is_err());
         drop(&data.join("missing"), "example.com").unwrap();
         assert_eq!(
             drop(&data, "../acme").unwrap_err().0,

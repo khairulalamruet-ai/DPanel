@@ -584,6 +584,42 @@ pub fn operation_secrets(
                         token: Some(token),
                     });
                 }
+                // An uploaded service certificate's key (T05.24), found by its chain.
+                Operation::SetServiceCertificate {
+                    service,
+                    source:
+                        builtpanel_node_protocol::ServiceCertificateSource::Custom {
+                            certificate_pem,
+                            private_key_pem: None,
+                        },
+                } => {
+                    let (node_id, sealed) =
+                        builtpanel_database::service_certificates::sealed_key_of(
+                            &db,
+                            &service,
+                            &certificate_pem,
+                        )
+                        .await
+                        .map_err(|_| "could not read a certificate key".to_owned())?
+                        .ok_or_else(|| "this certificate is no longer chosen".to_owned())?;
+                    let key = master_key
+                        .open(
+                            &builtpanel_database::service_certificates::key_context(
+                                node_id, &service,
+                            ),
+                            &sealed,
+                        )
+                        .map_err(|_| "a certificate key does not open".to_owned())?;
+                    let key = String::from_utf8(key)
+                        .map_err(|_| "a certificate key is not text".to_owned())?;
+                    return Ok(Operation::SetServiceCertificate {
+                        service,
+                        source: builtpanel_node_protocol::ServiceCertificateSource::Custom {
+                            certificate_pem,
+                            private_key_pem: Some(builtpanel_node_protocol::DbPassword(key)),
+                        },
+                    });
+                }
                 // The key and the destination's credentials of a backup.
                 op @ (Operation::CreateBackup { .. }
                 | Operation::DeleteBackup { .. }
@@ -933,5 +969,69 @@ mod tests {
             panic!("the same kind of operation");
         };
         assert!(token.is_none());
+    }
+
+    /// An uploaded service certificate's key (T05.24) is not in the ledger, and is opened for
+    /// the one message that carries it; a certificate that is no longer chosen is not sent.
+    #[sqlx::test(migrations = "../../migrations")]
+    #[ignore = "needs PostgreSQL"]
+    async fn a_service_certificates_key_is_put_back_when_the_operation_is_sent(pool: PgPool) {
+        use builtpanel_node_protocol::ServiceCertificateSource;
+        let key = MasterKey::from_bytes(&[7u8; 32]);
+        let node: Uuid =
+            sqlx::query_scalar("INSERT INTO nodes (name) VALUES ('node1') RETURNING id")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let sealed = key
+            .seal(
+                &builtpanel_database::service_certificates::key_context(node, "mail"),
+                b"the key",
+            )
+            .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        builtpanel_database::service_certificates::choose(
+            &mut conn,
+            &builtpanel_database::service_certificates::Choice {
+                node_id: node,
+                service: "mail",
+                source: "custom",
+                host: Some("mail.example.com"),
+                chain_pem: Some("the chain"),
+                private_key_enc: Some(&sealed),
+            },
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let fill = operation_secrets(pool.clone(), key);
+        let op = |chain: &str| Operation::SetServiceCertificate {
+            service: "mail".into(),
+            source: ServiceCertificateSource::Custom {
+                certificate_pem: chain.into(),
+                private_key_pem: None,
+            },
+        };
+        let Operation::SetServiceCertificate {
+            source:
+                ServiceCertificateSource::Custom {
+                    private_key_pem, ..
+                },
+            ..
+        } = fill(op("the chain")).await.unwrap()
+        else {
+            panic!("not the operation");
+        };
+        assert_eq!(private_key_pem.unwrap().0, "the key");
+        // Another service, or a chain that is no longer chosen: refused, never sent keyless.
+        assert!(fill(op("another chain")).await.is_err());
+        let other = Operation::SetServiceCertificate {
+            service: "ftp".into(),
+            source: ServiceCertificateSource::Custom {
+                certificate_pem: "the chain".into(),
+                private_key_pem: None,
+            },
+        };
+        assert!(fill(other).await.is_err());
     }
 }

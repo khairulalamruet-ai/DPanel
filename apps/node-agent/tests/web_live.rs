@@ -9,13 +9,15 @@
 
 use std::{process::Command, time::Duration};
 
+use builtpanel_node_agent::service_certs::{report_service_certificates, set_service_certificate};
 use builtpanel_node_agent::tlslog::read_tls_log;
 use builtpanel_node_agent::web::{
     Settings, WebContext, renew_certificates, report_certificates, set_custom_certificates,
     set_error_pages, set_site_routes, set_tls_options, set_user_agent_blocklist,
 };
 use builtpanel_node_protocol::{
-    CustomCertificate, ErrorCode, ErrorPage, Operation, Output, RouteRedirect, SiteRoute,
+    CustomCertificate, ErrorCode, ErrorPage, Operation, Output, RouteRedirect,
+    ServiceCertificateSource, SiteRoute,
 };
 
 fn env(name: &str) -> Option<String> {
@@ -1434,6 +1436,191 @@ async fn the_web_server_keeps_a_tls_log_the_agent_reads_by_name() {
     set_site_routes(web.clone(), set("alice", vec![]))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a Caddy with HTTP and HTTPS ports and its data directory (see the script)"]
+async fn the_panel_takes_an_uploaded_certificate_and_a_service_name_gets_one_from_the_web_server() {
+    let (Some(admin), Some(tls_port), Some(data)) = (
+        env("BUILTPANEL_TEST_CADDY_ADMIN"),
+        env("BUILTPANEL_TEST_CADDY_TLS_PORT"),
+        env("BUILTPANEL_TEST_CADDY_DATA"),
+    ) else {
+        eprintln!("skipped: no Caddy with its data directory (see the script)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("bp-web-services-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let web = WebContext::new(
+        Settings {
+            admin: admin.clone(),
+            listen: vec![":18080".into(), ":18443".into()],
+            automatic_https: true,
+            data_dir: Some(data.clone().into()),
+            waf_dir: None,
+            panel: Some(builtpanel_node_agent::web::Panel::new(
+                "panel.example.com".into(),
+                None,
+                None,
+                "127.0.0.1:9".into(),
+            )),
+        },
+        &dir,
+    );
+    web.reconcile().await.unwrap();
+    wait_for_key(&tls_port, "panel.example.com", &["id-ecPublicKey"]).await;
+    assert!(!served_issuer(&tls_port, "panel.example.com").contains("Service Test Root"));
+    // An uploaded certificate for the panel's name, from a CA of our own.
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Service Test Root");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let leaf_key = rcgen::KeyPair::generate().unwrap();
+    let leaf = rcgen::CertificateParams::new(vec!["panel.example.com".to_owned()])
+        .unwrap()
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let custom = ServiceCertificateSource::Custom {
+        certificate_pem: format!("{}{}", leaf.pem(), ca_cert.pem()),
+        private_key_pem: Some(builtpanel_node_protocol::DbPassword(
+            leaf_key.serialize_pem(),
+        )),
+    };
+    let set_it = |service: &str, source: ServiceCertificateSource| {
+        set_service_certificate(
+            web.clone(),
+            Operation::SetServiceCertificate {
+                service: service.into(),
+                source,
+            },
+        )
+    };
+    assert_eq!(
+        set_it("panel", custom).await.unwrap(),
+        Output::ServiceCertificateSet {
+            service: "panel".into(),
+            applied: true
+        }
+    );
+    assert!(
+        served_issuer(&tls_port, "panel.example.com").contains("Service Test Root"),
+        "{}",
+        served_issuer(&tls_port, "panel.example.com")
+    );
+    let Output::ServiceCertificates { items } =
+        report_service_certificates(web.clone(), Operation::ReportServiceCertificates)
+            .await
+            .unwrap()
+    else {
+        panic!("not a report");
+    };
+    assert_eq!(
+        items.len(),
+        1,
+        "only the panel without the node's services: {items:?}"
+    );
+    assert_eq!(items[0].source, "custom");
+    assert_eq!(
+        items[0].certificate.as_ref().map(|c| c.issuer.as_str()),
+        Some("Service Test Root")
+    );
+    // A certificate for another name, a self-signed one, or an unknown service: refused.
+    let other_key = rcgen::KeyPair::generate().unwrap();
+    let other = rcgen::CertificateParams::new(vec!["other.example.com".to_owned()])
+        .unwrap()
+        .self_signed(&other_key)
+        .unwrap();
+    for (service, source) in [
+        (
+            "panel",
+            ServiceCertificateSource::Custom {
+                certificate_pem: other.pem(),
+                private_key_pem: Some(builtpanel_node_protocol::DbPassword(
+                    other_key.serialize_pem(),
+                )),
+            },
+        ),
+        (
+            "panel",
+            ServiceCertificateSource::SelfSigned {
+                host: "panel.example.com".into(),
+            },
+        ),
+        ("mail", ServiceCertificateSource::Automatic { host: None }),
+        (
+            "mail",
+            ServiceCertificateSource::Automatic {
+                host: Some("Not A Name".into()),
+            },
+        ),
+        ("dns", ServiceCertificateSource::Automatic { host: None }),
+    ] {
+        assert_eq!(
+            set_it(service, source).await.unwrap_err().code,
+            ErrorCode::InvalidArguments
+        );
+    }
+    // Back to automatic: the web server's own again.
+    set_it("panel", ServiceCertificateSource::Automatic { host: None })
+        .await
+        .unwrap();
+    assert!(!served_issuer(&tls_port, "panel.example.com").contains("Service Test Root"));
+
+    // A mail server's name: the web server gets a certificate for it without serving it. This
+    // node runs no mail server, so it is kept until one is there.
+    let out = set_it(
+        "mail",
+        ServiceCertificateSource::Automatic {
+            host: Some("mail.example.com".into()),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out,
+        Output::ServiceCertificateSet {
+            service: "mail".into(),
+            applied: false
+        }
+    );
+    let automate = web_config_at(&admin, "/config/apps/tls/certificates/automate").await;
+    assert!(automate.contains("mail.example.com"), "{automate}");
+    let stored = std::path::Path::new(&data).join("certificates");
+    let mut found = false;
+    for _ in 0..30 {
+        found = std::fs::read_dir(&stored).is_ok_and(|issuers| {
+            issuers.flatten().any(|i| {
+                i.path()
+                    .join("mail.example.com/mail.example.com.crt")
+                    .exists()
+            })
+        });
+        if found {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(
+        found,
+        "the web server got a certificate for the mail server's name"
+    );
+    assert!(!web.reconcile().await.unwrap(), "nothing to change twice");
+    // Self-signed: the name leaves the web server's list.
+    set_it(
+        "mail",
+        ServiceCertificateSource::SelfSigned {
+            host: "mail.example.com".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let tls = web_config_at(&admin, "/config/apps/tls").await;
+    assert!(!tls.contains("mail.example.com"), "{tls}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// One part of Caddy's live configuration, as text.

@@ -321,7 +321,12 @@ fn run_command(state_dir: PathBuf, stream_url: Option<String>) -> ExitCode {
             if let Some(context) = tenant_context(&state_dir) {
                 web.use_docker(context.docker.clone());
                 web.use_helper(context.helper_socket.clone());
+                // The mail and file servers get the certificates an administrator chose.
+                web.use_tenants(std::sync::Arc::new(context));
             }
+            tokio::spawn(builtpanel_node_agent::service_certs::keep_in_sync(
+                web.clone(),
+            ));
             // The web server's log of what it does about certificates (`BUILTPANEL_AGENT_TLS_LOG`,
             // the file as the web server writes it; `BUILTPANEL_AGENT_TLS_LOG_READ` when the agent
             // sees it elsewhere).

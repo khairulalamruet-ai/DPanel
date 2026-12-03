@@ -5087,3 +5087,323 @@ async fn administrators_read_a_nodes_ssl_log_by_domain_or_node(pool: PgPool) {
     );
     player.abort();
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_choose_and_reset_the_certificates_of_a_nodes_services(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, tenant) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let node: Uuid = sqlx::query_scalar("SELECT node_id FROM tenants WHERE id = $1")
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let url = "/api/v1/admin/ssl/services";
+    let list = || async {
+        let (status, body) = e
+            .call(
+                Some(&root),
+                "GET",
+                &format!("{url}?node_id={node}"),
+                None,
+                false,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    let choose = |service: &str, body: Value| {
+        let (e, root, path) = (&e, &root, format!("{url}/{service}"));
+        async move { e.call(Some(root), "PUT", &path, Some(body), true).await }
+    };
+
+    // Nothing chosen: three services on their defaults.
+    let shown = list().await;
+    assert_eq!(shown["mail_hostname"], Value::Null);
+    let services: Vec<&str> = shown["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["service"].as_str().unwrap())
+        .collect();
+    assert_eq!(services, ["panel", "mail", "ftp"]);
+    assert!(
+        shown["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["state"] == "default")
+    );
+
+    // Automatic for the mail server needs a name while the mail server has none.
+    let (status, body) = choose("mail", json!({"node_id": node, "source": "automatic"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    sqlx::query("INSERT INTO mail_servers (node_id, hostname) VALUES ($1, 'mail.example.com')")
+        .bind(node)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = choose("mail", json!({"node_id": node, "source": "automatic"})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        (body["host"].clone(), body["version"].clone()),
+        (json!("mail.example.com"), json!(1))
+    );
+    // The panel: an uploaded certificate, checked and kept sealed.
+    let (chain, key) = make_certificate(&["panel.example.com"], -1, 90);
+    let (status, body) = choose(
+        "panel",
+        json!({"node_id": node, "source": "custom", "certificate": chain, "private_key": key}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["host"], "panel.example.com");
+    let sealed: Vec<u8> = sqlx::query_scalar(
+        "SELECT private_key_enc FROM service_certificates WHERE node_id = $1 AND service = 'panel'",
+    )
+    .bind(node)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("PRIVATE"));
+    // The file server: the certificate a hosting account uploaded for its domain.
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+    let domain_id = main["id"].as_str().unwrap().to_owned();
+    let (status, body) = choose(
+        "ftp",
+        json!({"node_id": node, "source": "domain", "domain_id": domain_id}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "no uploaded certificate yet: {body}"
+    );
+    let (shared, shared_key) = make_certificate(&["example.com", "ftp.example.com"], -1, 90);
+    let (status, body) = e
+        .call(
+            Some(&a),
+            "PUT",
+            &format!("{CLIENT}/{domain_id}/ssl/custom"),
+            Some(json!({"certificate": shared, "private_key": shared_key})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = choose(
+        "ftp",
+        json!({"node_id": node, "source": "domain", "domain_id": domain_id, "host": "ftp.example.com"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        (body["source"].clone(), body["host"].clone()),
+        (json!("custom"), json!("ftp.example.com"))
+    );
+
+    // Refused: a name the certificate does not cover, a self-signed panel, an expired one, an
+    // unknown source, service or node, and a client.
+    let (other, other_key) = make_certificate(&["other.example.com"], -1, 90);
+    let (old, old_key) = make_certificate(&["panel.example.com"], -30, -1);
+    for (service, body, want) in [
+        (
+            "panel",
+            json!({"node_id": node, "source": "custom", "host": "panel.example.com", "certificate": other, "private_key": other_key}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "panel",
+            json!({"node_id": node, "source": "custom", "certificate": old, "private_key": old_key}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "panel",
+            json!({"node_id": node, "source": "custom", "certificate": "x"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "panel",
+            json!({"node_id": node, "source": "self_signed"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "mail",
+            json!({"node_id": node, "source": "automatic", "host": "not a name"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "mail",
+            json!({"node_id": node, "source": "other"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "dns",
+            json!({"node_id": node, "source": "automatic"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "mail",
+            json!({"node_id": Uuid::now_v7(), "source": "automatic"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let (status, got) = choose(service, body.clone()).await;
+        assert_eq!(status, want, "{service} {body}: {got}");
+    }
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "PUT",
+            &format!("{url}/mail"),
+            Some(json!({"node_id": node, "source": "automatic"})),
+            true
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "GET",
+            &format!("{url}?node_id={node}"),
+            None,
+            false
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // All three wait for the node; once it has them and reports, the list says so.
+    let shown = list().await;
+    assert_eq!(shown["mail_hostname"], "mail.example.com");
+    assert!(
+        shown["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["state"] == "pending"),
+        "{shown}"
+    );
+    builtpanel_database::service_certificates::applied(&pool, node, "mail", 1, None)
+        .await
+        .unwrap();
+    builtpanel_database::service_certificates::applied(
+        &pool,
+        node,
+        "ftp",
+        1,
+        Some("the file server failed"),
+    )
+    .await
+    .unwrap();
+    let names = vec!["mail.example.com".to_owned()];
+    let mut conn = pool.acquire().await.unwrap();
+    builtpanel_database::service_certificates::record_reported(
+        &mut conn,
+        node,
+        &[builtpanel_database::service_certificates::Reported {
+            service: "mail",
+            source: "automatic",
+            host: Some("mail.example.com"),
+            certificate: Some(
+                builtpanel_database::service_certificates::ReportedCertificate {
+                    issuer: "R11",
+                    not_before: 1_000,
+                    not_after: 2_000_000_000,
+                    key_type: Some("p256"),
+                    names: &names,
+                },
+            ),
+            error: None,
+        }],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let shown = list().await;
+    let item = |s: &str| {
+        shown["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["service"] == s)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(item("mail")["state"], "applied");
+    assert_eq!(item("mail")["certificate"]["issuer"], "R11");
+    assert_eq!(
+        item("mail")["certificate"]["names"],
+        json!(["mail.example.com"])
+    );
+    assert_eq!(
+        (item("ftp")["state"].clone(), item("ftp")["error"].clone()),
+        (json!("failed"), json!("the file server failed"))
+    );
+    assert_eq!(item("panel")["state"], "pending");
+    assert!(!shown.to_string().contains("PRIVATE"));
+
+    // Reset: the panel back to the web server's own, the mail server to a self-signed one for
+    // the name it had.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            &format!("{url}/panel?node_id={node}"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["source"], "automatic");
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            &format!("{url}/mail?node_id={node}"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(
+        (
+            body["source"].clone(),
+            body["host"].clone(),
+            body["version"].clone()
+        ),
+        (json!("self_signed"), json!("mail.example.com"), json!(2))
+    );
+    let chain: Option<String> = sqlx::query_scalar(
+        "SELECT chain_pem FROM service_certificates WHERE node_id = $1 AND service = 'panel'",
+    )
+    .bind(node)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(chain, None, "the uploaded one is forgotten");
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_logs WHERE action LIKE 'ssl.service%' ORDER BY at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        [
+            "ssl.service_certificate_set",
+            "ssl.service_certificate_set",
+            "ssl.service_certificate_set",
+            "ssl.service_certificate_reset",
+            "ssl.service_certificate_reset"
+        ]
+    );
+}

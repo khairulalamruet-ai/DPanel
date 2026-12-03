@@ -136,6 +136,56 @@ fn ensure_certificate(dir: &Path) -> Result<(), AgentError> {
     Ok(())
 }
 
+/// Writes `cert` and `key` as the FTPS certificate in `dir` (each through a new file put in
+/// place, so the server never reads half of one).
+fn write_certificate(dir: &Path, cert: &str, key: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::create_dir_all(dir)?;
+    for (name, text) in [("ftp.crt", cert), ("ftp.key", key)] {
+        let tmp = dir.join(format!(".{name}.tmp"));
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o644)
+            .open(&tmp)?;
+        std::io::Write::write_all(&mut out, text.as_bytes())?;
+        out.sync_all()?;
+        std::fs::rename(&tmp, dir.join(name))?;
+    }
+    Ok(())
+}
+
+/// The FTPS certificate the file server has (PEM), if it has one.
+pub(crate) fn current_certificate(context: &TenantContext) -> Option<String> {
+    std::fs::read_to_string(state_dir(context).join("certs").join("ftp.crt")).ok()
+}
+
+/// Gives the file server `cert` and `key` for FTPS (an administrator's choice, T05.24) and
+/// restarts it when it runs, so it reads them. A node without the file server yet keeps them
+/// for when it starts.
+///
+/// # Errors
+/// The disk or Docker failing.
+pub(crate) async fn install_service_certificate(
+    context: &TenantContext,
+    cert: &str,
+    key: &str,
+) -> Result<(), AgentError> {
+    write_certificate(&state_dir(context).join("certs"), cert, key)
+        .map_err(|e| failed(&format!("cannot keep the certificate: {}", e.kind())))?;
+    let container = db::name(CONTAINER)?;
+    match context.docker.inspect(&container).await {
+        Ok(_) => context
+            .docker
+            .restart(&container, std::time::Duration::from_secs(10))
+            .await
+            .map_err(|e| docker_error(&e)),
+        Err(DockerError::NotFound) => Ok(()),
+        Err(e) => Err(docker_error(&e)),
+    }
+}
+
 fn host_port(p: u16) -> Result<PublishedPort, AgentError> {
     Ok(PublishedPort {
         container_port: p,
@@ -608,6 +658,29 @@ pub async fn drop_ftp_account(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_chosen_certificate_replaces_the_files_whole() {
+        let dir = std::env::temp_dir().join(format!("bp-ftp-cert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        super::write_certificate(&dir, "cert one", "key one").unwrap();
+        super::write_certificate(&dir, "cert two", "key two").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("ftp.crt")).unwrap(),
+            "cert two"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("ftp.key")).unwrap(),
+            "key two"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "no file left over"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use super::*;
 
     #[test]

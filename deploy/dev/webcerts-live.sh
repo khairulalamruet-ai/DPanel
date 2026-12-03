@@ -39,8 +39,25 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
 s.sendall((json.dumps({"id": "live", "action": {"type": "drop_web_certificate", "host": sys.argv[2]}}) + "\n").encode())
 print(s.makefile().readline().strip())' $SOCK "$1"
 }
+ask_read() { # host -> the helper's answer line to a read
+  runuser -u dev -- python3 -c '
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall((json.dumps({"id": "live", "action": {"type": "read_web_certificate", "host": sys.argv[2]}}) + "\n").encode())
+print(s.makefile().readline().strip())' $SOCK "$1"
+}
 rc=0
 check() { if eval "$2"; then echo "ok: $1"; else echo "FAILED: $1"; rc=1; fi; }
+# Reading (T05.24): the newest issuer's copy, as the data directory's owner.
+touch -d "2020-01-01" $DATA/certificates/acme.zerossl.com-v2-dv90/b.example.com/b.example.com.crt
+echo new-cert > $DATA/certificates/acme-v02.api.letsencrypt.org-directory/b.example.com/b.example.com.crt
+chown nobody $DATA/certificates/acme-v02.api.letsencrypt.org-directory/b.example.com/b.example.com.crt
+chmod 600 $DATA/certificates/acme-v02.api.letsencrypt.org-directory/b.example.com/b.example.com.crt
+echo "read answer: $(ask_read b.example.com | cut -c1-160)"
+check "a stored certificate and key are read" "ask_read b.example.com | grep -q '\"certificate_pem\":\"new-cert'"
+check "a name without one reads as nothing" "ask_read none.example.com | grep -q '\"ok\":true' && ! ask_read none.example.com | grep -q certificate_pem"
+check "a path is refused for reading" "ask_read ../acme | grep -qi invalid"
+check "reading left the files to nobody" "[ \"\$(stat -c %U $DATA/certificates/acme-v02.api.letsencrypt.org-directory/b.example.com/b.example.com.key)\" = nobody ]"
 echo "answer: $(ask a.example.com)"
 check "a.example.com is gone from both issuers" "[ ! -e $DATA/certificates/acme-v02.api.letsencrypt.org-directory/a.example.com ] && [ ! -e $DATA/certificates/acme.zerossl.com-v2-dv90/a.example.com ]"
 check "b.example.com is kept" "[ -f $DATA/certificates/acme-v02.api.letsencrypt.org-directory/b.example.com/b.example.com.key ]"

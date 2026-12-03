@@ -473,6 +473,28 @@ async fn install_certificate(jmap: &Jmap, cert: &str, key: &str) -> Result<(), A
     Ok(())
 }
 
+/// Whether the node's mail server has been set up.
+pub(crate) fn has_server(context: &TenantContext) -> bool {
+    admin_login(context).is_ok_and(|a| a.is_some())
+}
+
+/// Gives the mail server `cert` and `key` (an administrator's choice, T05.24) and restarts it
+/// so it uses them.
+///
+/// # Errors
+/// A server that is not set up on this node (retryable), or the server failing.
+pub(crate) async fn install_service_certificate(
+    context: &TenantContext,
+    cert: &str,
+    key: &str,
+) -> Result<(), AgentError> {
+    let admin = login(context)?;
+    wait_ready(&admin).await?;
+    install_certificate(&admin, cert, key).await?;
+    restart(context).await?;
+    wait_ready(&admin).await
+}
+
 /// The standard test of a spam filter: a message with this line in it must be called spam.
 const GTUBE: &str = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X";
 const GTUBE_RULE: &str = "BUILTPANEL_GTUBE";
@@ -690,7 +712,13 @@ pub async fn ensure_server(
     let have = admin.ids("Certificate", json!({})).await?;
     let wanted = match certificate {
         Some((cert, key)) => Some((cert.to_owned(), key.to_owned())),
-        None if have.is_empty() => Some(self_signed(&hostname)?),
+        // An administrator's choice the node keeps (T05.24), else a self-signed one.
+        None if have.is_empty() => Some(
+            match crate::service_certs::chosen_pair(context, "mail").await {
+                Some(pair) => pair,
+                None => self_signed(&hostname)?,
+            },
+        ),
         None => None,
     };
     if let Some((cert, key)) = wanted {

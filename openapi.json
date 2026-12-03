@@ -12529,6 +12529,244 @@
         ]
       }
     },
+    "/api/v1/admin/ssl/services": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "The certificates of a node's services.",
+        "operationId": "adminListServiceCertificates",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "The node.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The panel, mail and file servers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceCertificateList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ssl/services/{service}": {
+      "put": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Choose the certificate of one of a node's services.",
+        "operationId": "adminSetServiceCertificate",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "description": "`panel`, `mail` or `ftp`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChooseServiceCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Saved; the node gets it with the next round",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceCertificateChosen"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such service, node or domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_custom_certificate`: the domain has no uploaded certificate",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An unknown source, a bad name, or a certificate that is refused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Put a service back on its default certificate: the web server's own for the panel, a new\nself-signed one for the mail and file servers.",
+        "operationId": "adminResetServiceCertificate",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "description": "`panel`, `mail` or `ftp`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "The node.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Saved; the node gets it with the next round",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceCertificateChosen"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such service or node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The mail or file server has no name to make a certificate for",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/system-backup-schedule": {
       "get": {
         "tags": [
@@ -32919,6 +33157,56 @@
           "timeout"
         ]
       },
+      "ChooseServiceCertificate": {
+        "type": "object",
+        "description": "A choice for one service.",
+        "required": [
+          "node_id",
+          "source"
+        ],
+        "properties": {
+          "certificate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`custom`: the certificate, then the ones that vouch for it, as PEM."
+          },
+          "domain_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`domain`: the domain whose uploaded certificate is used."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name (the mail and file servers; their default is the mail server's name). For\n`custom`, the name the certificate must cover (default: its first name)."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node."
+          },
+          "private_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "password",
+            "description": "`custom`: its private key, an unprotected PKCS#8 PEM."
+          },
+          "source": {
+            "type": "string",
+            "description": "`automatic`, `custom`, `domain` or `self_signed`."
+          }
+        },
+        "additionalProperties": false
+      },
       "ClientConfig": {
         "type": "object",
         "description": "What a mail program needs to know.",
@@ -41804,6 +42092,178 @@
             "type": "string",
             "format": "uuid",
             "description": "The node."
+          }
+        }
+      },
+      "ServiceCertificateChosen": {
+        "type": "object",
+        "description": "The choice is saved.",
+        "required": [
+          "service",
+          "source",
+          "version"
+        ],
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name, when it has one."
+          },
+          "service": {
+            "type": "string",
+            "description": "The service."
+          },
+          "source": {
+            "type": "string",
+            "description": "What it will have: `automatic`, `custom` or `self_signed`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The choice's version; the list says when the node has it."
+          }
+        }
+      },
+      "ServiceCertificateInfo": {
+        "type": "object",
+        "description": "The certificate a service reported it has.",
+        "required": [
+          "issuer",
+          "not_before",
+          "not_after",
+          "names"
+        ],
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it is for."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Who issued it."
+          },
+          "key_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of its key (`p256`, `rsa2048`...)."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names it covers."
+          },
+          "not_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Valid until (Unix seconds)."
+          },
+          "not_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Valid from (Unix seconds)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it came from: `automatic`, `custom` or `self_signed`."
+          }
+        }
+      },
+      "ServiceCertificateList": {
+        "type": "object",
+        "description": "The services of a node.",
+        "required": [
+          "node_id",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceCertificateView"
+            },
+            "description": "`panel`, `mail`, `ftp`."
+          },
+          "mail_hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the node's mail server goes by, if it has one (the default name of an\nautomatic certificate for the mail and file servers)."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node."
+          }
+        }
+      },
+      "ServiceCertificateView": {
+        "type": "object",
+        "description": "One service of a node.",
+        "required": [
+          "service",
+          "state"
+        ],
+        "properties": {
+          "certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServiceCertificateInfo",
+                "description": "What the service has, as the node last reported it (none: not reported, or none)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the node refused the choice, or why it cannot put it in place yet."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name chosen for it."
+          },
+          "reported_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the node last reported (Unix seconds)."
+          },
+          "service": {
+            "type": "string",
+            "description": "`panel`, `mail` or `ftp`."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What an administrator chose: `automatic`, `custom` or `self_signed` (none: the default)."
+          },
+          "state": {
+            "type": "string",
+            "description": "`default` (nothing chosen), `pending` (the node does not have it yet), `applied` or\n`failed` (the node refused it; see `error`)."
           }
         }
       },
