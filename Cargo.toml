@@ -152,3 +152,12 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+# Line numbers only in debug builds: backtraces still point at the line, and the test programs
+# take several GB less (a full test run filled the build box's disk with full debug info).
+[profile.dev]
+debug = "line-tables-only"
+
+# Third-party crates without debug info at all.
+[profile.dev.package."*"]
+debug = false
