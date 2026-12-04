@@ -70,6 +70,10 @@ pub struct IpView {
     pub accounts: i64,
     /// The node had it on an interface when it last reported.
     pub on_interface: bool,
+    /// The panel puts it on its interface.
+    pub configured: bool,
+    /// Why the server could not put it there.
+    pub config_error: Option<String>,
 }
 
 impl From<node_ips::NodeIp> for IpView {
@@ -93,6 +97,8 @@ impl From<node_ips::NodeIp> for IpView {
             domains: r.domains,
             accounts: r.accounts,
             on_interface: r.on_interface,
+            configured: r.configured,
+            config_error: r.config_error,
         }
     }
 }
@@ -262,6 +268,11 @@ pub(crate) fn refused(r: node_ips::Refusal) -> AppError {
             "ip_not_usable",
             format!("{a} must be on, shared and not locked to be the main address."),
         ),
+        Refusal::NoInterface(a) => AppError::validation(vec![FieldError::new(
+            "configured",
+            "no_interface",
+            format!("The server has not reported which interface {a} is on."),
+        )]),
         Refusal::BadPrefix => AppError::validation(vec![FieldError::new(
             "prefix",
             "out_of_range",
@@ -287,6 +298,9 @@ pub struct UpdateIp {
     /// `true`: make it the main address of its family on its server.
     #[serde(default)]
     pub main: bool,
+    /// The panel puts it on its interface (`true`) or leaves the interface alone (`false`;
+    /// one the panel put there is taken off).
+    pub configured: Option<bool>,
 }
 
 /// Changes an address.
@@ -306,7 +320,7 @@ pub struct UpdateIp {
         (status = 403, description = "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such address", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "`ip_is_main`, `ip_in_use`, `ip_shared_by_accounts` or `ip_not_usable`", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "A field is not valid", body = ProblemDetails, content_type = "application/problem+json")
+        (status = 422, description = "A field is not valid (`configured`: the interface is not known)", body = ProblemDetails, content_type = "application/problem+json")
     )
 )]
 pub async fn update_ip(
@@ -344,6 +358,7 @@ pub async fn update_ip(
         enabled: req.enabled,
         note: req.note.as_deref().map(str::trim),
         make_main: req.main,
+        configured: req.configured,
     };
     let mut tx = state.db.begin().await.map_err(AppError::internal)?;
     let ip = node_ips::update(&mut tx, id, &changes)
@@ -436,4 +451,502 @@ pub async fn delete_ips(
     Ok(Json(DeletedIps {
         addresses: gone.into_iter().map(|ip| ip.address).collect(),
     }))
+}
+
+/// Most addresses one request adds.
+pub const MAX_ADD: usize = 256;
+
+/// IPv6 addresses made up inside a network.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GenerateIpv6 {
+    /// The network, `2001:db8:1::/64` (a prefix of 1 to 124 bits).
+    #[schema(example = "2001:db8:1::/64")]
+    pub network: String,
+    /// How many, 1 to 256.
+    pub count: u16,
+}
+
+/// Addresses to add to a server's list.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddIps {
+    /// Each one an address (`203.0.113.7`, `2001:db8::7`), an IPv4 range
+    /// (`203.0.113.10-203.0.113.20`) or a network (`203.0.113.0/28`: its usable addresses).
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// Also made-up IPv6 addresses inside a network.
+    pub generate_ipv6: Option<GenerateIpv6>,
+    /// The prefix of the IPv4 addresses (default: the network's, else 32).
+    pub prefix_v4: Option<u8>,
+    /// The prefix of the IPv6 addresses (default: the network's, else 128).
+    pub prefix_v6: Option<u8>,
+    /// `shared` (default) or `dedicated`.
+    pub kind: Option<String>,
+    /// On (default) or switched off.
+    pub enabled: Option<bool>,
+    /// A note for all of them.
+    pub note: Option<String>,
+    /// The interface (default: the one the server's main address of the family is on).
+    pub interface: Option<String>,
+    /// The panel also puts them on the interface (default: only listed; the provider must route
+    /// them to the server either way).
+    #[serde(default)]
+    pub configure: bool,
+}
+
+/// What adding did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AddedIps {
+    /// The addresses added.
+    pub added: Vec<IpView>,
+    /// Addresses the list had already (left as they were).
+    pub skipped: Vec<String>,
+}
+
+/// An address that may be listed: no loopback, link-local, multicast, broadcast or unspecified
+/// address.
+pub(crate) fn usable(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast())
+        }
+        std::net::IpAddr::V6(v6) => {
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unicast_link_local()
+                || v6.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
+/// Reads a network, `address/prefix`.
+fn network(text: &str) -> Option<(std::net::IpAddr, u8)> {
+    let (addr, len) = text.trim().split_once('/')?;
+    let addr: std::net::IpAddr = addr.parse().ok()?;
+    let len: u8 = len.parse().ok()?;
+    let max = if addr.is_ipv4() { 32 } else { 128 };
+    (len <= max).then_some((addr, len))
+}
+
+/// The addresses a request names, each with the prefix its entry implies (if any). `random`
+/// gives the host part of made-up IPv6 addresses.
+pub(crate) fn expand(
+    entries: &[String],
+    generate: Option<&GenerateIpv6>,
+    mut random: impl FnMut() -> u128,
+) -> Result<Vec<(std::net::IpAddr, Option<u8>)>, FieldError> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let bad =
+        |what: &str, why: &str| FieldError::new("addresses", "invalid", format!("{what}: {why}"));
+    let too_many = || {
+        FieldError::new(
+            "addresses",
+            "too_many",
+            format!("Add at most {MAX_ADD} addresses at a time."),
+        )
+    };
+    let mut out: Vec<(IpAddr, Option<u8>)> = Vec::new();
+    let push = |ip: IpAddr,
+                prefix: Option<u8>,
+                out: &mut Vec<(IpAddr, Option<u8>)>|
+     -> Result<(), FieldError> {
+        if !usable(&ip) {
+            return Err(bad(&ip.to_string(), "this kind of address cannot be used"));
+        }
+        if !out.iter().any(|(a, _)| *a == ip) {
+            if out.len() >= MAX_ADD {
+                return Err(too_many());
+            }
+            out.push((ip, prefix));
+        }
+        Ok(())
+    };
+    for entry in entries {
+        let e = entry.trim();
+        if e.is_empty() {
+            continue;
+        }
+        if e.len() > 100 {
+            return Err(bad("an entry", "too long"));
+        }
+        if let Some((first, last)) = e.split_once('-') {
+            let (Ok(a), Ok(b)) = (
+                first.trim().parse::<Ipv4Addr>(),
+                last.trim().parse::<Ipv4Addr>(),
+            ) else {
+                return Err(bad(e, "a range is two IPv4 addresses"));
+            };
+            let (a, b) = (u32::from(a), u32::from(b));
+            if b < a || b - a >= MAX_ADD as u32 {
+                return Err(bad(e, "the range is backwards or too long"));
+            }
+            for n in a..=b {
+                push(IpAddr::V4(Ipv4Addr::from(n)), None, &mut out)?;
+            }
+        } else if e.contains('/') {
+            let Some((addr, len)) = network(e) else {
+                return Err(bad(e, "not a network"));
+            };
+            match addr {
+                IpAddr::V4(v4) => {
+                    if len < 24 {
+                        return Err(bad(
+                            e,
+                            "use a network of at most 256 addresses (/24 or smaller)",
+                        ));
+                    }
+                    let size = 1u32 << (32 - len);
+                    let base = u32::from(v4) & !(size - 1);
+                    for n in base..base + size {
+                        // The network's own and its broadcast address are not usable hosts.
+                        if size > 2 && (n == base || n == base + size - 1) {
+                            continue;
+                        }
+                        push(IpAddr::V4(Ipv4Addr::from(n)), Some(len), &mut out)?;
+                    }
+                }
+                IpAddr::V6(v6) => {
+                    if len < 120 {
+                        return Err(bad(e, "use generate_ipv6 for a large IPv6 network"));
+                    }
+                    let size = 1u128 << (128 - len);
+                    let base = u128::from(v6) & !(size - 1);
+                    for n in base..base + size {
+                        if n == base {
+                            continue;
+                        }
+                        push(IpAddr::V6(Ipv6Addr::from(n)), Some(len), &mut out)?;
+                    }
+                }
+            }
+        } else {
+            let Ok(ip) = e.parse::<IpAddr>() else {
+                return Err(bad(e, "not an address"));
+            };
+            push(ip, None, &mut out)?;
+        }
+    }
+    if let Some(g) = generate {
+        let gen_bad = |why: &str| FieldError::new("generate_ipv6", "invalid", why.to_owned());
+        let Some((IpAddr::V6(v6), len)) = network(&g.network) else {
+            return Err(gen_bad("Give an IPv6 network such as 2001:db8:1::/64."));
+        };
+        if !(1..=124).contains(&len) {
+            return Err(gen_bad("The network needs a prefix of 1 to 124 bits."));
+        }
+        if g.count == 0 || usize::from(g.count) > MAX_ADD {
+            return Err(gen_bad("Make 1 to 256 addresses."));
+        }
+        let host_mask = u128::MAX >> len;
+        let base = u128::from(v6) & !host_mask;
+        let mut made = 0;
+        let mut tries = 0;
+        while made < g.count && tries < 10_000 {
+            tries += 1;
+            let host = random() & host_mask;
+            if host == 0 {
+                continue;
+            }
+            let ip = IpAddr::V6(Ipv6Addr::from(base | host));
+            let before = out.len();
+            push(ip, Some(len), &mut out)?;
+            if out.len() > before {
+                made += 1;
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(FieldError::new(
+            "addresses",
+            "required",
+            "Give at least one address.",
+        ));
+    }
+    Ok(out)
+}
+
+/// Adds addresses to a server's list, and with `configure` has the server put them on its
+/// interface.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/nodes/{id}/ips",
+    tag = "networking",
+    operation_id = "adminAddIps",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "The node"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = AddIps,
+    responses(
+        (status = 201, description = "Added", body = AddedIps),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such node", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "An address, prefix or interface is not valid", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn add_ips(
+    State(state): State<NodesState>,
+    RequireRecent(who, _): RequireRecent<NodesManage>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AddIps>,
+) -> Result<(StatusCode, Json<AddedIps>), AppError> {
+    match builtpanel_database::nodes::status_of(&state.db, id)
+        .await
+        .map_err(AppError::internal)?
+        .as_deref()
+    {
+        None | Some("revoked") => return Err(AppError::not_found("node")),
+        Some(_) => {}
+    }
+    if req.addresses.len() > MAX_ADD {
+        return Err(AppError::validation(vec![FieldError::new(
+            "addresses",
+            "too_many",
+            format!("Add at most {MAX_ADD} addresses at a time."),
+        )]));
+    }
+    let mut errors = Vec::new();
+    let kind = req.kind.clone().unwrap_or_else(|| "shared".to_owned());
+    if !["shared", "dedicated"].contains(&kind.as_str()) {
+        errors.push(FieldError::new(
+            "kind",
+            "invalid",
+            "Use shared or dedicated.",
+        ));
+    }
+    let note = req.note.as_deref().unwrap_or("").trim().to_owned();
+    if note.chars().count() > 500 || note.chars().any(char::is_control) {
+        errors.push(FieldError::new(
+            "note",
+            "invalid",
+            "Up to 500 characters on one line.",
+        ));
+    }
+    if req.prefix_v4.is_some_and(|p| !(1..=32).contains(&p)) {
+        errors.push(FieldError::new("prefix_v4", "out_of_range", "Use 1-32."));
+    }
+    if req.prefix_v6.is_some_and(|p| !(1..=128).contains(&p)) {
+        errors.push(FieldError::new("prefix_v6", "out_of_range", "Use 1-128."));
+    }
+    let wanted = match expand(&req.addresses, req.generate_ipv6.as_ref(), || {
+        let mut b = [0u8; 16];
+        let _ = getrandom::fill(&mut b);
+        u128::from_be_bytes(b)
+    }) {
+        Ok(w) => w,
+        Err(e) => {
+            errors.push(e);
+            Vec::new()
+        }
+    };
+    let known = node_ips::interfaces(&state.db, id)
+        .await
+        .map_err(AppError::internal)?;
+    if let Some(i) = &req.interface
+        && !known.contains(i)
+    {
+        errors.push(FieldError::new(
+            "interface",
+            "unknown",
+            "The server has not reported this interface.",
+        ));
+    }
+    let mut interface_of = std::collections::HashMap::new();
+    for family in [4, 6] {
+        let i = match &req.interface {
+            Some(i) => Some(i.clone()),
+            None => node_ips::main_interface(&state.db, id, family)
+                .await
+                .map_err(AppError::internal)?,
+        };
+        interface_of.insert(family, i);
+    }
+    if req.configure
+        && wanted
+            .iter()
+            .any(|(ip, _)| interface_of[&if ip.is_ipv4() { 4 } else { 6 }].is_none())
+    {
+        errors.push(FieldError::new(
+            "interface",
+            "required",
+            "Name the interface to put the addresses on.",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(AppError::validation(errors));
+    }
+    let items: Vec<node_ips::NewAddress<'_>> = wanted
+        .iter()
+        .map(|(ip, implied)| {
+            let family = if ip.is_ipv4() { 4 } else { 6 };
+            let prefix = if ip.is_ipv4() {
+                req.prefix_v4.or(*implied).unwrap_or(32)
+            } else {
+                req.prefix_v6.or(*implied).unwrap_or(128)
+            };
+            node_ips::NewAddress {
+                address: *ip,
+                prefix: i16::from(prefix),
+                interface: interface_of[&family].as_deref(),
+                kind: &kind,
+                enabled: req.enabled.unwrap_or(true),
+                note: &note,
+                configured: req.configure,
+            }
+        })
+        .collect();
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    let (added, skipped) = node_ips::add_manual(&mut tx, id, &items)
+        .await
+        .map_err(AppError::internal)?;
+    builtpanel_audit::insert(
+        &mut *tx,
+        &AuditEntry::new("networking.ips_added", Outcome::Success)
+            .actor(who.account_id())
+            .node(id)
+            .metadata(serde_json::json!({
+                "added": added.len(), "skipped": skipped.len(), "configure": req.configure,
+            })),
+    )
+    .await
+    .map_err(AppError::internal)?;
+    tx.commit().await.map_err(AppError::internal)?;
+    let rows = node_ips::list(
+        &state.db,
+        &node_ips::Filter {
+            node_id: Some(id),
+            q: None,
+        },
+    )
+    .await
+    .map_err(AppError::internal)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(AddedIps {
+            added: rows
+                .into_iter()
+                .filter(|r| added.contains(&r.id))
+                .map(IpView::from)
+                .collect(),
+            skipped,
+        }),
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn texts(v: &[(std::net::IpAddr, Option<u8>)]) -> Vec<String> {
+        v.iter()
+            .map(|(a, p)| format!("{a}{}", p.map(|p| format!("/{p}")).unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn entries_become_addresses() {
+        let e = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let got = expand(
+            &e(&["203.0.113.7", " 2001:db8::7 ", "203.0.113.7"]),
+            None,
+            || 0,
+        )
+        .unwrap();
+        assert_eq!(texts(&got), ["203.0.113.7", "2001:db8::7"]);
+        let got = expand(&e(&["203.0.113.10-203.0.113.12"]), None, || 0).unwrap();
+        assert_eq!(
+            texts(&got),
+            ["203.0.113.10", "203.0.113.11", "203.0.113.12"]
+        );
+        let got = expand(&e(&["203.0.113.0/30"]), None, || 0).unwrap();
+        assert_eq!(
+            texts(&got),
+            ["203.0.113.1/30", "203.0.113.2/30"],
+            "no network or broadcast"
+        );
+        let got = expand(&e(&["203.0.113.9/32"]), None, || 0).unwrap();
+        assert_eq!(texts(&got), ["203.0.113.9/32"]);
+        assert_eq!(
+            expand(&e(&["203.0.113.0/24"]), None, || 0).unwrap().len(),
+            254
+        );
+        let got = expand(&e(&["2001:db8::/126"]), None, || 0).unwrap();
+        assert_eq!(
+            texts(&got),
+            ["2001:db8::1/126", "2001:db8::2/126", "2001:db8::3/126"]
+        );
+    }
+
+    #[test]
+    fn bad_and_oversized_entries_are_refused() {
+        let e = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for bad in [
+            &["127.0.0.1"][..],
+            &["fe80::1"],
+            &["224.0.0.1"],
+            &["x"],
+            &["203.0.113.0/16"],
+            &["2001:db8::/64"],
+            &["203.0.113.9-203.0.113.1"],
+            &["203.0.110.0-203.0.113.255"],
+            &["203.0.113.0/33"],
+            &[""],
+        ] {
+            assert!(expand(&e(bad), None, || 0).is_err(), "{bad:?}");
+        }
+        let many: Vec<String> = (0..2).map(|i| format!("198.51.{i}.0/24")).collect();
+        assert_eq!(expand(&many, None, || 0).unwrap_err().code, "too_many");
+    }
+
+    #[test]
+    fn made_up_ipv6_addresses_stay_in_their_network() {
+        let mut n = 0u128;
+        let got = expand(
+            &[],
+            Some(&GenerateIpv6 {
+                network: "2001:db8:1:2::/64".into(),
+                count: 3,
+            }),
+            || {
+                n += 0x1_0000_0000_0000_0001;
+                n | (u128::MAX << 64)
+            },
+        )
+        .unwrap();
+        assert_eq!(got.len(), 3);
+        for (ip, prefix) in &got {
+            assert!(ip.to_string().starts_with("2001:db8:1:2:"), "{ip}");
+            assert_eq!(*prefix, Some(64));
+        }
+        assert!(
+            expand(
+                &[],
+                Some(&GenerateIpv6 {
+                    network: "203.0.113.0/24".into(),
+                    count: 3
+                }),
+                || 1
+            )
+            .is_err()
+        );
+        assert!(
+            expand(
+                &[],
+                Some(&GenerateIpv6 {
+                    network: "2001:db8::/64".into(),
+                    count: 0
+                }),
+                || 1
+            )
+            .is_err()
+        );
+    }
 }

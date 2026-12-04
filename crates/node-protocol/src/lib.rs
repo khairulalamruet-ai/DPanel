@@ -2796,6 +2796,14 @@ pub enum Operation {
     ReportServerHardware,
     /// The addresses of the server's network interfaces. Answered with [`Output::Addresses`].
     ReportAddresses,
+    /// Makes the addresses the panel puts on the server's interfaces these (the whole list each
+    /// time): new ones are added, ones the panel added before and no longer lists are taken off,
+    /// addresses that were there before the panel listed them are never taken off. Answered
+    /// with [`Output::PanelAddressesSet`].
+    SetPanelAddresses {
+        /// At most [`MAX_INTERFACE_ADDRESSES`].
+        items: Vec<InterfaceAddress>,
+    },
     /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
     /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
     TrustSshCa {
@@ -3508,6 +3516,7 @@ impl Operation {
         "report_server_stats",
         "report_server_hardware",
         "report_addresses",
+        "set_panel_addresses",
         "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
@@ -3672,6 +3681,7 @@ impl Operation {
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
             Self::ReportAddresses => "report_addresses",
+            Self::SetPanelAddresses { .. } => "set_panel_addresses",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
@@ -4280,6 +4290,11 @@ pub enum Output {
     Addresses {
         /// At most [`MAX_INTERFACE_ADDRESSES`].
         items: Vec<InterfaceAddress>,
+    },
+    /// Answer to [`Operation::SetPanelAddresses`].
+    PanelAddressesSet {
+        /// The addresses that could not be put on their interface.
+        failed: Vec<String>,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -5616,6 +5631,7 @@ mod tests {
             Operation::ReportServerStats,
             Operation::ReportServerHardware,
             Operation::ReportAddresses,
+            Operation::SetPanelAddresses { items: vec![] },
             Operation::TrustSshCa {
                 public_key: "ssh-ed25519 AAAA ca".into(),
             },
@@ -5663,7 +5679,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            119,
+            120,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

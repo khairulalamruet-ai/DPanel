@@ -574,3 +574,149 @@ async fn removing_addresses_needs_a_recent_password(pool: PgPool) {
         (StatusCode::FORBIDDEN, "reauth_required")
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn addresses_are_added_by_range_network_and_made_up_ipv6(pool: PgPool) {
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    detected(
+        &pool,
+        a,
+        &[("eth0", "203.0.113.7", 24), ("eth0", "2001:db8::7", 64)],
+    )
+    .await;
+    let url = format!("/api/v1/admin/nodes/{a}/ips");
+
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            &url,
+            Some(json!({
+                "addresses": ["203.0.113.7", "203.0.113.20-203.0.113.21", "198.51.100.0/30"],
+                "generate_ipv6": {"network": "2001:db8:5::/64", "count": 2},
+                "note": "from the provider",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["skipped"], json!(["203.0.113.7"]));
+    let added: Vec<&Value> = body["added"].as_array().unwrap().iter().collect();
+    assert_eq!(added.len(), 6, "{body}");
+    let find = |a: &str| added.iter().find(|i| i["address"] == a).copied().unwrap();
+    assert_eq!(
+        (
+            find("203.0.113.20")["prefix"].clone(),
+            find("203.0.113.20")["interface"].clone()
+        ),
+        (json!(32), json!("eth0"))
+    );
+    assert_eq!(find("198.51.100.1")["prefix"], 30);
+    assert_eq!(find("198.51.100.2")["origin"], "manual");
+    assert_eq!(find("198.51.100.2")["configured"], false);
+    assert_eq!(find("198.51.100.2")["note"], "from the provider");
+    let v6: Vec<&&Value> = added.iter().filter(|i| i["family"] == 6).collect();
+    assert_eq!(v6.len(), 2);
+    assert!(
+        v6.iter().all(
+            |i| i["address"].as_str().unwrap().starts_with("2001:db8:5:0:") && i["prefix"] == 64
+        )
+    );
+
+    // Bad input, an unknown interface, too many.
+    for (body, field) in [
+        (json!({"addresses": ["127.0.0.1"]}), "addresses"),
+        (
+            json!({"addresses": ["203.0.113.40"], "interface": "nosuch0"}),
+            "interface",
+        ),
+        (json!({"addresses": ["10.0.0.0/16"]}), "addresses"),
+        (json!({"addresses": []}), "addresses"),
+        (
+            json!({"addresses": ["203.0.113.40"], "prefix_v4": 40}),
+            "prefix_v4",
+        ),
+        (
+            json!({"generate_ipv6": {"network": "2001:db8::/64", "count": 300}}),
+            "generate_ipv6",
+        ),
+    ] {
+        let (status, got) = e.send(&root, "POST", &url, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} -> {got}");
+        assert!(got.to_string().contains(field), "{body} -> {got}");
+    }
+    let (status, _) = e
+        .send(
+            &root,
+            "POST",
+            &format!("/api/v1/admin/nodes/{}/ips", Uuid::now_v7()),
+            Some(json!({"addresses": ["203.0.113.40"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Put on the interface by the panel: listed as configured, and removable while it is there
+    // (the panel takes it off again).
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            &url,
+            Some(json!({"addresses": ["203.0.113.40"], "configure": true, "prefix_v4": 24})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = body["added"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(body["added"][0]["configured"], true);
+    let configured = node_ips::configured_of(&pool, a).await.unwrap();
+    assert_eq!(configured.len(), 1);
+    assert_eq!(
+        (
+            configured[0].interface.as_str(),
+            configured[0].address.as_str(),
+            configured[0].prefix
+        ),
+        ("eth0", "203.0.113.40", 24)
+    );
+    detected(
+        &pool,
+        a,
+        &[
+            ("eth0", "203.0.113.7", 24),
+            ("eth0", "2001:db8::7", 64),
+            ("eth0", "203.0.113.40", 24),
+        ],
+    )
+    .await;
+    let (status, body) = e
+        .send(&root, "DELETE", IPS, Some(json!({"ids": [id]})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(node_ips::configured_of(&pool, a).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn adding_addresses_needs_a_recent_password(pool: PgPool) {
+    let e = env(&pool, None, 0);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            &format!("/api/v1/admin/nodes/{a}/ips"),
+            Some(json!({"addresses": ["203.0.113.40"]})),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "reauth_required")
+    );
+}

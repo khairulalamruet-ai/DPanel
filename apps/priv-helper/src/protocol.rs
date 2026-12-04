@@ -229,6 +229,13 @@ pub enum Action {
         /// The CA's public key line (`ssh-ed25519 ...`).
         key: String,
     },
+    /// Makes the addresses the panel puts on the server's interfaces these (see
+    /// [`crate::addresses`]). Answered with `{"failed": [address, ...]}`.
+    SetAddresses {
+        /// Every address the panel wants on the server, at most
+        /// [`crate::addresses::MAX_ADDRESSES`].
+        items: Vec<crate::addresses::ManagedAddress>,
+    },
     /// Removes a tenant's two (empty) directories after its files were
     /// deleted. Never deletes any file: a non-empty directory is a failure.
     RemoveTenant {
@@ -271,6 +278,7 @@ impl Action {
             Self::WriteSshdConfig { .. } => "write_sshd_config",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::RemoveTenant { .. } => "remove_tenant",
+            Self::SetAddresses { .. } => "set_addresses",
         }
     }
 }

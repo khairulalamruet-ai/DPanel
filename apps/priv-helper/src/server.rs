@@ -249,6 +249,9 @@ fn execute(
     if let Action::ReadSsh = action {
         return crate::sshaccess::read_all(&config.server).map(Some);
     }
+    if let Action::SetAddresses { items } = action {
+        return crate::addresses::set(&config.server, items).map(Some);
+    }
     execute_one(action, config).map(|()| None)
 }
 
@@ -291,7 +294,7 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
         Action::SignalHost { pid, kill } => {
             crate::servertools::signal_host(&config.server, *pid, *kill)
         }
-        Action::ReadSsh | Action::ReadWebCertificate { .. } => Ok(()),
+        Action::ReadSsh | Action::ReadWebCertificate { .. } | Action::SetAddresses { .. } => Ok(()),
         Action::AddSshKey { key } => crate::sshaccess::add_key(&config.server, key),
         Action::RemoveSshKey { blob } => crate::sshaccess::remove_key(&config.server, blob),
         Action::SetSshSettings {

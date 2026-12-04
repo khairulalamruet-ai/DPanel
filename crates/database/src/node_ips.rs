@@ -45,6 +45,10 @@ pub struct NodeIp {
     pub accounts: i64,
     /// The node had it on an interface when it last reported.
     pub on_interface: bool,
+    /// The panel puts it on its interface (T20.03).
+    pub configured: bool,
+    /// Why the node could not put it there.
+    pub config_error: Option<String>,
 }
 
 /// Which addresses to list.
@@ -77,7 +81,8 @@ macro_rules! select {
         ) AS accounts,
         (i.last_seen_at IS NOT NULL AND i.last_seen_at >= (
              SELECT max(o.last_seen_at) FROM node_ips o WHERE o.node_id = i.node_id
-         ) - interval '5 minutes') AS on_interface
+         ) - interval '5 minutes') AS on_interface,
+        i.configured, i.config_error
      FROM node_ips i JOIN nodes n ON n.id = i.node_id"
     };
 }
@@ -254,6 +259,8 @@ pub struct Changes<'a> {
     pub note: Option<&'a str>,
     /// Make it the main address of its family (the old main one stops being it).
     pub make_main: bool,
+    /// The panel puts it on its interface.
+    pub configured: Option<bool>,
 }
 
 /// Why a change or a removal was refused.
@@ -278,6 +285,8 @@ pub enum Refusal {
     NotUsable(String),
     /// The prefix does not fit the family.
     BadPrefix,
+    /// The panel can only put an address on a known interface.
+    NoInterface(String),
 }
 
 /// Some of the domains served on an address (by its own choice, or as the node's main one).
@@ -334,6 +343,9 @@ pub async fn update(
     if changes.make_main && !ip.is_main && locked {
         return Ok(Err(Refusal::NotUsable(ip.address)));
     }
+    if changes.configured == Some(true) && ip.interface.is_none() {
+        return Ok(Err(Refusal::NoInterface(ip.address)));
+    }
     if !enabled && ip.enabled && ip.domains > 0 {
         let domains = domains_on(conn, &ip).await?;
         return Ok(Err(Refusal::InUse {
@@ -356,7 +368,8 @@ pub async fn update(
     }
     sqlx::query(
         "UPDATE node_ips SET prefix = coalesce($2, prefix), kind = $3, locked = $4, enabled = $5,
-             note = coalesce($6, note), is_main = $7
+             note = coalesce($6, note), is_main = $7, configured = coalesce($8, configured),
+             config_error = CASE WHEN $8 IS NULL THEN config_error ELSE NULL END
          WHERE id = $1",
     )
     .bind(id)
@@ -366,6 +379,7 @@ pub async fn update(
     .bind(enabled)
     .bind(changes.note)
     .bind(main)
+    .bind(changes.configured)
     .execute(&mut *conn)
     .await?;
     Ok(get_in(conn, id).await?.ok_or(Refusal::NotFound))
@@ -395,7 +409,8 @@ pub async fn delete_many(
                 domains,
             }));
         }
-        if ip.on_interface {
+        // One the panel put there itself is taken off the interface with it.
+        if ip.on_interface && !ip.configured {
             return Ok(Err(Refusal::OnInterface(ip.address)));
         }
         gone.push(ip);
@@ -405,4 +420,148 @@ pub async fn delete_many(
         .execute(&mut *conn)
         .await?;
     Ok(Ok(gone))
+}
+
+/// An address an administrator adds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAddress<'a> {
+    /// The address.
+    pub address: IpAddr,
+    /// The length of its prefix.
+    pub prefix: i16,
+    /// The interface it is (or will be) on.
+    pub interface: Option<&'a str>,
+    /// `shared` or `dedicated`.
+    pub kind: &'a str,
+    /// In use.
+    pub enabled: bool,
+    /// The note.
+    pub note: &'a str,
+    /// The panel puts it on the interface.
+    pub configured: bool,
+}
+
+/// Adds addresses to a node's list. Returns the ids of the ones added and the addresses that
+/// were already there (left as they are).
+///
+/// # Errors
+/// Database errors.
+pub async fn add_manual(
+    conn: &mut PgConnection,
+    node_id: Uuid,
+    items: &[NewAddress<'_>],
+) -> Result<(Vec<Uuid>, Vec<String>), sqlx::Error> {
+    let mut added = Vec::new();
+    let mut skipped = Vec::new();
+    for item in items {
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO node_ips (node_id, address, prefix, interface, kind, enabled, note, origin, configured)
+             VALUES ($1, $2::text::inet, $3, $4, $5, $6, $7, 'manual', $8)
+             ON CONFLICT (node_id, address) DO NOTHING
+             RETURNING id",
+        )
+        .bind(node_id)
+        .bind(item.address.to_string())
+        .bind(item.prefix)
+        .bind(item.interface)
+        .bind(item.kind)
+        .bind(item.enabled)
+        .bind(item.note)
+        .bind(item.configured)
+        .fetch_optional(&mut *conn)
+        .await?;
+        match id {
+            Some(id) => added.push(id),
+            None => skipped.push(item.address.to_string()),
+        }
+    }
+    Ok((added, skipped))
+}
+
+/// The interfaces a node reported addresses on.
+///
+/// # Errors
+/// Database errors.
+pub async fn interfaces(pool: &PgPool, node_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT interface FROM node_ips
+         WHERE node_id = $1 AND interface IS NOT NULL AND origin = 'detected'
+         ORDER BY interface",
+    )
+    .bind(node_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// The interface of the node's main address of a family.
+///
+/// # Errors
+/// Database errors.
+pub async fn main_interface(
+    pool: &PgPool,
+    node_id: Uuid,
+    family: i32,
+) -> Result<Option<String>, sqlx::Error> {
+    Ok(sqlx::query_scalar(
+        "SELECT interface FROM node_ips
+         WHERE node_id = $1 AND family(address) = $2 AND is_main",
+    )
+    .bind(node_id)
+    .bind(family)
+    .fetch_optional(pool)
+    .await?
+    .flatten())
+}
+
+/// An address the panel puts on an interface.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Configured {
+    /// The interface.
+    pub interface: String,
+    /// The address.
+    pub address: String,
+    /// The length of its prefix.
+    pub prefix: i16,
+}
+
+/// The addresses the panel puts on a node's interfaces, in a fixed order.
+///
+/// # Errors
+/// Database errors.
+pub async fn configured_of(pool: &PgPool, node_id: Uuid) -> Result<Vec<Configured>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT interface, host(address) AS address, prefix FROM node_ips
+         WHERE node_id = $1 AND configured AND interface IS NOT NULL
+         ORDER BY interface, family(address), address",
+    )
+    .bind(node_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Records how putting the panel's addresses on a node went: the ones in `failed` could not be
+/// put there; `error`: none of them could (the node could not do it at all).
+///
+/// # Errors
+/// Database errors.
+pub async fn record_configuration(
+    pool: &PgPool,
+    node_id: Uuid,
+    failed: &[String],
+    error: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let error = error.map(|e| e.chars().take(300).collect::<String>());
+    sqlx::query(
+        "UPDATE node_ips SET config_error = CASE
+             WHEN $3::text IS NOT NULL THEN $3
+             WHEN host(address) = ANY($2) THEN 'it could not be put on its interface'
+             ELSE NULL END
+         WHERE node_id = $1 AND configured",
+    )
+    .bind(node_id)
+    .bind(failed)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
 }

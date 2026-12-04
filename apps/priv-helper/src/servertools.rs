@@ -43,6 +43,8 @@ pub struct Env {
     pub root_keys: PathBuf,
     /// The web server's data directory (see [`crate::webcerts`]).
     pub caddy_data: PathBuf,
+    /// The list of addresses the panel put on interfaces (see [`crate::addresses`]).
+    pub addresses_state: PathBuf,
 }
 
 impl Default for Env {
@@ -57,6 +59,7 @@ impl Default for Env {
             ssh_dropin: "/etc/ssh/sshd_config.d/00-builtpanel.conf".into(),
             root_keys: "/root/.ssh/authorized_keys".into(),
             caddy_data: crate::webcerts::CADDY_DATA.into(),
+            addresses_state: "/var/lib/builtpanel-priv-helper/addresses.json".into(),
         }
     }
 }

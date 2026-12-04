@@ -157,6 +157,7 @@ fn main() -> ExitCode {
             "--ssh-dropin" => value().map(|v| server.ssh_dropin = v.into()),
             "--root-keys" => value().map(|v| server.root_keys = v.into()),
             "--caddy-data" => value().map(|v| server.caddy_data = v.into()),
+            "--addresses-state" => value().map(|v| server.addresses_state = v.into()),
             "--direct-server-tools" => {
                 server.direct = true;
                 Some(())
@@ -232,6 +233,17 @@ fn main() -> ExitCode {
         "listening on {} for uid {agent_uid}",
         config.socket.display()
     ));
+    // The addresses the panel put on the interfaces go back now and every few minutes: setting the
+    // network up again (or a restart) takes them away.
+    {
+        let server = config.server.clone();
+        std::thread::spawn(move || {
+            loop {
+                let _ = builtpanel_priv_helper::addresses::reapply(&server);
+                std::thread::sleep(std::time::Duration::from_secs(300));
+            }
+        });
+    }
     // Runs until systemd stops the process; a stale socket file is replaced at the next start.
     match serve(&listener, &config, &log, &AtomicBool::new(false)) {
         Ok(()) => ExitCode::SUCCESS,

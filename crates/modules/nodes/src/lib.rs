@@ -158,6 +158,10 @@ pub fn router() -> Router<NodesState> {
             axum::routing::patch(ips::update_ip),
         )
         .route(
+            "/api/v1/admin/nodes/{id}/ips",
+            axum::routing::post(ips::add_ips),
+        )
+        .route(
             "/api/v1/admin/nodes/{id}/ips/rescan",
             axum::routing::post(ips::rescan_ips),
         )
@@ -662,9 +666,9 @@ pub async fn revoke_node(
 /// OpenAPI fragment (full paths; merge into the root document).
 #[derive(OpenApi)]
 #[openapi(
-    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips),
+    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips, ips::add_ips),
     components(schemas(
-        ips::IpView, ips::IpList, ips::IpRescanPending, ips::UpdateIp, ips::DeleteIps, ips::DeletedIps,
+        ips::IpView, ips::IpList, ips::IpRescanPending, ips::UpdateIp, ips::DeleteIps, ips::DeletedIps, ips::AddIps, ips::AddedIps, ips::GenerateIpv6,
         CreateEnrollment, CreatedEnrollment, EnrollmentView, EnrollmentList, NodeView, NodeList, RevokedNode, operations::OperationView, operations::OperationList,
         enroll::EnrollRequest, enroll::EnrollResponse,
         server_migration::ProbeRequest, server_migration::ProbeView, server_migration::LoginRequest, server_migration::StartRequest,

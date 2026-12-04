@@ -190,7 +190,7 @@ impl Dispatcher {
                 _ = tick.tick() => { self.tick().await; }
                 _ = capabilities.tick() => { self.request_capabilities().await; }
                 _ = purges.tick() => { self.request_purges().await; }
-                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_service_certificates().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
+                _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_service_certificates().await; self.request_panel_addresses().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
                 _ = certificates.tick() => { self.request_certificates().await; self.request_service_reports().await; self.request_address_reports().await; self.request_db_sizes().await; }
                 _ = mail_reports.tick() => { self.request_mail_reports().await; }
                 _ = expiry.tick() => { self.announce_expiring().await; }
@@ -821,6 +821,70 @@ impl Dispatcher {
             }
         }
         asked
+    }
+
+    /// Sends each connected node the addresses the panel puts on its interfaces whenever they
+    /// changed (the key is made from the list, so a node is told once per list). Records why a
+    /// node could not do it. Returns how many nodes were told.
+    pub async fn request_panel_addresses(&self) -> usize {
+        let mut told = 0;
+        for node in self.gateway.connected_nodes() {
+            let rows = match builtpanel_database::node_ips::configured_of(self.ops.db(), node).await
+            {
+                Ok(rows) => rows,
+                Err(err) => {
+                    tracing::warn!(%node, error = %err, "could not read the panel's addresses");
+                    continue;
+                }
+            };
+            let items: Vec<builtpanel_node_protocol::InterfaceAddress> = rows
+                .iter()
+                .filter_map(|r| {
+                    Some(builtpanel_node_protocol::InterfaceAddress {
+                        interface: r.interface.clone(),
+                        address: r.address.parse().ok()?,
+                        prefix: u8::try_from(r.prefix).ok()?,
+                    })
+                })
+                .take(builtpanel_node_protocol::MAX_INTERFACE_ADDRESSES)
+                .collect();
+            let text = serde_json::to_string(&items).unwrap_or_default();
+            let mut request = builtpanel_operations::Request::new(
+                node,
+                builtpanel_node_protocol::Operation::SetPanelAddresses { items },
+                format!("paneladdrs:{:016x}", short_hash(&text)),
+            );
+            request.max_attempts = 3;
+            match self.ops.enqueue(&request).await {
+                Ok(builtpanel_operations::Enqueued::Created(_)) => told += 1,
+                Ok(builtpanel_operations::Enqueued::Existing(row))
+                    if row.status == builtpanel_operations::Status::Failed =>
+                {
+                    let message = row
+                        .error
+                        .as_ref()
+                        .and_then(|e| e.get("message"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("the node could not do it")
+                        .to_owned();
+                    if let Err(err) = builtpanel_database::node_ips::record_configuration(
+                        self.ops.db(),
+                        node,
+                        &[],
+                        Some(&message),
+                    )
+                    .await
+                    {
+                        tracing::warn!(%node, error = %err, "could not record the panel's addresses");
+                    }
+                }
+                Ok(builtpanel_operations::Enqueued::Existing(_)) => {}
+                Err(err) => {
+                    tracing::warn!(%node, error = %err, "could not send the panel's addresses");
+                }
+            }
+        }
+        told
     }
 
     async fn store_addresses(
@@ -2306,6 +2370,18 @@ impl Dispatcher {
                     &output
                 {
                     self.store_service_certificates(node_id, items).await;
+                }
+                if let Some(builtpanel_node_protocol::Output::PanelAddressesSet { failed }) =
+                    &output
+                    && let Err(err) = builtpanel_database::node_ips::record_configuration(
+                        self.ops.db(),
+                        node_id,
+                        failed,
+                        None,
+                    )
+                    .await
+                {
+                    tracing::warn!(%node_id, error = %err, "could not record the panel's addresses");
                 }
                 if let Some(builtpanel_node_protocol::Output::Addresses { items }) = &output {
                     self.store_addresses(node_id, items).await;

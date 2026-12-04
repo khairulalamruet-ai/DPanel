@@ -320,6 +320,10 @@ impl Registry {
                 let context = context.clone();
                 move |op| server::set_firewall_rules(context.clone(), op)
             });
+            registry.register("set_panel_addresses", {
+                let context = context.clone();
+                move |op| addresses::set_panel_addresses(context.clone(), op)
+            });
             registry.register("set_timezone", {
                 let context = context.clone();
                 move |op| server::set_timezone(context.clone(), op)

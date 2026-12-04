@@ -101,6 +101,55 @@ pub async fn report_addresses(op: Operation) -> Result<Output, AgentError> {
     Ok(Output::Addresses { items })
 }
 
+/// `set_panel_addresses`: checked here, and again by the helper, which does it.
+///
+/// # Errors
+/// A list that is too long or an address that is not acceptable (not retryable), or the
+/// helper failing.
+pub async fn set_panel_addresses(
+    context: std::sync::Arc<super::tenant::TenantContext>,
+    op: Operation,
+) -> Result<Output, AgentError> {
+    let Operation::SetPanelAddresses { items } = op else {
+        return Err(super::wrong_operation());
+    };
+    let items: Vec<builtpanel_priv_helper::addresses::ManagedAddress> = items
+        .into_iter()
+        .map(|a| builtpanel_priv_helper::addresses::ManagedAddress {
+            interface: a.interface,
+            address: a.address.to_string(),
+            prefix: a.prefix,
+        })
+        .collect();
+    if items.len() > builtpanel_priv_helper::addresses::MAX_ADDRESSES
+        || !items.iter().all(builtpanel_priv_helper::addresses::valid)
+    {
+        return Err(AgentError::new(
+            ErrorCode::InvalidArguments,
+            "an address cannot be put on an interface",
+        ));
+    }
+    let socket = context.helper_socket.clone();
+    let data = tokio::task::spawn_blocking(move || {
+        super::tenant::ask_helper_data(
+            &socket,
+            builtpanel_priv_helper::protocol::Action::SetAddresses { items },
+        )
+    })
+    .await
+    .map_err(|_| AgentError::new(ErrorCode::Internal, "the action was cancelled").retryable())??;
+    let failed = data
+        .as_ref()
+        .and_then(|d| d["failed"].as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Output::PanelAddressesSet { failed })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

@@ -5705,7 +5705,7 @@
             }
           },
           "422": {
-            "description": "A field is not valid",
+            "description": "A field is not valid (`configured`: the interface is not known)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8502,6 +8502,93 @@
           },
           "404": {
             "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/nodes/{id}/ips": {
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Adds addresses to a server's list, and with `configure` has the server put them on its\ninterface.",
+        "operationId": "adminAddIps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddIps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedIps"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An address, prefix or interface is not valid",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31281,6 +31368,81 @@
         },
         "additionalProperties": false
       },
+      "AddIps": {
+        "type": "object",
+        "description": "Addresses to add to a server's list.",
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each one an address (`203.0.113.7`, `2001:db8::7`), an IPv4 range\n(`203.0.113.10-203.0.113.20`) or a network (`203.0.113.0/28`: its usable addresses)."
+          },
+          "configure": {
+            "type": "boolean",
+            "description": "The panel also puts them on the interface (default: only listed; the provider must route\nthem to the server either way)."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "On (default) or switched off."
+          },
+          "generate_ipv6": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GenerateIpv6",
+                "description": "Also made-up IPv6 addresses inside a network."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interface": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The interface (default: the one the server's main address of the family is on)."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`shared` (default) or `dedicated`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A note for all of them."
+          },
+          "prefix_v4": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The prefix of the IPv4 addresses (default: the network's, else 32).",
+            "minimum": 0
+          },
+          "prefix_v6": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The prefix of the IPv6 addresses (default: the network's, else 128).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "AddRecord": {
         "type": "object",
         "description": "A record to add.",
@@ -31376,6 +31538,30 @@
           }
         },
         "additionalProperties": false
+      },
+      "AddedIps": {
+        "type": "object",
+        "description": "What adding did.",
+        "required": [
+          "added",
+          "skipped"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IpView"
+            },
+            "description": "The addresses added."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses the list had already (left as they were)."
+          }
+        }
       },
       "AdminAddDomain": {
         "type": "object",
@@ -36423,6 +36609,28 @@
           }
         }
       },
+      "GenerateIpv6": {
+        "type": "object",
+        "description": "IPv6 addresses made up inside a network.",
+        "required": [
+          "network",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many, 1 to 256.",
+            "minimum": 0
+          },
+          "network": {
+            "type": "string",
+            "description": "The network, `2001:db8:1::/64` (a prefix of 1 to 124 bits).",
+            "example": "2001:db8:1::/64"
+          }
+        },
+        "additionalProperties": false
+      },
       "GitDeployList": {
         "type": "object",
         "description": "The account's deploys.",
@@ -37436,7 +37644,8 @@
           "created_at",
           "domains",
           "accounts",
-          "on_interface"
+          "on_interface",
+          "configured"
         ],
         "properties": {
           "accounts": {
@@ -37448,6 +37657,17 @@
             "type": "string",
             "description": "The address.",
             "example": "203.0.113.7"
+          },
+          "config_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the server could not put it there."
+          },
+          "configured": {
+            "type": "boolean",
+            "description": "The panel puts it on its interface."
           },
           "created_at": {
             "type": "integer",
@@ -45629,6 +45849,13 @@
         "type": "object",
         "description": "Changes to an address; a field left out stays as it is.",
         "properties": {
+          "configured": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The panel puts it on its interface (`true`) or leaves the interface alone (`false`;\none the panel put there is taken off)."
+          },
           "enabled": {
             "type": [
               "boolean",

@@ -2972,3 +2972,84 @@ async fn the_addresses_a_node_reports_fill_its_ip_list_and_pick_a_public_main_on
     agent_stop.send(true).unwrap();
     agent.await.unwrap();
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn the_addresses_the_panel_puts_on_a_node_reach_it_once_per_list(pool: PgPool) {
+    use builtpanel_database::node_ips;
+    let p = plane(&pool).await;
+    let d = Dispatcher::new(p.ops.clone(), p.gateway.clone(), None, dispatch_settings());
+    let node = make_node(&p, &pool, "paneladdrs").await;
+    let (agent_stop, agent) = node.start_agent(p.addr);
+    wait_connected(&p, node.id).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let add = |address: &'static str| node_ips::NewAddress {
+        address: address.parse().unwrap(),
+        prefix: 24,
+        interface: Some("eth0"),
+        kind: "shared",
+        enabled: true,
+        note: "",
+        configured: true,
+    };
+    node_ips::add_manual(
+        &mut conn,
+        node.id,
+        &[add("203.0.113.40"), add("203.0.113.41")],
+    )
+    .await
+    .unwrap();
+    assert_eq!(d.request_panel_addresses().await, 1);
+    assert_eq!(
+        d.request_panel_addresses().await,
+        0,
+        "the same list is sent once"
+    );
+    let (id, payload): (Uuid, serde_json::Value) =
+        sqlx::query_as("SELECT id, payload FROM operations WHERE kind = 'set_panel_addresses'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(payload["items"][0]["address"], "203.0.113.40");
+    assert_eq!(payload["items"][1]["interface"], "eth0");
+    sqlx::query("UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    d.handle_result(NodeResult {
+        node_id: node.id,
+        result: OperationResult::success(
+            id,
+            Output::PanelAddressesSet {
+                failed: vec!["203.0.113.41".into()],
+            },
+        ),
+    })
+    .await;
+    let rows = node_ips::list(
+        &pool,
+        &node_ips::Filter {
+            node_id: Some(node.id),
+            q: None,
+        },
+    )
+    .await
+    .unwrap();
+    let error = |a: &str| {
+        rows.iter()
+            .find(|r| r.address == a)
+            .unwrap()
+            .config_error
+            .clone()
+    };
+    assert_eq!(error("203.0.113.40"), None);
+    assert!(error("203.0.113.41").is_some());
+    // A changed list goes again.
+    node_ips::add_manual(&mut conn, node.id, &[add("203.0.113.42")])
+        .await
+        .unwrap();
+    assert_eq!(d.request_panel_addresses().await, 1);
+    agent_stop.send(true).unwrap();
+    agent.await.unwrap();
+}
