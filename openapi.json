@@ -2572,6 +2572,317 @@
         ]
       }
     },
+    "/api/v1/admin/dns/zones": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Every zone, by name.",
+        "operationId": "adminListDnsZones",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Entries per page, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Entries to skip (default 0).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to find in the zone's name or the account's username.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only this sync state: `pending`, `active` or `error`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "description": "Only the zones of this hosting account.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of zones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.domains.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid paging or filter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Make the zone of a domain that has none.",
+        "operationId": "adminCreateDnsZone",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewZone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made; the sync puts it on the DNS server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneCreated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or template",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`zone_exists`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`no_zone_for_kind`: a subdomain's records live in its parent's zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Delete zones (the domains stay).",
+        "operationId": "adminDeleteDnsZones",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted; the DNS server forgets them at its next sync",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZonesDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No zones, or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/zones/resync": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Push zones to the DNS server again.",
+        "operationId": "adminResyncDnsZones",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZoneIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Marked; the sync pushes them within moments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZonesDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No zones, or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/domain-ips": {
       "get": {
         "tags": [
@@ -40869,6 +41180,29 @@
         },
         "additionalProperties": false
       },
+      "NewZone": {
+        "type": "object",
+        "description": "A zone to make.",
+        "required": [
+          "domain_id"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A main, addon or alias domain that has no zone."
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The template to start from (default: the default template)."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewsItem": {
         "type": "object",
         "description": "A published release (the News page).",
@@ -49221,6 +49555,158 @@
         },
         "additionalProperties": false
       },
+      "ZoneCreated": {
+        "type": "object",
+        "description": "The zone made.",
+        "required": [
+          "id",
+          "name",
+          "records"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The zone's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "records": {
+            "type": "integer",
+            "description": "How many records it got from the template.",
+            "minimum": 0
+          },
+          "template_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the template no longer renders (its rules changed), why the zone is empty."
+          }
+        }
+      },
+      "ZoneEntry": {
+        "type": "object",
+        "description": "One zone.",
+        "required": [
+          "id",
+          "name",
+          "domain_id",
+          "domain_kind",
+          "tenant_id",
+          "username",
+          "node_id",
+          "records",
+          "status",
+          "updated_at"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain it belongs to (its records are edited through it)."
+          },
+          "domain_kind": {
+            "type": "string",
+            "description": "`primary`, `addon` or `alias`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The zone's id."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the DNS server refused it last."
+          },
+          "min_ttl": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The lowest time to live among its records, in seconds (`null` for an empty zone)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The zone's name.",
+            "example": "example.com"
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node the account is on."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many records the zone has."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending` (not on the DNS server yet), `active` or `error`."
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The hosting account."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Last change (Unix seconds)."
+          },
+          "username": {
+            "type": "string",
+            "description": "Its system name."
+          }
+        }
+      },
+      "ZoneIds": {
+        "type": "object",
+        "description": "Zones to work on.",
+        "required": [
+          "zone_ids"
+        ],
+        "properties": {
+          "zone_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 500 zone ids."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ZoneList": {
+        "type": "object",
+        "description": "A page of zones.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZoneEntry"
+            },
+            "description": "The zones on this page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
+          }
+        }
+      },
       "ZoneView": {
         "type": "object",
         "description": "How far the zone has got on the DNS server.",
@@ -49245,6 +49731,22 @@
             "type": "string",
             "description": "`pending` (changes not on the server yet), `active` or `error`.",
             "example": "active"
+          }
+        }
+      },
+      "ZonesDone": {
+        "type": "object",
+        "description": "What happened to the zones named.",
+        "required": [
+          "zones"
+        ],
+        "properties": {
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the zones it was done to; ids that are not zones are left out."
           }
         }
       }

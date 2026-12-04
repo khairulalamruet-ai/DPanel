@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT host(public_ip) FROM nodes WHERE id = $1 AND public_ip IS NOT NULL",
+  "query": "SELECT EXISTS (SELECT 1 FROM dns_zones WHERE domain_id = $1) AS \"exists!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "host",
-        "type_info": "Text",
+        "name": "exists!",
+        "type_info": "Bool",
         "origin": "Expression"
       }
     ],
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "e7b6b92881b3de6ae033cae37a5a42df829aa23ce7615233828c10ca2b9e00da"
+  "hash": "4afa454917376848c71845ba32e866f954b308f27817ee26a03b6efbea23cdb1"
 }

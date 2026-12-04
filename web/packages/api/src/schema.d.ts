@@ -490,6 +490,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dns/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every zone, by name. */
+        get: operations["adminListDnsZones"];
+        put?: never;
+        /** Make the zone of a domain that has none. */
+        post: operations["adminCreateDnsZone"];
+        /** Delete zones (the domains stay). */
+        delete: operations["adminDeleteDnsZones"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/zones/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Push zones to the DNS server again. */
+        post: operations["adminResyncDnsZones"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/domain-ips": {
         parameters: {
             query?: never;
@@ -11092,6 +11128,19 @@ export interface components {
             /** @description The password; a strong one is made (and shown once) when it is left out. */
             password?: string | null;
         };
+        /** @description A zone to make. */
+        NewZone: {
+            /**
+             * Format: uuid
+             * @description A main, addon or alias domain that has no zone.
+             */
+            domain_id: string;
+            /**
+             * Format: uuid
+             * @description The template to start from (default: the default template).
+             */
+            template_id?: string | null;
+        };
         /** @description A published release (the News page). */
         NewsItem: {
             /** @description Whether it is the version this panel runs. */
@@ -15068,6 +15117,86 @@ export interface components {
             /** @description Such as `6.8.2`. */
             version?: string | null;
         };
+        /** @description The zone made. */
+        ZoneCreated: {
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description How many records it got from the template. */
+            records: number;
+            /** @description When the template no longer renders (its rules changed), why the zone is empty. */
+            template_error?: string | null;
+        };
+        /** @description One zone. */
+        ZoneEntry: {
+            /**
+             * Format: uuid
+             * @description The domain it belongs to (its records are edited through it).
+             */
+            domain_id: string;
+            /** @description `primary`, `addon` or `alias`. */
+            domain_kind: string;
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            id: string;
+            /** @description Why the DNS server refused it last. */
+            last_error?: string | null;
+            /**
+             * Format: int32
+             * @description The lowest time to live among its records, in seconds (`null` for an empty zone).
+             */
+            min_ttl?: number | null;
+            /**
+             * @description The zone's name.
+             * @example example.com
+             */
+            name: string;
+            /**
+             * Format: uuid
+             * @description The node the account is on.
+             */
+            node_id: string;
+            /**
+             * Format: int64
+             * @description How many records the zone has.
+             */
+            records: number;
+            /** @description `pending` (not on the DNS server yet), `active` or `error`. */
+            status: string;
+            /**
+             * Format: uuid
+             * @description The hosting account.
+             */
+            tenant_id: string;
+            /**
+             * Format: int64
+             * @description Last change (Unix seconds).
+             */
+            updated_at: number;
+            /** @description Its system name. */
+            username: string;
+        };
+        /** @description Zones to work on. */
+        ZoneIds: {
+            /** @description 1 to 500 zone ids. */
+            zone_ids: string[];
+        };
+        /** @description A page of zones. */
+        ZoneList: {
+            /** @description The zones on this page. */
+            items: components["schemas"]["ZoneEntry"][];
+            /**
+             * Format: int64
+             * @description How many match in all.
+             */
+            total: number;
+        };
         /** @description How far the zone has got on the DNS server. */
         ZoneView: {
             /** @description Why the last push was refused. */
@@ -15082,6 +15211,11 @@ export interface components {
              * @example active
              */
             status: string;
+        };
+        /** @description What happened to the zones named. */
+        ZonesDone: {
+            /** @description The names of the zones it was done to; ids that are not zones are left out. */
+            zones: string[];
         };
     };
     responses: never;
@@ -16849,6 +16983,208 @@ export interface operations {
             };
             /** @description `template_built_in` or `template_is_default` (make another one the default first) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListDnsZones: {
+        parameters: {
+            query?: {
+                /** @description Entries per page, 1..=200 (default 50). */
+                limit?: string;
+                /** @description Entries to skip (default 0). */
+                offset?: string;
+                /** @description Text to find in the zone's name or the account's username. */
+                q?: string;
+                /** @description Only this sync state: `pending`, `active` or `error`. */
+                status?: string;
+                /** @description Only the zones of this hosting account. */
+                tenant_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of zones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid paging or filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminCreateDnsZone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewZone"];
+            };
+        };
+        responses: {
+            /** @description Made; the sync puts it on the DNS server */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneCreated"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or template */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `zone_exists` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone_for_kind`: a subdomain's records live in its parent's zone */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteDnsZones: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneIds"];
+            };
+        };
+        responses: {
+            /** @description Deleted; the DNS server forgets them at its next sync */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZonesDone"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No zones, or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminResyncDnsZones: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneIds"];
+            };
+        };
+        responses: {
+            /** @description Marked; the sync pushes them within moments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZonesDone"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No zones, or more than 500 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

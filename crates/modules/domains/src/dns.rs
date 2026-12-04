@@ -103,34 +103,52 @@ pub(crate) async fn provision(
         }
         DomainKind::Primary | DomainKind::Addon | DomainKind::Alias => {
             let template = store::default_template(conn).await.map_err(internal)?;
-            let (records, error) = match template {
-                Some(t) => {
-                    let lines: Vec<DnsTemplateRecord> =
-                        t.records.into_iter().map(Into::into).collect();
-                    match render_dns_template(
-                        &lines,
-                        &DnsVariables {
-                            domain: fqdn.as_str().to_owned(),
-                            ipv4,
-                            ipv6,
-                        },
-                    ) {
-                        Ok(r) => (r, None),
-                        Err(e) => (Vec::new(), Some(e.to_string())),
-                    }
-                }
-                None => (Vec::new(), None),
-            };
-            let zone = store::create_zone(conn, domain.id, fqdn.as_str(), &records)
-                .await
-                .map_err(internal)?;
+            let (zone, records, error) =
+                zone_from_template(conn, domain.id, fqdn.as_str(), template, ipv4, ipv6).await?;
             Ok(serde_json::json!({
                 "zone": zone.name,
-                "records": records.len(),
+                "records": records,
                 "template_error": error,
             }))
         }
     }
+}
+
+/// Makes the zone of a main, addon or alias domain from `template` (none: an empty zone), with
+/// the domain's addresses filled in. Returns the zone, how many records it got and, for a
+/// template that no longer renders, why it is empty.
+///
+/// # Errors
+/// Database errors.
+pub(crate) async fn zone_from_template(
+    conn: &mut PgConnection,
+    domain_id: Uuid,
+    name: &str,
+    template: Option<Template>,
+    ipv4: Option<std::net::Ipv4Addr>,
+    ipv6: Option<std::net::Ipv6Addr>,
+) -> Result<(store::Zone, usize, Option<String>), AppError> {
+    let (records, error) = match template {
+        Some(t) => {
+            let lines: Vec<DnsTemplateRecord> = t.records.into_iter().map(Into::into).collect();
+            match render_dns_template(
+                &lines,
+                &DnsVariables {
+                    domain: name.to_owned(),
+                    ipv4,
+                    ipv6,
+                },
+            ) {
+                Ok(r) => (r, None),
+                Err(e) => (Vec::new(), Some(e.to_string())),
+            }
+        }
+        None => (Vec::new(), None),
+    };
+    let zone = store::create_zone(conn, domain_id, name, &records)
+        .await
+        .map_err(internal)?;
+    Ok((zone, records.len(), error))
 }
 
 /// Removes what [`provision`] put into a parent's zone for a subdomain.

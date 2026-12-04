@@ -30,6 +30,7 @@
 //! `blocked_domains`) are read on every add, so a change takes effect at once.
 
 pub mod dns;
+pub mod dns_admin;
 pub mod error_pages;
 pub mod nameservers;
 pub mod pagecache;
@@ -138,6 +139,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(ssl_admin::admin_router())
         .merge(ssl_services::admin_router())
         .merge(dns::admin_router())
+        .merge(dns_admin::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -1193,7 +1195,8 @@ pub async fn client_delete(
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
         ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
-        ssl_services::reset
+        ssl_services::reset, dns_admin::list, dns_admin::create, dns_admin::delete,
+        dns_admin::resync
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1212,7 +1215,9 @@ pub async fn client_delete(
         ssl_admin::SslLogEntry, ssl_admin::SslLogPending, ssl_admin::RevokeRequest,
         ssl_admin::RevokeReason, ssl_admin::Revoked, ssl_admin::RevokePending, ssl_services::ServiceCertificateInfo,
         ssl_services::ServiceCertificateView, ssl_services::ServiceCertificateList,
-        ssl_services::ChooseServiceCertificate, ssl_services::ServiceCertificateChosen
+        ssl_services::ChooseServiceCertificate, ssl_services::ServiceCertificateChosen,
+        dns_admin::ZoneEntry, dns_admin::ZoneList, dns_admin::ZoneIds, dns_admin::ZonesDone,
+        dns_admin::NewZone, dns_admin::ZoneCreated
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

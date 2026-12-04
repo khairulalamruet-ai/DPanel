@@ -892,3 +892,148 @@ pub async fn save_delegation(
     .await?;
     Ok(())
 }
+
+// ------------------------------------------------- every zone, for administrators (T21.01)
+
+/// What the zone list is narrowed to.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ZoneFilter<'a> {
+    /// Text in the zone's name or the account's username.
+    pub search: Option<&'a str>,
+    /// Only this sync state: `pending`, `active` or `error`.
+    pub status: Option<&'a str>,
+    /// Only the zones of this hosting account.
+    pub tenant_id: Option<Uuid>,
+}
+
+/// One zone in the administrators' list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneOverview {
+    /// Id.
+    pub id: Uuid,
+    /// The zone's name.
+    pub name: String,
+    /// The domain it belongs to.
+    pub domain_id: Uuid,
+    /// `primary`, `addon` or `alias`.
+    pub domain_kind: String,
+    /// The hosting account.
+    pub tenant_id: Uuid,
+    /// Its system name.
+    pub username: String,
+    /// The node the account is on.
+    pub node_id: Uuid,
+    /// How many records the zone has.
+    pub records: i64,
+    /// The lowest time to live of its records (seconds); `None` for an empty zone.
+    pub min_ttl: Option<i32>,
+    /// `pending`, `active` or `error`.
+    pub status: String,
+    /// Why the last push failed.
+    pub last_error: Option<String>,
+    /// Last change (Unix seconds).
+    pub updated_at: i64,
+}
+
+/// A page of every zone, by name, and how many match in all.
+///
+/// # Errors
+/// Database errors.
+pub async fn zone_overview(
+    pool: &PgPool,
+    filter: &ZoneFilter<'_>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<ZoneOverview>, i64), sqlx::Error> {
+    let pattern = filter.search.map(crate::domains::like_pattern);
+    let total = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!"
+           FROM dns_zones z
+           JOIN domains d ON d.id = z.domain_id
+           JOIN tenants t ON t.id = d.tenant_id
+           WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)
+             AND ($2::text IS NULL OR z.status = $2)
+             AND ($3::uuid IS NULL OR t.id = $3)"#,
+        pattern,
+        filter.status,
+        filter.tenant_id,
+    )
+    .fetch_one(pool)
+    .await?;
+    let items = sqlx::query_as!(
+        ZoneOverview,
+        r#"SELECT z.id, z.name, z.domain_id, d.kind AS domain_kind, t.id AS tenant_id,
+                  t.username, t.node_id,
+                  (SELECT count(*) FROM dns_records r WHERE r.zone_id = z.id) AS "records!",
+                  (SELECT min(r.ttl) FROM dns_records r WHERE r.zone_id = z.id) AS min_ttl,
+                  z.status, z.last_error,
+                  extract(epoch FROM z.updated_at)::bigint AS "updated_at!"
+           FROM dns_zones z
+           JOIN domains d ON d.id = z.domain_id
+           JOIN tenants t ON t.id = d.tenant_id
+           WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)
+             AND ($2::text IS NULL OR z.status = $2)
+             AND ($3::uuid IS NULL OR t.id = $3)
+           ORDER BY z.name, z.id
+           LIMIT $4 OFFSET $5"#,
+        pattern,
+        filter.status,
+        filter.tenant_id,
+        limit,
+        offset,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok((items, total))
+}
+
+/// Deletes zones (their records go with them; the trigger puts each name on the removal list
+/// for the DNS server). Returns the names of those that were there.
+///
+/// # Errors
+/// Database errors.
+pub async fn delete_zones(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "DELETE FROM dns_zones WHERE id = ANY($1) RETURNING name",
+        ids,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Marks zones as changed so the next sync pushes them again. Returns the names of those
+/// that were there.
+///
+/// # Errors
+/// Database errors.
+pub async fn mark_changed_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "UPDATE dns_zones SET status = 'pending', last_error = NULL
+         WHERE id = ANY($1) RETURNING name",
+        ids,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Whether a domain has a zone of its own.
+///
+/// # Errors
+/// Database errors.
+pub async fn domain_has_zone(
+    conn: &mut PgConnection,
+    domain_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM dns_zones WHERE domain_id = $1) AS "exists!""#,
+        domain_id,
+    )
+    .fetch_one(conn)
+    .await
+}

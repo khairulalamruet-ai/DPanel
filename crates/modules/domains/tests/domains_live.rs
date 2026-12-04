@@ -5595,3 +5595,270 @@ async fn administrators_revoke_a_certificate_and_hear_what_the_ca_said(pool: PgP
             .unwrap();
     assert_eq!(audited, 3);
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_list_add_resync_and_delete_every_zone(pool: PgPool) {
+    const ZONES: &str = "/api/v1/admin/dns/zones";
+    let e = env(&pool).await;
+    let (alice, alice_tenant) = client(&pool, "alice", 10_000).await;
+    let (bobby, _) = client(&pool, "bobby", 10_001).await;
+    let a = e.sign_in(alice).await;
+    let b = e.sign_in(bobby).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    sqlx::query("UPDATE nodes SET public_ip = '192.0.2.10'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+    let (_, sub) = e
+        .call(
+            Some(&a),
+            "POST",
+            CLIENT,
+            Some(
+                json!({"fqdn": "blog.example.com", "kind": "sub", "parent_domain_id": main["id"]}),
+            ),
+            true,
+        )
+        .await;
+    e.call(Some(&a), "POST", CLIENT, Some(domain("second.org")), true)
+        .await;
+    e.call(Some(&b), "POST", CLIENT, Some(domain("bobby.net")), true)
+        .await;
+    sqlx::query(
+        "UPDATE dns_zones SET status = 'error', last_error = 'refused' WHERE name = 'second.org'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Every zone, by name, with its account, records and state; subdomains have none.
+    let (status, all) = e.call(Some(&root), "GET", ZONES, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all["total"], 3);
+    let names = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&all), ["bobby.net", "example.com", "second.org"]);
+    let example = &all["items"][1];
+    assert_eq!(example["username"], "alice");
+    assert_eq!(example["domain_id"], main["id"]);
+    assert_eq!(
+        example["records"], 5,
+        "the template's four lines and blog's A record"
+    );
+    assert_eq!(example["min_ttl"], 3600);
+    assert_eq!(example["status"], "pending");
+
+    // Filters: text in the zone or the username, the state, one account.
+    let (_, found) = e
+        .call(Some(&root), "GET", &format!("{ZONES}?q=bobby"), None, false)
+        .await;
+    assert_eq!(names(&found), ["bobby.net"]);
+    let (_, failed) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?status=error"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(names(&failed), ["second.org"]);
+    assert_eq!(failed["items"][0]["last_error"], "refused");
+    let (_, mine) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?tenant_id={alice_tenant}&limit=1"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(
+        (mine["total"].as_i64(), names(&mine)),
+        (Some(2), vec!["example.com".to_owned()])
+    );
+    let (status, bad) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?status=gone&limit=0"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+
+    // Clients do not get in.
+    let (status, _) = e.call(Some(&a), "GET", ZONES, None, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Resync makes zones pending at once, also one the server refused.
+    let zone_id = |name: &str| {
+        let pool = pool.clone();
+        let name = name.to_owned();
+        async move {
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM dns_zones WHERE name = $1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let second = zone_id("second.org").await;
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{ZONES}/resync"),
+            Some(json!({"zone_ids": [second, Uuid::nil()]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["zones"], json!(["second.org"]));
+    let state: (String, Option<String>) =
+        sqlx::query_as("SELECT status, last_error FROM dns_zones WHERE id = $1")
+            .bind(second)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(state, ("pending".to_owned(), None));
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{ZONES}/resync"),
+            Some(json!({"zone_ids": []})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Deleting a zone keeps the domain and queues the name for the DNS server.
+    let example_zone = zone_id("example.com").await;
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            ZONES,
+            Some(json!({"zone_ids": [example_zone]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["zones"], json!(["example.com"]));
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM domains WHERE fqdn = 'example.com'),
+                (SELECT count(*) FROM dns_zone_removals WHERE name = 'example.com')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, (1, 1));
+
+    // Adding it back: from the default template, with the domain's address.
+    let (status, made) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"domain_id": main["id"]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["name"], "example.com");
+    assert_eq!(made["records"], 4);
+    assert!(
+        zone_lines(&pool, "example.com")
+            .await
+            .contains(&"@ A 192.0.2.10".to_owned())
+    );
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM dns_zone_removals WHERE name = 'example.com'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 0, "the server keeps the zone it has");
+
+    // Again: it has one now. A subdomain never gets one. Unknown domain or template: 404.
+    let (status, again) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"domain_id": main["id"]})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, code(&again)),
+        (StatusCode::CONFLICT, "zone_exists")
+    );
+    let (status, nested) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"domain_id": sub["id"]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{nested}");
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"domain_id": Uuid::nil()})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    e.call(
+        Some(&root),
+        "DELETE",
+        ZONES,
+        Some(json!({"zone_ids": [zone_id("example.com").await]})),
+        true,
+    )
+    .await;
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"domain_id": main["id"], "template_id": Uuid::nil()})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_logs WHERE action LIKE 'dns.zone%' ORDER BY at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        [
+            "dns.zones_resync",
+            "dns.zones_deleted",
+            "dns.zone_created",
+            "dns.zones_deleted"
+        ]
+    );
+}
