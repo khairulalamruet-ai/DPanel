@@ -31,6 +31,7 @@ pub mod git_deploys;
 pub mod images;
 pub mod imports;
 pub mod ip_blocks;
+pub mod ip_migration;
 pub mod license;
 pub mod mail;
 pub mod mail_imports;

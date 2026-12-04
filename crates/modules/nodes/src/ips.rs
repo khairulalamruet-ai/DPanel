@@ -1125,6 +1125,340 @@ pub async fn assign_ips(
     }))
 }
 
+/// One old address (or network) and its new one.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MigratePair {
+    /// An address, or a network such as `203.0.113.0/29`.
+    pub from: String,
+    /// The new address, or a network of the same size.
+    pub to: String,
+}
+
+/// Moving a server's addresses to new ones.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MigrateIps {
+    /// The server.
+    pub node_id: Uuid,
+    /// The old and new addresses.
+    pub pairs: Vec<MigratePair>,
+}
+
+/// What moving one address does.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlannedMove {
+    /// The address now.
+    pub from: String,
+    /// The address after.
+    pub to: String,
+    /// It is the server's main address of its family.
+    pub is_main: bool,
+    /// The server has reported the new address on an interface. When not, the move still goes
+    /// ahead (the provider may switch later), but sites on it stop answering until it does.
+    pub to_on_server: bool,
+    /// The new address was in the list already; that entry is merged into this one.
+    pub to_listed: bool,
+    /// Domains served on it.
+    pub domains: i64,
+    /// Their accounts (at most 50 names).
+    pub accounts: Vec<String>,
+    /// A and AAAA records that change.
+    pub records: i64,
+    /// TXT (SPF) records that change.
+    pub spf_records: i64,
+}
+
+/// What a migration does (preview) or did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IpMigration {
+    /// It was carried out (false for a preview).
+    pub applied: bool,
+    /// One entry per address.
+    pub moves: Vec<PlannedMove>,
+    /// DNS zones that change (they are pushed again).
+    pub zones: usize,
+}
+
+/// The address moves a request names. Entries from a network are marked: only those the server
+/// lists are moved.
+pub(crate) fn pairs_to_moves(
+    pairs: &[MigratePair],
+) -> Result<Vec<(builtpanel_database::ip_migration::Move, bool)>, FieldError> {
+    use builtpanel_database::ip_migration::{MAX_MOVES, Move};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let bad = |what: &str, why: &str| FieldError::new("pairs", "invalid", format!("{what}: {why}"));
+    let too_many = || {
+        FieldError::new(
+            "pairs",
+            "too_many",
+            format!("Move at most {MAX_MOVES} addresses at a time."),
+        )
+    };
+    let mut out = Vec::new();
+    for p in pairs {
+        let (from, to) = (p.from.trim(), p.to.trim());
+        if from.len() > 100 || to.len() > 100 {
+            return Err(bad("an entry", "too long"));
+        }
+        let what = format!("{from} -> {to}");
+        if from.contains('/') || to.contains('/') {
+            let (Some((a, la)), Some((b, lb))) = (network(from), network(to)) else {
+                return Err(bad(&what, "give two networks"));
+            };
+            if a.is_ipv4() != b.is_ipv4() || la != lb {
+                return Err(bad(
+                    &what,
+                    "the networks must be of one family and one size",
+                ));
+            }
+            match (a, b) {
+                (IpAddr::V4(a), IpAddr::V4(b)) => {
+                    if la < 24 {
+                        return Err(bad(&what, "use a network of at most 256 addresses"));
+                    }
+                    let size = 1u32 << (32 - la);
+                    let (ba, bb) = (u32::from(a) & !(size - 1), u32::from(b) & !(size - 1));
+                    for n in 0..size {
+                        if out.len() >= MAX_MOVES {
+                            return Err(too_many());
+                        }
+                        out.push((
+                            Move {
+                                from: IpAddr::V4(Ipv4Addr::from(ba + n)),
+                                to: IpAddr::V4(Ipv4Addr::from(bb + n)),
+                            },
+                            true,
+                        ));
+                    }
+                }
+                (IpAddr::V6(a), IpAddr::V6(b)) => {
+                    if la < 120 {
+                        return Err(bad(&what, "use a network of at most 256 addresses"));
+                    }
+                    let size = 1u128 << (128 - la);
+                    let (ba, bb) = (u128::from(a) & !(size - 1), u128::from(b) & !(size - 1));
+                    for n in 0..size {
+                        if out.len() >= MAX_MOVES {
+                            return Err(too_many());
+                        }
+                        out.push((
+                            Move {
+                                from: IpAddr::V6(Ipv6Addr::from(ba + n)),
+                                to: IpAddr::V6(Ipv6Addr::from(bb + n)),
+                            },
+                            true,
+                        ));
+                    }
+                }
+                _ => return Err(bad(&what, "the networks must be of one family")),
+            }
+        } else {
+            let (Ok(a), Ok(b)) = (from.parse::<IpAddr>(), to.parse::<IpAddr>()) else {
+                return Err(bad(&what, "give two addresses"));
+            };
+            if a.is_ipv4() != b.is_ipv4() {
+                return Err(bad(&what, "both addresses must be of one family"));
+            }
+            if out.len() >= MAX_MOVES {
+                return Err(too_many());
+            }
+            out.push((Move { from: a, to: b }, false));
+        }
+    }
+    if let Some((m, _)) = out.iter().find(|(m, _)| !usable(&m.to)) {
+        return Err(bad(
+            &m.to.to_string(),
+            "this kind of address cannot be used",
+        ));
+    }
+    if out.is_empty() {
+        return Err(FieldError::new(
+            "pairs",
+            "required",
+            "Give at least one address to move.",
+        ));
+    }
+    Ok(out)
+}
+
+/// Shared by the preview and the migration: runs it in a transaction, which is kept only when
+/// `commit` is set.
+async fn migrate(
+    state: &NodesState,
+    who: &builtpanel_rbac::Principal,
+    req: &MigrateIps,
+    commit: bool,
+) -> Result<IpMigration, AppError> {
+    use builtpanel_database::ip_migration::{self, Refusal};
+    match builtpanel_database::nodes::status_of(&state.db, req.node_id)
+        .await
+        .map_err(AppError::internal)?
+        .as_deref()
+    {
+        None | Some("revoked") => return Err(AppError::not_found("node")),
+        Some(_) => {}
+    }
+    if req.pairs.len() > ip_migration::MAX_MOVES {
+        return Err(AppError::validation(vec![FieldError::new(
+            "pairs",
+            "too_many",
+            format!(
+                "Move at most {} addresses at a time.",
+                ip_migration::MAX_MOVES
+            ),
+        )]));
+    }
+    let named = pairs_to_moves(&req.pairs).map_err(|e| AppError::validation(vec![e]))?;
+    let listed: std::collections::HashSet<std::net::IpAddr> = node_ips::list(
+        &state.db,
+        &node_ips::Filter {
+            node_id: Some(req.node_id),
+            q: None,
+        },
+    )
+    .await
+    .map_err(AppError::internal)?
+    .into_iter()
+    .filter_map(|r| r.address.parse().ok())
+    .collect();
+    let moves: Vec<ip_migration::Move> = named
+        .into_iter()
+        .filter(|(m, from_network)| !from_network || listed.contains(&m.from))
+        .map(|(m, _)| m)
+        .collect();
+    if moves.is_empty() {
+        return Err(AppError::validation(vec![FieldError::new(
+            "pairs",
+            "unknown_from",
+            "The server lists none of these addresses.",
+        )]));
+    }
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    let (planned, zones) = match ip_migration::apply(&mut tx, req.node_id, &moves)
+        .await
+        .map_err(AppError::internal)?
+    {
+        Ok(done) => done,
+        Err(Refusal::UnknownFrom(a)) => {
+            return Err(AppError::validation(vec![FieldError::new(
+                "pairs",
+                "unknown_from",
+                format!("{a} is not in this server's IP list."),
+            )]));
+        }
+        Err(Refusal::MixedFamilies(a)) => {
+            return Err(AppError::validation(vec![FieldError::new(
+                "pairs",
+                "invalid",
+                format!("{a}: both addresses must be of one family."),
+            )]));
+        }
+        Err(Refusal::Repeated(a)) => {
+            return Err(AppError::validation(vec![FieldError::new(
+                "pairs",
+                "repeated",
+                format!("{a} is named twice, or two addresses move to one."),
+            )]));
+        }
+        Err(Refusal::ToInUse(a)) => {
+            return Err(AppError::conflict(
+                "ip_in_use",
+                format!("{a} is listed already as a main address or serves domains."),
+            ));
+        }
+    };
+    if commit {
+        builtpanel_audit::insert(
+            &mut *tx,
+            &AuditEntry::new("networking.ips_migrated", Outcome::Success)
+                .actor(who.account_id())
+                .node(req.node_id)
+                .metadata(serde_json::json!({
+                    "map": planned
+                        .iter()
+                        .map(|p| [p.from.to_string(), p.to.to_string()])
+                        .collect::<Vec<_>>(),
+                    "zones": zones.len(),
+                })),
+        )
+        .await
+        .map_err(AppError::internal)?;
+        tx.commit().await.map_err(AppError::internal)?;
+    } else {
+        tx.rollback().await.map_err(AppError::internal)?;
+    }
+    Ok(IpMigration {
+        applied: commit,
+        moves: planned
+            .into_iter()
+            .map(|p| PlannedMove {
+                from: p.from.to_string(),
+                to: p.to.to_string(),
+                is_main: p.is_main,
+                to_on_server: p.to_on_server,
+                to_listed: p.to_listed,
+                domains: p.domains,
+                accounts: p.accounts,
+                records: p.records,
+                spf_records: p.spf_records,
+            })
+            .collect(),
+        zones: zones.len(),
+    })
+}
+
+/// What moving addresses would change: domains, accounts and records. Nothing is changed.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/ips/migrate/preview",
+    tag = "networking",
+    operation_id = "adminPreviewIpMigration",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = MigrateIps,
+    responses(
+        (status = 200, description = "What would change", body = IpMigration),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such node", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`ip_in_use`: a new address is a main address or serves domains already", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "A pair is not valid, names an unlisted address, or repeats one", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn preview_ip_migration(
+    State(state): State<NodesState>,
+    who: Require<NodesManage>,
+    Json(req): Json<MigrateIps>,
+) -> Result<Json<IpMigration>, AppError> {
+    migrate(&state, &who.0, &req, false).await.map(Json)
+}
+
+/// Moves a server to new addresses: its IP list, its own address, and every A, AAAA and SPF value
+/// of its domains' zones. All in one transaction; the audit log keeps the whole map.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/ips/migrate",
+    tag = "networking",
+    operation_id = "adminMigrateIps",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = MigrateIps,
+    responses(
+        (status = 200, description = "Done", body = IpMigration),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such node", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`ip_in_use`: a new address is a main address or serves domains already", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "A pair is not valid, names an unlisted address, or repeats one", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn migrate_ips(
+    State(state): State<NodesState>,
+    RequireRecent(who, _): RequireRecent<NodesManage>,
+    Json(req): Json<MigrateIps>,
+) -> Result<Json<IpMigration>, AppError> {
+    migrate(&state, &who, &req, true).await.map(Json)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1233,5 +1567,40 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn pairs_become_moves() {
+        let p = |from: &str, to: &str| MigratePair {
+            from: from.into(),
+            to: to.into(),
+        };
+        let got = pairs_to_moves(&[p("203.0.113.7", "198.51.100.7")]).unwrap();
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].1);
+        assert_eq!(got[0].0.to.to_string(), "198.51.100.7");
+        let got = pairs_to_moves(&[p("203.0.113.0/30", "198.51.100.4/30")]).unwrap();
+        let texts: Vec<String> = got
+            .iter()
+            .map(|(m, _)| format!("{}>{}", m.from, m.to))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "203.0.113.0>198.51.100.4",
+                "203.0.113.1>198.51.100.5",
+                "203.0.113.2>198.51.100.6",
+                "203.0.113.3>198.51.100.7"
+            ]
+        );
+        assert!(got.iter().all(|(_, n)| *n));
+        let got = pairs_to_moves(&[p("2001:db8::/126", "2001:db8:1::/126")]).unwrap();
+        assert_eq!(got.len(), 4);
+        assert!(pairs_to_moves(&[p("203.0.113.0/29", "198.51.100.0/30")]).is_err());
+        assert!(pairs_to_moves(&[p("203.0.113.0/23", "198.51.100.0/23")]).is_err());
+        assert!(pairs_to_moves(&[p("203.0.113.7", "2001:db8::1")]).is_err());
+        assert!(pairs_to_moves(&[p("203.0.113.7", "127.0.0.1")]).is_err());
+        assert!(pairs_to_moves(&[p("203.0.113.7", "nope")]).is_err());
+        assert!(pairs_to_moves(&[]).is_err());
     }
 }

@@ -5797,6 +5797,180 @@
         ]
       }
     },
+    "/api/v1/admin/ips/migrate": {
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Moves a server to new addresses: its IP list, its own address, and every A, AAAA and SPF value\nof its domains' zones. All in one transaction; the audit log keeps the whole map.",
+        "operationId": "adminMigrateIps",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrateIps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpMigration"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ip_in_use`: a new address is a main address or serves domains already",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A pair is not valid, names an unlisted address, or repeats one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ips/migrate/preview": {
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "What moving addresses would change: domains, accounts and records. Nothing is changed.",
+        "operationId": "adminPreviewIpMigration",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrateIps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What would change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpMigration"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ip_in_use`: a new address is a main address or serves domains already",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A pair is not valid, names an unlisted address, or repeats one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/ips/{id}": {
       "patch": {
         "tags": [
@@ -37981,6 +38155,33 @@
           }
         }
       },
+      "IpMigration": {
+        "type": "object",
+        "description": "What a migration does (preview) or did.",
+        "required": [
+          "applied",
+          "moves",
+          "zones"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "It was carried out (false for a preview)."
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedMove"
+            },
+            "description": "One entry per address."
+          },
+          "zones": {
+            "type": "integer",
+            "description": "DNS zones that change (they are pushed again).",
+            "minimum": 0
+          }
+        }
+      },
       "IpRescanPending": {
         "type": "object",
         "description": "The node is slow: the scan goes on.",
@@ -39055,6 +39256,48 @@
             "description": "TOTP is enabled (enrolment confirmed)."
           }
         }
+      },
+      "MigrateIps": {
+        "type": "object",
+        "description": "Moving a server's addresses to new ones.",
+        "required": [
+          "node_id",
+          "pairs"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The server."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MigratePair"
+            },
+            "description": "The old and new addresses."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MigratePair": {
+        "type": "object",
+        "description": "One old address (or network) and its new one.",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "An address, or a network such as `203.0.113.0/29`."
+          },
+          "to": {
+            "type": "string",
+            "description": "The new address, or a network of the same size."
+          }
+        },
+        "additionalProperties": false
       },
       "MigrationTransferView": {
         "type": "object",
@@ -40965,6 +41208,65 @@
             "type": "integer",
             "format": "int64",
             "description": "Accounts on this plan."
+          }
+        }
+      },
+      "PlannedMove": {
+        "type": "object",
+        "description": "What moving one address does.",
+        "required": [
+          "from",
+          "to",
+          "is_main",
+          "to_on_server",
+          "to_listed",
+          "domains",
+          "accounts",
+          "records",
+          "spf_records"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Their accounts (at most 50 names)."
+          },
+          "domains": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Domains served on it."
+          },
+          "from": {
+            "type": "string",
+            "description": "The address now."
+          },
+          "is_main": {
+            "type": "boolean",
+            "description": "It is the server's main address of its family."
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A and AAAA records that change."
+          },
+          "spf_records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "TXT (SPF) records that change."
+          },
+          "to": {
+            "type": "string",
+            "description": "The address after."
+          },
+          "to_listed": {
+            "type": "boolean",
+            "description": "The new address was in the list already; that entry is merged into this one."
+          },
+          "to_on_server": {
+            "type": "boolean",
+            "description": "The server has reported the new address on an interface. When not, the move still goes\nahead (the provider may switch later), but sites on it stop answering until it does."
           }
         }
       },

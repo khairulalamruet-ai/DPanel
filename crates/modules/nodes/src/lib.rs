@@ -162,6 +162,14 @@ pub fn router() -> Router<NodesState> {
             get(ips::list_domain_ips).put(ips::assign_ips),
         )
         .route(
+            "/api/v1/admin/ips/migrate/preview",
+            axum::routing::post(ips::preview_ip_migration),
+        )
+        .route(
+            "/api/v1/admin/ips/migrate",
+            axum::routing::post(ips::migrate_ips),
+        )
+        .route(
             "/api/v1/admin/nodes/{id}/ips",
             axum::routing::post(ips::add_ips),
         )
@@ -670,10 +678,11 @@ pub async fn revoke_node(
 /// OpenAPI fragment (full paths; merge into the root document).
 #[derive(OpenApi)]
 #[openapi(
-    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips, ips::add_ips, ips::list_domain_ips, ips::assign_ips),
+    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips, ips::add_ips, ips::list_domain_ips, ips::assign_ips, ips::preview_ip_migration, ips::migrate_ips),
     components(schemas(
         ips::IpView, ips::IpList, ips::IpRescanPending, ips::UpdateIp, ips::DeleteIps, ips::DeletedIps, ips::AddIps, ips::AddedIps, ips::GenerateIpv6,
         ips::DomainIpView, ips::DomainIpList, ips::AssignIps, ips::DomainIpChange, ips::AssignedIps,
+        ips::MigratePair, ips::MigrateIps, ips::PlannedMove, ips::IpMigration,
         CreateEnrollment, CreatedEnrollment, EnrollmentView, EnrollmentList, NodeView, NodeList, RevokedNode, operations::OperationView, operations::OperationList,
         enroll::EnrollRequest, enroll::EnrollResponse,
         server_migration::ProbeRequest, server_migration::ProbeView, server_migration::LoginRequest, server_migration::StartRequest,

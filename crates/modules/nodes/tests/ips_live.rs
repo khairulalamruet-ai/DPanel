@@ -928,3 +928,250 @@ async fn a_domain_moves_to_another_address_with_its_subdomains_and_zone(pool: Pg
     let actions: Vec<String> = audit(&pool).await.into_iter().map(|(a, _)| a).collect();
     assert!(actions.contains(&"networking.domain_ip_changed".to_owned()));
 }
+
+async fn records_of(pool: &PgPool, zone: Uuid) -> Vec<(String, String, String)> {
+    sqlx::query_as(
+        "SELECT name, rtype, content FROM dns_records WHERE zone_id = $1 ORDER BY name, rtype, content",
+    )
+    .bind(zone)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+fn r(n: &str, t: &str, c: &str) -> (String, String, String) {
+    (n.to_owned(), t.to_owned(), c.to_owned())
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_server_moves_to_new_addresses_with_its_zones_and_spf(pool: PgPool) {
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    sqlx::query("UPDATE nodes SET public_ip = '203.0.113.7' WHERE id = $1")
+        .bind(a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    detected(
+        &pool,
+        a,
+        &[
+            ("eth0", "203.0.113.7", 24),
+            ("eth0", "203.0.113.8", 24),
+            ("eth0", "2001:db8::7", 64),
+            // The provider's new address is on the interface already.
+            ("eth1", "198.51.100.7", 25),
+        ],
+    )
+    .await;
+    let alice = site(&pool, a, "alice", 20001, "alice.com").await;
+    let bob = site(&pool, a, "bob", 20002, "bob.com").await;
+    let carol = site(&pool, a, "carol", 20003, "carol.com").await;
+    let spf = "\"v=spf1 a mx ip4:203.0.113.7 ip4:203.0.113.70 ip4:203.0.113.7/32 ~all\"";
+    let za = zone(
+        &pool,
+        alice,
+        "alice.com",
+        &[
+            ("@", "A", "203.0.113.7"),
+            ("www", "A", "203.0.113.7"),
+            ("@", "AAAA", "2001:db8::7"),
+            ("ext", "A", "192.0.2.50"),
+            ("@", "TXT", spf),
+            ("note", "TXT", "\"see 203.0.113.7\""),
+        ],
+    )
+    .await;
+    let zb = zone(
+        &pool,
+        bob,
+        "bob.com",
+        &[
+            ("@", "A", "203.0.113.7"),
+            // Both addresses at one name: the moved one would repeat the other.
+            ("www", "A", "203.0.113.7"),
+            ("www", "A", "198.51.100.7"),
+        ],
+    )
+    .await;
+    let zc = zone(&pool, carol, "carol.com", &[("@", "A", "203.0.113.8")]).await;
+    let body = json!({
+        "node_id": a,
+        "pairs": [{"from": "203.0.113.7", "to": "198.51.100.7"}],
+    });
+
+    // The preview says what will change and changes nothing.
+    let (status, preview) = e
+        .send(
+            &root,
+            "POST",
+            "/api/v1/admin/ips/migrate/preview",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["applied"], false);
+    let m = &preview["moves"][0];
+    assert_eq!(
+        (&m["from"], &m["to"], &m["is_main"]),
+        (&json!("203.0.113.7"), &json!("198.51.100.7"), &json!(true))
+    );
+    assert_eq!(
+        (&m["to_on_server"], &m["to_listed"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(m["domains"], 3, "every domain is on the main address");
+    assert_eq!(m["accounts"], json!(["alice", "bob", "carol"]));
+    assert_eq!(m["records"], 4);
+    assert_eq!(m["spf_records"], 1);
+    assert_eq!(preview["zones"], 2);
+    assert_eq!(records_of(&pool, za).await[0], r("@", "A", "203.0.113.7"));
+    let (moved, _) = ip_id(&e, &root, "203.0.113.7").await;
+
+    // The migration does the same.
+    let (status, done) = e
+        .send(
+            &root,
+            "POST",
+            "/api/v1/admin/ips/migrate",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["applied"], true);
+    assert_eq!(done["moves"], preview["moves"], "the preview was the truth");
+    assert_eq!(done["zones"], preview["zones"]);
+    assert_eq!(
+        records_of(&pool, za).await,
+        [
+            r("@", "A", "198.51.100.7"),
+            r("@", "AAAA", "2001:db8::7"),
+            r(
+                "@",
+                "TXT",
+                "\"v=spf1 a mx ip4:198.51.100.7 ip4:203.0.113.70 ip4:198.51.100.7/32 ~all\""
+            ),
+            r("ext", "A", "192.0.2.50"),
+            r("note", "TXT", "\"see 203.0.113.7\""),
+            r("www", "A", "198.51.100.7"),
+        ]
+    );
+    assert_eq!(
+        records_of(&pool, zb).await,
+        [r("@", "A", "198.51.100.7"), r("www", "A", "198.51.100.7")]
+    );
+    assert_eq!(records_of(&pool, zc).await, [r("@", "A", "203.0.113.8")]);
+    let statuses: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, status FROM dns_zones ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        statuses,
+        [
+            ("alice.com".to_owned(), "pending".to_owned()),
+            ("bob.com".to_owned(), "pending".to_owned()),
+            ("carol.com".to_owned(), "active".to_owned()),
+        ]
+    );
+    // The list entry keeps its id and main flag and takes the detected entry's interface.
+    let (id, item) = ip_id(&e, &root, "198.51.100.7").await;
+    assert_eq!(id, moved);
+    assert_eq!(item["is_main"], true);
+    assert_eq!(item["interface"], "eth1");
+    assert_eq!(item["prefix"], 25);
+    let (_, list) = e
+        .send(&root, "GET", &format!("{IPS}?node_id={a}"), None)
+        .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+    let public: String = sqlx::query_scalar("SELECT host(public_ip) FROM nodes WHERE id = $1")
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(public, "198.51.100.7");
+    let log = audit(&pool).await;
+    let (action, meta) = log.last().unwrap();
+    assert_eq!(action, "networking.ips_migrated");
+    assert_eq!(meta["map"], json!([["203.0.113.7", "198.51.100.7"]]));
+
+    // Two addresses swap places.
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            "/api/v1/admin/ips/migrate",
+            Some(json!({"node_id": a, "pairs": [
+                {"from": "198.51.100.7", "to": "203.0.113.8"},
+                {"from": "203.0.113.8", "to": "198.51.100.7"},
+            ]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        records_of(&pool, zb).await,
+        [r("@", "A", "203.0.113.8"), r("www", "A", "203.0.113.8")]
+    );
+    assert_eq!(records_of(&pool, zc).await, [r("@", "A", "198.51.100.7")]);
+    let (_, item) = ip_id(&e, &root, "203.0.113.8").await;
+    assert_eq!(item["is_main"], true);
+
+    // Refusals: an unlisted address, a new address that serves domains, mixed families, a
+    // network of another size.
+    let try_ = |pairs: Value| {
+        e.send(
+            &root,
+            "POST",
+            "/api/v1/admin/ips/migrate/preview",
+            Some(json!({"node_id": a, "pairs": pairs})),
+        )
+    };
+    let (status, body) = try_(json!([{"from": "192.0.2.99", "to": "192.0.2.100"}])).await;
+    assert_eq!(
+        (status, body["errors"][0]["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("unknown_from")),
+        "{body}"
+    );
+    let (status, body) = try_(json!([{"from": "2001:db8::7", "to": "203.0.113.8"}])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = try_(json!([{"from": "203.0.113.0/30", "to": "192.0.2.0/29"}])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = try_(json!([{"from": "198.51.100.7", "to": "203.0.113.8"}])).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "ip_in_use"),
+        "{body}"
+    );
+    // A network moves only the addresses the server lists.
+    let (status, body) = try_(json!([{"from": "198.51.100.4/30", "to": "192.0.2.4/30"}])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["moves"].as_array().unwrap().len(), 1);
+    assert_eq!(body["moves"][0]["to"], "192.0.2.7");
+    assert_eq!(body["moves"][0]["to_on_server"], false);
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn migrating_addresses_needs_a_recent_password(pool: PgPool) {
+    let e = env(&pool, None, 0);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            "/api/v1/admin/ips/migrate",
+            Some(json!({"node_id": a, "pairs": [{"from": "203.0.113.7", "to": "198.51.100.7"}]})),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "reauth_required")
+    );
+}
