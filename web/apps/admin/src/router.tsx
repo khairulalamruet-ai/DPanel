@@ -28,6 +28,7 @@ import {
   ClientDashboardPage,
   ClientDomainsPage,
   AdminSslPage,
+  NetworkingPage,
   PhpManagementPage,
   ServicesPage,
   ClientDatabasesPage,
@@ -319,6 +320,13 @@ const sslRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/ssl",
   component: AdminSslPage,
+});
+
+// Networking: IP list, domain IPs, IP migration, host name and resolvers (T20.08)
+const networkingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/networking",
+  component: NetworkingPage,
 });
 
 // 21. VHost Template Management route (T06.07)
@@ -815,6 +823,7 @@ const routeTree = rootRoute.addChildren([
   dnsRoute,
   adminDnsClusterRoute,
   sslRoute,
+  networkingRoute,
   vhostRoute,
   phpRoute,
   servicesRoute,

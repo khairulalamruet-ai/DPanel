@@ -191,6 +191,14 @@ export const registeredFrontendModules: FrontendModule[] = [
         order: 22,
         permission: "admin.nodes.read",
       },
+      {
+        id: "networking",
+        labelKey: "networking.nav",
+        icon: <Network className="h-4 w-4" />,
+        href: "/networking",
+        order: 23,
+        permission: "admin.nodes.read",
+      },
     ],
   },
   {

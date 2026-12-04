@@ -4196,5 +4196,109 @@
       "title": "Confirm your password",
       "description": "This change needs your password again."
     }
+  },
+  "networking": {
+    "nav": "Networking",
+    "title": "Networking",
+    "subtitle": "The server's IP addresses, which address each domain is served on, moving to new addresses, the host name and the resolvers.",
+    "tab": {
+      "ips": "IP addresses",
+      "domains": "Domain IPs",
+      "migrate": "IP migration",
+      "server": "Host name and resolvers"
+    },
+    "kind": {
+      "shared": "Shared",
+      "dedicated": "Dedicated"
+    },
+    "pending": "The server has not answered yet; the change goes on there.",
+    "sudo": {
+      "title": "Confirm your password",
+      "description": "Changing the server's network needs your password again."
+    },
+    "ips": {
+      "search": "Search addresses",
+      "rescan": "Scan again",
+      "add": "Add addresses",
+      "delete": "Remove ({{count}})",
+      "deleted": "{{count}} address(es) removed",
+      "empty": "No addresses listed for this server.",
+      "address": "Address",
+      "interface": "Interface",
+      "kind": "Kind",
+      "usage": "Used by",
+      "state": "State",
+      "usageCount": "{{domains}} domains, {{accounts}} accounts",
+      "main": "Main",
+      "off": "Off",
+      "locked": "Locked",
+      "onInterface": "On the interface",
+      "notSeen": "Not seen on the server",
+      "makeMain": "Make main",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "switchOff": "Switch off",
+      "switchOn": "Switch on",
+      "makeDedicated": "Make dedicated",
+      "makeShared": "Make shared",
+      "addTitle": "Add addresses",
+      "addHelp": "One a line: an address, a range (first-last) or an IPv4 network such as /28. At most 256 at a time.",
+      "addresses": "Addresses",
+      "generateNetwork": "Or make up IPv6 addresses in this network",
+      "generateCount": "How many",
+      "note": "Note",
+      "configure": "Also put them on the server's interface",
+      "configureHelp": "Otherwise they are only listed. Your provider must route them to this server either way.",
+      "addedTitle": "Addresses added",
+      "added": "{{count}} added, {{skipped}} were listed already."
+    },
+    "domains": {
+      "search": "Search domains or accounts",
+      "keep": "Unchanged",
+      "mainAddress": "The server's main address",
+      "assign": "Apply to {{count}} domain(s)",
+      "assigned": "{{count}} domain(s) moved; their DNS records follow.",
+      "help": "Subdomains follow their parent domain. A dedicated address serves one account only.",
+      "empty": "No domains on this server.",
+      "all": "All on this page",
+      "domain": "Domain",
+      "account": "Account",
+      "followsParent": "follows its parent",
+      "main": "main",
+      "previous": "Previous"
+    },
+    "migrate": {
+      "help": "One move a line: the old address and the new one (or two networks of the same size). The preview shows what changes; nothing changes until you apply it.",
+      "preview": "Preview",
+      "apply": "Move to the new addresses",
+      "done": "{{count}} address(es) moved, {{zones}} DNS zone(s) updated.",
+      "applied": "Done.",
+      "willChange": "This will change:",
+      "zones": "{{count}} DNS zone(s).",
+      "from": "Old",
+      "to": "New",
+      "domains": "Domains",
+      "records": "Records",
+      "recordCount": "{{records}} A/AAAA, {{spf}} SPF",
+      "notOnServer": "Not on the server yet: sites stop answering until the provider routes it."
+    },
+    "hostname": {
+      "title": "Host name",
+      "help": "A full name such as server1.example.com. Its A record should point to this server and the reverse DNS of its address back to the name.",
+      "check": "Check DNS",
+      "save": "Save",
+      "saved": "The server is now {{name}}.",
+      "mailFollows": "The mail server takes the new name.",
+      "certsFollow": "{{count}} service certificate(s) follow.",
+      "noAddress": "no address",
+      "allGood": "The DNS is set up for this name."
+    },
+    "resolvers": {
+      "title": "Resolvers",
+      "help": "The DNS servers this server asks (1 to 3). Each one is tested first; if one does not answer, nothing changes.",
+      "via": "Set through {{via}}.",
+      "save": "Save resolvers",
+      "saved": "Resolvers saved."
+    }
   }
 }

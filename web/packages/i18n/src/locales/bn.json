@@ -4196,5 +4196,109 @@
       "title": "পাসওয়ার্ড নিশ্চিত করুন",
       "description": "এই পরিবর্তনের জন্য আবার পাসওয়ার্ড লাগবে।"
     }
+  },
+  "networking": {
+    "nav": "নেটওয়ার্কিং",
+    "title": "নেটওয়ার্কিং",
+    "subtitle": "সার্ভারের IP address, কোন ডোমেইন কোন address-এ চলে, নতুন address-এ সরানো, হোস্টনেম আর resolver।",
+    "tab": {
+      "ips": "IP address",
+      "domains": "ডোমেইনের IP",
+      "migrate": "IP migration",
+      "server": "হোস্টনেম ও resolver"
+    },
+    "kind": {
+      "shared": "শেয়ার করা",
+      "dedicated": "ডেডিকেটেড"
+    },
+    "pending": "সার্ভার এখনো উত্তর দেয়নি; সেখানে কাজটা চলছে।",
+    "sudo": {
+      "title": "পাসওয়ার্ড নিশ্চিত করুন",
+      "description": "সার্ভারের নেটওয়ার্ক বদলাতে আবার পাসওয়ার্ড লাগবে।"
+    },
+    "ips": {
+      "search": "Address খুঁজুন",
+      "rescan": "আবার স্ক্যান করুন",
+      "add": "Address যোগ করুন",
+      "delete": "মুছুন ({{count}})",
+      "deleted": "{{count}}টা address মোছা হয়েছে",
+      "empty": "এই সার্ভারের কোনো address তালিকায় নেই।",
+      "address": "Address",
+      "interface": "Interface",
+      "kind": "ধরন",
+      "usage": "ব্যবহার",
+      "state": "অবস্থা",
+      "usageCount": "{{domains}}টা ডোমেইন, {{accounts}}টা account",
+      "main": "Main",
+      "off": "বন্ধ",
+      "locked": "Lock করা",
+      "onInterface": "Interface-এ আছে",
+      "notSeen": "সার্ভারে দেখা যায়নি",
+      "makeMain": "Main করুন",
+      "lock": "Lock করুন",
+      "unlock": "Unlock করুন",
+      "switchOff": "বন্ধ করুন",
+      "switchOn": "চালু করুন",
+      "makeDedicated": "ডেডিকেটেড করুন",
+      "makeShared": "শেয়ার করা করুন",
+      "addTitle": "Address যোগ করুন",
+      "addHelp": "প্রতি লাইনে একটা: একটা address, একটা range (প্রথম-শেষ) বা /28-এর মতো IPv4 network। একবারে সর্বোচ্চ ২৫৬টা।",
+      "addresses": "Address",
+      "generateNetwork": "অথবা এই network-এ IPv6 address তৈরি করুন",
+      "generateCount": "কয়টা",
+      "note": "নোট",
+      "configure": "সার্ভারের interface-এও বসান",
+      "configureHelp": "না হলে শুধু তালিকায় থাকবে। যেকোনো ক্ষেত্রেই provider-কে address-টা এই সার্ভারে route করতে হবে।",
+      "addedTitle": "Address যোগ হয়েছে",
+      "added": "{{count}}টা যোগ হয়েছে, {{skipped}}টা আগে থেকেই ছিল।"
+    },
+    "domains": {
+      "search": "ডোমেইন বা account খুঁজুন",
+      "keep": "অপরিবর্তিত",
+      "mainAddress": "সার্ভারের main address",
+      "assign": "{{count}}টা ডোমেইনে প্রয়োগ করুন",
+      "assigned": "{{count}}টা ডোমেইন সরানো হয়েছে; তাদের DNS record-ও বদলাবে।",
+      "help": "Subdomain তার parent ডোমেইনের সাথে যায়। ডেডিকেটেড address শুধু একটা account-এর জন্য।",
+      "empty": "এই সার্ভারে কোনো ডোমেইন নেই।",
+      "all": "এই পাতার সব",
+      "domain": "ডোমেইন",
+      "account": "Account",
+      "followsParent": "parent-এর সাথে যায়",
+      "main": "main",
+      "previous": "আগের"
+    },
+    "migrate": {
+      "help": "প্রতি লাইনে একটা: পুরনো address আর নতুনটা (অথবা একই মাপের দুটো network)। Preview-তে দেখা যায় কী বদলাবে; প্রয়োগ না করা পর্যন্ত কিছু বদলায় না।",
+      "preview": "Preview",
+      "apply": "নতুন address-এ সরান",
+      "done": "{{count}}টা address সরানো হয়েছে, {{zones}}টা DNS zone update হয়েছে।",
+      "applied": "সম্পন্ন।",
+      "willChange": "যা বদলাবে:",
+      "zones": "{{count}}টা DNS zone।",
+      "from": "পুরনো",
+      "to": "নতুন",
+      "domains": "ডোমেইন",
+      "records": "Record",
+      "recordCount": "{{records}}টা A/AAAA, {{spf}}টা SPF",
+      "notOnServer": "এখনো সার্ভারে নেই: provider route না করা পর্যন্ত সাইট উত্তর দেবে না।"
+    },
+    "hostname": {
+      "title": "হোস্টনেম",
+      "help": "server1.example.com-এর মতো পূর্ণ নাম। এর A record এই সার্ভারে আর address-এর reverse DNS এই নামে ফেরা উচিত।",
+      "check": "DNS যাচাই করুন",
+      "save": "সংরক্ষণ করুন",
+      "saved": "সার্ভারের নাম এখন {{name}}।",
+      "mailFollows": "মেইল সার্ভার নতুন নাম নেবে।",
+      "certsFollow": "{{count}}টা service certificate নতুন নামে যাবে।",
+      "noAddress": "কোনো address নেই",
+      "allGood": "এই নামের DNS ঠিক আছে।"
+    },
+    "resolvers": {
+      "title": "Resolver",
+      "help": "এই সার্ভার যেসব DNS সার্ভারকে জিজ্ঞেস করে (১–৩টা)। আগে প্রতিটা পরীক্ষা হয়; কেউ উত্তর না দিলে কিছু বদলায় না।",
+      "via": "{{via}} দিয়ে সেট করা।",
+      "save": "Resolver সংরক্ষণ করুন",
+      "saved": "Resolver সংরক্ষণ হয়েছে।"
+    }
   }
 }

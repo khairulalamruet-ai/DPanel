@@ -398,6 +398,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/domain-ips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The domains and the addresses they are served on. */
+        get: operations["adminListDomainIps"];
+        /**
+         * Serves domains on other addresses: their zones' A and AAAA records that held the old address
+         *     get the new one. All or none.
+         */
+        put: operations["adminAssignIps"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/domains": {
         parameters: {
             query?: never;
@@ -946,6 +967,81 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The addresses of every node (or one). */
+        get: operations["adminListIps"];
+        put?: never;
+        post?: never;
+        /**
+         * Removes addresses from the list, all or none: not the main ones, not ones domains are served
+         *     on, and not ones the server still has on an interface (switch those off instead).
+         */
+        delete: operations["adminDeleteIps"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ips/migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a server to new addresses: its IP list, its own address, and every A, AAAA and SPF value
+         *     of its domains' zones. All in one transaction; the audit log keeps the whole map.
+         */
+        post: operations["adminMigrateIps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ips/migrate/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What moving addresses would change: domains, accounts and records. Nothing is changed. */
+        post: operations["adminPreviewIpMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ips/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Changes an address. */
+        patch: operations["adminUpdateIp"];
         trace?: never;
     };
     "/api/v1/admin/license": {
@@ -1720,6 +1816,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/nodes/{id}/hostname": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives a server a new host name. The mail server's name and the automatic and self-signed
+         *     service certificates for the old name follow. DNS problems are warnings, not refusals.
+         */
+        put: operations["adminSetHostname"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/hostname/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the public DNS says about a host name for this server (A/AAAA and reverse DNS). */
+        post: operations["adminCheckHostname"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adds addresses to a server's list, and with `configure` has the server put them on its
+         *     interface.
+         */
+        post: operations["adminAddIps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/ips/rescan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reads the node's interfaces again and adds the addresses the list does not have yet. */
+        post: operations["adminRescanIps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/nodes/{id}/ping": {
         parameters: {
             query?: never;
@@ -1735,6 +1905,27 @@ export interface paths {
          *     it is the same request.
          */
         post: operations["pingNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/nodes/{id}/resolvers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The resolvers a server uses now, read on the server. */
+        get: operations["adminGetResolvers"];
+        /**
+         * Sets a server's resolvers. Each one is asked a question on the server first; when one does
+         *     not answer, nothing changes (422).
+         */
+        put: operations["adminSetResolvers"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6712,6 +6903,38 @@ export interface components {
             /** @description Why (at most 200 characters). */
             note?: string | null;
         };
+        /** @description Addresses to add to a server's list. */
+        AddIps: {
+            /**
+             * @description Each one an address (`203.0.113.7`, `2001:db8::7`), an IPv4 range
+             *     (`203.0.113.10-203.0.113.20`) or a network (`203.0.113.0/28`: its usable addresses).
+             */
+            addresses?: string[];
+            /**
+             * @description The panel also puts them on the interface (default: only listed; the provider must route
+             *     them to the server either way).
+             */
+            configure?: boolean;
+            /** @description On (default) or switched off. */
+            enabled?: boolean | null;
+            generate_ipv6?: components["schemas"]["GenerateIpv6"] | null;
+            /** @description The interface (default: the one the server's main address of the family is on). */
+            interface?: string | null;
+            /** @description `shared` (default) or `dedicated`. */
+            kind?: string | null;
+            /** @description A note for all of them. */
+            note?: string | null;
+            /**
+             * Format: int32
+             * @description The prefix of the IPv4 addresses (default: the network's, else 32).
+             */
+            prefix_v4?: number | null;
+            /**
+             * Format: int32
+             * @description The prefix of the IPv6 addresses (default: the network's, else 128).
+             */
+            prefix_v6?: number | null;
+        };
         /** @description A record to add. */
         AddRecord: {
             /**
@@ -6770,6 +6993,13 @@ export interface components {
              * @example badbot
              */
             pattern: string;
+        };
+        /** @description What adding did. */
+        AddedIps: {
+            /** @description The addresses added. */
+            added: components["schemas"]["IpView"][];
+            /** @description Addresses the list had already (left as they were). */
+            skipped: string[];
         };
         /** @description A domain to add for a user. */
         AdminAddDomain: {
@@ -7074,6 +7304,22 @@ export interface components {
              * @example 0.1.15
              */
             version: string;
+        };
+        /** @description New addresses for domains, or for every domain of some accounts. */
+        AssignIps: {
+            /** @description Domains with a zone of their own (main, addon, alias); their subdomains follow. */
+            domain_ids?: string[];
+            /** @description `main` (the node's main address), an address id, or left out (unchanged). */
+            ipv4?: string | null;
+            /** @description The same for IPv6. */
+            ipv6?: string | null;
+            /** @description Every such domain of these accounts. */
+            tenant_ids?: string[];
+        };
+        /** @description What assigning did. */
+        AssignedIps: {
+            /** @description The domains whose address changed (their zones are pushed again). */
+            changed: components["schemas"]["DomainIpChange"][];
         };
         /** @description A column set to a value (`None` is `NULL`). */
         Assignment: {
@@ -8419,6 +8665,16 @@ export interface components {
             /** @description Name servers the domain uses that are not the panel's. */
             unexpected: string[];
         };
+        /** @description Addresses to remove. */
+        DeleteIps: {
+            /** @description 1 to 256 addresses. */
+            ids: string[];
+        };
+        /** @description What was removed. */
+        DeletedIps: {
+            /** @description The addresses removed. */
+            addresses: string[];
+        };
         /** @description How one domain's mail stands. */
         DeliverabilityView: {
             /** @description `pass`, `fail` or `missing`. */
@@ -8651,6 +8907,74 @@ export interface components {
         DomainIds: {
             /** @description The domains' ids (1 to 500). */
             domain_ids: string[];
+        };
+        /** @description One domain whose address changed. */
+        DomainIpChange: {
+            /**
+             * Format: uuid
+             * @description The domain.
+             */
+            domain_id: string;
+            /** @description Its name. */
+            fqdn: string;
+            /** @description The IPv4 address now. */
+            ipv4_after?: string | null;
+            /** @description The IPv4 address before. */
+            ipv4_before?: string | null;
+            /** @description The IPv6 address now. */
+            ipv6_after?: string | null;
+            /** @description The IPv6 address before. */
+            ipv6_before?: string | null;
+        };
+        /** @description A page of domains. */
+        DomainIpList: {
+            /** @description The domains on this page, by name. */
+            items: components["schemas"]["DomainIpView"][];
+            /**
+             * Format: int64
+             * @description How many match in all.
+             */
+            total: number;
+        };
+        /** @description One domain and the addresses it is served on. */
+        DomainIpView: {
+            /**
+             * Format: uuid
+             * @description The domain.
+             */
+            domain_id: string;
+            /** @description Its name. */
+            fqdn: string;
+            /** @description The IPv4 address it is served on. */
+            ipv4?: string | null;
+            /**
+             * Format: uuid
+             * @description The IPv4 address chosen for it; none: the node's main one.
+             */
+            ipv4_id?: string | null;
+            /** @description The IPv6 address it is served on. */
+            ipv6?: string | null;
+            /**
+             * Format: uuid
+             * @description The IPv6 address chosen for it; none: the node's main one.
+             */
+            ipv6_id?: string | null;
+            /** @description `primary`, `addon`, `sub` (follows its parent) or `alias`. */
+            kind: string;
+            /**
+             * Format: uuid
+             * @description The node.
+             */
+            node_id: string;
+            /** @description The node's name. */
+            node_name: string;
+            /**
+             * Format: uuid
+             * @description The account.
+             */
+            tenant_id: string;
+            /** @description The account's name. */
+            username: string;
         };
         /** @description A page of domains. */
         DomainList: {
@@ -9263,6 +9587,19 @@ export interface components {
             /** @description `pending`, `ready`, `failed` or `deleting`. */
             status: string;
         };
+        /** @description IPv6 addresses made up inside a network. */
+        GenerateIpv6: {
+            /**
+             * Format: int32
+             * @description How many, 1 to 256.
+             */
+            count: number;
+            /**
+             * @description The network, `2001:db8:1::/64` (a prefix of 1 to 124 bits).
+             * @example 2001:db8:1::/64
+             */
+            network: string;
+        };
         /** @description The account's deploys. */
         GitDeployList: {
             /** @description The deploys. */
@@ -9462,6 +9799,40 @@ export interface components {
              * @description The process.
              */
             pid: number;
+        };
+        /** @description The server's new name and what followed it. */
+        HostnameChanged: {
+            /**
+             * Format: int64
+             * @description Service certificates that move to the new name.
+             */
+            certificates_renamed: number;
+            /** @description The check made before the change. */
+            check: components["schemas"]["HostnameCheck"];
+            /** @description The mail server had the old name and takes the new one. */
+            mail_server_renamed: boolean;
+            /** @description The name now. */
+            name: string;
+            /** @description The name before. */
+            previous?: string | null;
+        };
+        /** @description What the public DNS says about a host name for this server. Warnings do not stop a change. */
+        HostnameCheck: {
+            /** @description Its A and AAAA addresses. */
+            addresses: string[];
+            /** @description The name, lower-case. */
+            name: string;
+            /** @description One of them is an address of this server. */
+            points_here: boolean;
+            /** @description The PTR names of the server's main addresses. */
+            reverse: components["schemas"]["ReverseName"][];
+            /** @description Things to fix, in words. */
+            warnings: string[];
+        };
+        /** @description A host name to check or give a server. */
+        HostnameRequest: {
+            /** @description A full host name (`server1.example.com`). */
+            name: string;
         };
         /** @description The images of the allow-list. */
         ImageList: {
@@ -9721,6 +10092,102 @@ export interface components {
             id: string;
             /** @description Why, if said. */
             note?: string | null;
+        };
+        /** @description The addresses. */
+        IpList: {
+            /** @description By node, IPv4 first. */
+            items: components["schemas"]["IpView"][];
+        };
+        /** @description What a migration does (preview) or did. */
+        IpMigration: {
+            /** @description It was carried out (false for a preview). */
+            applied: boolean;
+            /** @description One entry per address. */
+            moves: components["schemas"]["PlannedMove"][];
+            /** @description DNS zones that change (they are pushed again). */
+            zones: number;
+        };
+        /** @description The node is slow: the scan goes on. */
+        IpRescanPending: {
+            /**
+             * Format: uuid
+             * @description Follow it with GET /api/v1/admin/operations/{id}; the list has the result when it ends.
+             */
+            operation_id: string;
+        };
+        /** @description One address of a node. */
+        IpView: {
+            /**
+             * Format: int64
+             * @description How many accounts those domains belong to.
+             */
+            accounts: number;
+            /**
+             * @description The address.
+             * @example 203.0.113.7
+             */
+            address: string;
+            /** @description Why the server could not put it there. */
+            config_error?: string | null;
+            /** @description The panel puts it on its interface. */
+            configured: boolean;
+            /**
+             * Format: int64
+             * @description When it was added (Unix seconds).
+             */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description How many domains are served on it (the main address: also every domain of the node
+             *     without an address of its own).
+             */
+            domains: number;
+            /** @description In use; a switched-off address is given to nothing. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description 4 or 6.
+             */
+            family: number;
+            /**
+             * Format: uuid
+             * @description The row.
+             */
+            id: string;
+            /** @description The interface it was found on. */
+            interface?: string | null;
+            /** @description The node's main address of its family: what domains get when nothing else is chosen. */
+            is_main: boolean;
+            /**
+             * @description `shared` (any number of accounts) or `dedicated` (one account).
+             * @example shared
+             */
+            kind: string;
+            /**
+             * Format: int64
+             * @description When the node last reported it (Unix seconds); none for one it never reported.
+             */
+            last_seen_at?: number | null;
+            /** @description Never handed out by itself. */
+            locked: boolean;
+            /**
+             * Format: uuid
+             * @description The node.
+             */
+            node_id: string;
+            /** @description The node's name. */
+            node_name: string;
+            /** @description The administrator's note. */
+            note: string;
+            /** @description The node had it on an interface when it last reported. */
+            on_interface: boolean;
+            /** @description `detected` (on an interface) or `manual` (entered). */
+            origin: string;
+            /**
+             * Format: int32
+             * @description The length of its network prefix.
+             */
+            prefix: number;
         };
         /** @description The jobs of an account. */
         JobList: {
@@ -10219,6 +10686,23 @@ export interface components {
             /** @description TOTP is enabled (enrolment confirmed). */
             totp_enabled: boolean;
         };
+        /** @description Moving a server's addresses to new ones. */
+        MigrateIps: {
+            /**
+             * Format: uuid
+             * @description The server.
+             */
+            node_id: string;
+            /** @description The old and new addresses. */
+            pairs: components["schemas"]["MigratePair"][];
+        };
+        /** @description One old address (or network) and its new one. */
+        MigratePair: {
+            /** @description An address, or a network such as `203.0.113.0/29`. */
+            from: string;
+            /** @description The new address, or a network of the same size. */
+            to: string;
+        };
         /** @description A transfer. */
         MigrationTransferView: {
             /** @description The backup's file name. */
@@ -10469,6 +10953,14 @@ export interface components {
         NodeList: {
             /** @description Newest first (at most 100). */
             items: components["schemas"]["NodeView"][];
+        };
+        /** @description The node has not answered yet; the operation goes on. */
+        NodePending: {
+            /**
+             * Format: uuid
+             * @description Follow it under `/api/v1/admin/operations/{id}`.
+             */
+            operation_id: string;
         };
         /** @description One point of a node's usage. */
         NodePointView: {
@@ -11213,6 +11705,39 @@ export interface components {
              */
             users_count: number;
         };
+        /** @description What moving one address does. */
+        PlannedMove: {
+            /** @description Their accounts (at most 50 names). */
+            accounts: string[];
+            /**
+             * Format: int64
+             * @description Domains served on it.
+             */
+            domains: number;
+            /** @description The address now. */
+            from: string;
+            /** @description It is the server's main address of its family. */
+            is_main: boolean;
+            /**
+             * Format: int64
+             * @description A and AAAA records that change.
+             */
+            records: number;
+            /**
+             * Format: int64
+             * @description TXT (SPF) records that change.
+             */
+            spf_records: number;
+            /** @description The address after. */
+            to: string;
+            /** @description The new address was in the list already; that entry is merged into this one. */
+            to_listed: boolean;
+            /**
+             * @description The server has reported the new address on an interface. When not, the move still goes
+             *     ahead (the provider may switch later), but sites on it stop answering until it does.
+             */
+            to_on_server: boolean;
+        };
         /** @description A policy as written. */
         PolicyRequest: {
             /** @description Rule ids that do not apply (such as `942100`), at most 200. */
@@ -11744,6 +12269,13 @@ export interface components {
              */
             password: string;
         };
+        /** @description The resolvers a server uses. */
+        ResolversView: {
+            /** @description In the order they are asked. */
+            servers: string[];
+            /** @description How they are set on the server: `systemd-resolved` or `resolv.conf`. */
+            via: string;
+        };
         /** @description The resources of a plan's containers. `-1` means unlimited. */
         Resources: {
             /**
@@ -11840,6 +12372,15 @@ export interface components {
             verified_parts?: number | null;
             /** @description Whether it was only a check. */
             verify_only: boolean;
+        };
+        /** @description What a server's main address points back to. */
+        ReverseName: {
+            /** @description The address. */
+            address: string;
+            /** @description One of them is the host name. */
+            matches: boolean;
+            /** @description Its PTR names (empty: none, or no answer). */
+            names: string[];
         };
         /** @description Result of a bulk revocation. */
         RevokedCount: {
@@ -12545,6 +13086,11 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
+        };
+        /** @description New resolvers for a server. */
+        SetResolvers: {
+            /** @description One to three addresses, in the order they are asked. */
+            servers: string[];
         };
         /** @description The settings a person gives for an application. */
         SetRuntimeApp: {
@@ -13674,6 +14220,29 @@ export interface components {
             timestamp: string;
             /** @description The version it went to. */
             to_version: string;
+        };
+        /** @description Changes to an address; a field left out stays as it is. */
+        UpdateIp: {
+            /**
+             * @description The panel puts it on its interface (`true`) or leaves the interface alone (`false`;
+             *     one the panel put there is taken off).
+             */
+            configured?: boolean | null;
+            /** @description Switched off: given to nothing. */
+            enabled?: boolean | null;
+            /** @description `shared` or `dedicated`. */
+            kind?: string | null;
+            /** @description Never hand it out by itself. */
+            locked?: boolean | null;
+            /** @description `true`: make it the main address of its family on its server. */
+            main?: boolean;
+            /** @description A note, up to 500 characters. */
+            note?: string | null;
+            /**
+             * Format: int32
+             * @description The length of its network prefix.
+             */
+            prefix?: number | null;
         };
         /** @description A release that is newer than the installed one. */
         UpdateOffer: {
@@ -15798,6 +16367,109 @@ export interface operations {
             };
             /** @description `template_built_in` or `template_is_default` (make another one the default first) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListDomainIps: {
+        parameters: {
+            query?: {
+                /** @description Only this node's. */
+                node_id?: string;
+                /** @description Only domains or accounts whose name contains this. */
+                q?: string;
+                /** @description Only domains served on this address. */
+                ip_id?: string;
+                /** @description 1-500 (default 50). */
+                limit?: number;
+                /** @description Default 0. */
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The domains */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainIpList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAssignIps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignIps"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignedIps"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A domain does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `ip_disabled` or `ip_dedicated` (it would serve a second account) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Nothing chosen, too many domains, a subdomain (choose its parent), or an address of another node or family */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18006,6 +18678,295 @@ export interface operations {
             };
         };
     };
+    adminListIps: {
+        parameters: {
+            query?: {
+                /** @description Only this node's. */
+                node_id?: string;
+                /** @description Only addresses that contain this text. */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The addresses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteIps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteIps"];
+            };
+        };
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedIps"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description One of them does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `ip_is_main`, `ip_in_use` or `ip_on_interface` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No address, or too many */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminMigrateIps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrateIps"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpMigration"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `ip_in_use`: a new address is a main address or serves domains already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A pair is not valid, names an unlisted address, or repeats one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminPreviewIpMigration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrateIps"];
+            };
+        };
+        responses: {
+            /** @description What would change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpMigration"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `ip_in_use`: a new address is a main address or serves domains already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A pair is not valid, names an unlisted address, or repeats one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminUpdateIp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The address */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIp"];
+            };
+        };
+        responses: {
+            /** @description The address as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpView"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such address */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `ip_is_main`, `ip_in_use`, `ip_shared_by_accounts` or `ip_not_usable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A field is not valid (`configured`: the interface is not known) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminShowLicense: {
         parameters: {
             query?: never;
@@ -20007,6 +20968,275 @@ export interface operations {
             };
         };
     };
+    adminSetHostname: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostnameRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostnameChanged"];
+                };
+            };
+            /** @description The node has not answered yet; the rest follows when it does */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_revoked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not a full host name, or the node refused it */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_failed` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminCheckHostname: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostnameRequest"];
+            };
+        };
+        responses: {
+            /** @description The check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostnameCheck"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not a full host name */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddIps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddIps"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedIps"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An address, prefix or interface is not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRescanIps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The node's addresses after the scan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpList"];
+                };
+            };
+            /** @description The node has not answered yet */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpRescanPending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_revoked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `scan_failed`: the node could not list its interfaces */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     pingNode: {
         parameters: {
             query?: never;
@@ -20053,6 +21283,158 @@ export interface operations {
             };
             /** @description `node_revoked` or `idempotency_key_reused` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminGetResolvers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The resolvers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolversView"];
+                };
+            };
+            /** @description The node has not answered yet */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_revoked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_failed` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetResolvers: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetResolvers"];
+            };
+        };
+        responses: {
+            /** @description The resolvers now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolversView"];
+                };
+            };
+            /** @description The node has not answered yet */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePending"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_revoked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not 1-3 usable addresses, or one did not answer (`refused_by_node`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
