@@ -34,6 +34,11 @@ futures-util.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 # The agent makes its own key and certificate signing request.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+# T05.26: revoking a certificate the web server got from an ACME CA (Let's Encrypt,
+# ZeroSSL) with the web server's own ACME account. `ring` like the rest of the TLS stack.
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "hyper-rustls"] }
+# Reads that certificate and account key from PEM (already in the tree through rustls).
+rustls-pki-types = "1.16"
 # Checks what the control plane sends back before anything is stored.
 # Reads SQL dumps that were compressed with gzip (T07.07).
 zstd = { version = "0.14", default-features = false }
