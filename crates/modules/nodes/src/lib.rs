@@ -22,6 +22,7 @@
 //!   The token never appears in the audit log or in any log line.
 
 pub mod enroll;
+pub mod ips;
 pub mod operations;
 pub mod server_migration;
 pub mod token;
@@ -147,6 +148,11 @@ pub fn router() -> Router<NodesState> {
         .route(
             "/api/v1/admin/nodes/{id}/revoke",
             axum::routing::post(revoke_node),
+        )
+        .route("/api/v1/admin/ips", get(ips::list_ips))
+        .route(
+            "/api/v1/admin/nodes/{id}/ips/rescan",
+            axum::routing::post(ips::rescan_ips),
         )
         .route("/api/v1/admin/nodes/enrollments", get(list_enrollments))
         .route(
@@ -649,14 +655,15 @@ pub async fn revoke_node(
 /// OpenAPI fragment (full paths; merge into the root document).
 #[derive(OpenApi)]
 #[openapi(
-    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts),
+    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips),
     components(schemas(
+        ips::IpView, ips::IpList, ips::IpRescanPending,
         CreateEnrollment, CreatedEnrollment, EnrollmentView, EnrollmentList, NodeView, NodeList, RevokedNode, operations::OperationView, operations::OperationList,
         enroll::EnrollRequest, enroll::EnrollResponse,
         server_migration::ProbeRequest, server_migration::ProbeView, server_migration::LoginRequest, server_migration::StartRequest,
         server_migration::MoveRequest, server_migration::ServerFacts, server_migration::ServerMigrationView, server_migration::SkippedAccount, server_migration::MoveView
     )),
-    tags((name = "nodes", description = "Add and manage servers (nodes)"))
+    tags((name = "nodes", description = "Add and manage servers (nodes)"), (name = "networking", description = "The addresses of the servers"))
 )]
 pub struct NodesApi;
 

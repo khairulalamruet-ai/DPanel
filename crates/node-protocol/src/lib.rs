@@ -1575,6 +1575,22 @@ pub struct ServerStats {
     pub net_io: Vec<NetIo>,
 }
 
+/// Most addresses one report carries ([`Output::Addresses`]).
+pub const MAX_INTERFACE_ADDRESSES: usize = 1024;
+
+/// An address of one of the server's network interfaces (the IP list, T20.01). Loopback,
+/// link-local addresses and the bridges of the container engine are left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceAddress {
+    /// The interface (`eth0`, `ens3`, ...).
+    pub interface: String,
+    /// The address.
+    pub address: std::net::IpAddr,
+    /// The length of its network prefix (24 for a /24).
+    pub prefix: u8,
+}
+
 /// The machine's processors, memory, file systems and disks (Server utilities: CPU, RAM, disk,
 /// server information). Read from `/proc` and `/sys`; sizes in bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2778,6 +2794,8 @@ pub enum Operation {
     /// The machine's processors, memory, file systems and disks. Answered with
     /// [`Output::ServerHardware`].
     ReportServerHardware,
+    /// The addresses of the server's network interfaces. Answered with [`Output::Addresses`].
+    ReportAddresses,
     /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
     /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
     TrustSshCa {
@@ -3489,6 +3507,7 @@ impl Operation {
         "report_server_info",
         "report_server_stats",
         "report_server_hardware",
+        "report_addresses",
         "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
@@ -3652,6 +3671,7 @@ impl Operation {
             Self::ReportServerInfo => "report_server_info",
             Self::ReportServerStats => "report_server_stats",
             Self::ReportServerHardware => "report_server_hardware",
+            Self::ReportAddresses => "report_addresses",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
@@ -4255,6 +4275,11 @@ pub enum Output {
     ServerHardware {
         /// What the node has (boxed: it is large).
         hardware: Box<ServerHardware>,
+    },
+    /// Answer to [`Operation::ReportAddresses`].
+    Addresses {
+        /// At most [`MAX_INTERFACE_ADDRESSES`].
+        items: Vec<InterfaceAddress>,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -4923,6 +4948,30 @@ mod tests {
     }
 
     #[test]
+    fn an_interface_address_is_plain_text_on_the_wire() {
+        let out = Output::Addresses {
+            items: vec![
+                InterfaceAddress {
+                    interface: "eth0".into(),
+                    address: "203.0.113.7".parse().unwrap(),
+                    prefix: 24,
+                },
+                InterfaceAddress {
+                    interface: "eth0".into(),
+                    address: "2001:db8::7".parse().unwrap(),
+                    prefix: 64,
+                },
+            ],
+        };
+        let wire = serde_json::to_string(&out).unwrap();
+        assert_eq!(
+            wire,
+            r#"{"type":"addresses","items":[{"interface":"eth0","address":"203.0.113.7","prefix":24},{"interface":"eth0","address":"2001:db8::7","prefix":64}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Output>(&wire).unwrap(), out);
+    }
+
+    #[test]
     fn the_wire_format_is_pinned() {
         // These strings are the contract with deployed agents: change them only
         // together with PROTOCOL_VERSION or as a purely additive extension.
@@ -5566,6 +5615,7 @@ mod tests {
             },
             Operation::ReportServerStats,
             Operation::ReportServerHardware,
+            Operation::ReportAddresses,
             Operation::TrustSshCa {
                 public_key: "ssh-ed25519 AAAA ca".into(),
             },
@@ -5613,7 +5663,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            118,
+            119,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

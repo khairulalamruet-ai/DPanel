@@ -5483,6 +5483,63 @@
         ]
       }
     },
+    "/api/v1/admin/ips": {
+      "get": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "The addresses of every node (or one).",
+        "operationId": "adminListIps",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Only this node's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only addresses that contain this text.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The addresses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/license": {
       "get": {
         "tags": [
@@ -8263,6 +8320,103 @@
           },
           "404": {
             "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/nodes/{id}/ips/rescan": {
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Reads the node's interfaces again and adds the addresses the list does not have yet.",
+        "operationId": "adminRescanIps",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The node's addresses after the scan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpList"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node has not answered yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpRescanPending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_revoked`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`scan_failed`: the node could not list its interfaces",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -37017,6 +37171,133 @@
           }
         }
       },
+      "IpList": {
+        "type": "object",
+        "description": "The addresses.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IpView"
+            },
+            "description": "By node, IPv4 first."
+          }
+        }
+      },
+      "IpRescanPending": {
+        "type": "object",
+        "description": "The node is slow: the scan goes on.",
+        "required": [
+          "operation_id"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Follow it with GET /api/v1/admin/operations/{id}; the list has the result when it ends."
+          }
+        }
+      },
+      "IpView": {
+        "type": "object",
+        "description": "One address of a node.",
+        "required": [
+          "id",
+          "node_id",
+          "node_name",
+          "address",
+          "family",
+          "prefix",
+          "kind",
+          "is_main",
+          "locked",
+          "enabled",
+          "note",
+          "origin",
+          "created_at"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address.",
+            "example": "203.0.113.7"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was added (Unix seconds)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "In use; a switched-off address is given to nothing."
+          },
+          "family": {
+            "type": "integer",
+            "format": "int32",
+            "description": "4 or 6.",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The row."
+          },
+          "interface": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The interface it was found on."
+          },
+          "is_main": {
+            "type": "boolean",
+            "description": "The node's main address of its family: what domains get when nothing else is chosen."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`shared` (any number of accounts) or `dedicated` (one account).",
+            "example": "shared"
+          },
+          "last_seen_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the node last reported it (Unix seconds); none for one it never reported."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Never handed out by itself."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node."
+          },
+          "node_name": {
+            "type": "string",
+            "description": "The node's name."
+          },
+          "note": {
+            "type": "string",
+            "description": "The administrator's note."
+          },
+          "origin": {
+            "type": "string",
+            "description": "`detected` (on an interface) or `manual` (entered)."
+          },
+          "prefix": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The length of its network prefix.",
+            "minimum": 0
+          }
+        }
+      },
       "JobList": {
         "type": "object",
         "description": "The jobs of an account.",
@@ -46452,6 +46733,10 @@
     {
       "name": "nodes",
       "description": "Add and manage servers (nodes)"
+    },
+    {
+      "name": "networking",
+      "description": "The addresses of the servers"
     },
     {
       "name": "system",

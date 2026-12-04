@@ -2869,3 +2869,106 @@ async fn a_service_certificate_choice_reaches_its_node_once_and_its_outcome_is_k
     agent_stop.send(true).unwrap();
     agent.await.unwrap();
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn the_addresses_a_node_reports_fill_its_ip_list_and_pick_a_public_main_one(pool: PgPool) {
+    use builtpanel_database::node_ips;
+    use builtpanel_node_protocol::InterfaceAddress;
+    let p = plane(&pool).await;
+    let d = Dispatcher::new(p.ops.clone(), p.gateway.clone(), None, dispatch_settings());
+    let node = make_node(&p, &pool, "addresses").await;
+    let (agent_stop, agent) = node.start_agent(p.addr);
+    wait_connected(&p, node.id).await;
+    // Asked once per slot.
+    assert_eq!(d.request_address_reports().await, 1);
+    assert_eq!(d.request_address_reports().await, 0);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM operations WHERE kind = 'report_addresses'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let a = |interface: &str, address: &str, prefix: u8| InterfaceAddress {
+        interface: interface.into(),
+        address: address.parse().unwrap(),
+        prefix,
+    };
+    d.handle_result(NodeResult {
+        node_id: node.id,
+        result: OperationResult::success(
+            id,
+            Output::Addresses {
+                items: vec![
+                    a("eth1", "10.0.0.5", 24),
+                    a("eth0", "203.0.113.7", 24),
+                    a("eth0", "203.0.113.8", 24),
+                    a("eth0", "2001:db8::7", 64),
+                ],
+            },
+        ),
+    })
+    .await;
+    let list = |pool: PgPool| async move {
+        node_ips::list(
+            &pool,
+            &node_ips::Filter {
+                node_id: Some(node.id),
+                q: None,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let rows = list(pool.clone()).await;
+    assert_eq!(rows.len(), 4);
+    let main: Vec<_> = rows
+        .iter()
+        .filter(|r| r.is_main)
+        .map(|r| r.address.as_str())
+        .collect();
+    assert_eq!(
+        main,
+        ["203.0.113.7", "2001:db8::7"],
+        "public before private, one per family"
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.origin == "detected" && r.last_seen_at.is_some())
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    let (v4, v6) = builtpanel_database::dns::node_addresses(&mut conn, node.id)
+        .await
+        .unwrap();
+    assert_eq!(v4, Some("203.0.113.7".parse().unwrap()));
+    assert_eq!(v6, Some("2001:db8::7".parse().unwrap()));
+    // A second report without one of them: it is kept, the main one does not move, a new
+    // one is added.
+    let added = node_ips::record_detected(
+        &mut conn,
+        node.id,
+        &[
+            node_ips::Detected {
+                interface: "eth0",
+                address: "203.0.113.8".parse().unwrap(),
+                prefix: 24,
+            },
+            node_ips::Detected {
+                interface: "eth0",
+                address: "203.0.113.9".parse().unwrap(),
+                prefix: 24,
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(added, 1);
+    let rows = list(pool.clone()).await;
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().any(|r| r.address == "203.0.113.7" && r.is_main));
+    agent_stop.send(true).unwrap();
+    agent.await.unwrap();
+}

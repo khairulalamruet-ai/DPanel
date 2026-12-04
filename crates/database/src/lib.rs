@@ -40,6 +40,7 @@ pub mod migration_transfers;
 pub mod modules;
 pub mod node_enrollments;
 pub mod node_firewalls;
+pub mod node_ips;
 pub mod node_services;
 pub mod nodes;
 pub mod notifications;

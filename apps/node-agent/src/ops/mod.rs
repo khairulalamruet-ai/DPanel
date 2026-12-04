@@ -20,6 +20,7 @@
 //! handler that runs a command line, and the registry cannot be extended at
 //! run time.
 
+pub mod addresses;
 pub mod appinstall;
 pub mod backup;
 pub mod cache;
@@ -224,6 +225,7 @@ impl Registry {
             registry.register("report_server_info", server::report_server_info);
             registry.register("report_server_stats", hoststats::report_server_stats);
             registry.register("report_server_hardware", hardware::report_server_hardware);
+            registry.register("report_addresses", addresses::report_addresses);
             registry.register("list_host_processes", hoststats::list_host_processes);
             registry.register("inspect_host_process", hoststats::inspect_host_process);
             registry.register("signal_host_process", {

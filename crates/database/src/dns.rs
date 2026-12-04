@@ -301,7 +301,8 @@ pub async fn delete_template(
     Ok(DeleteOutcome::Deleted)
 }
 
-/// The address(es) a node answers on, for the template variables.
+/// The address(es) a node answers on, for the template variables: its main IPv4 and IPv6
+/// addresses (T20.01), or the address it connected from.
 ///
 /// # Errors
 /// Database errors.
@@ -309,17 +310,7 @@ pub async fn node_addresses(
     conn: &mut PgConnection,
     node_id: Uuid,
 ) -> Result<(Option<Ipv4Addr>, Option<Ipv6Addr>), sqlx::Error> {
-    let ip = sqlx::query_scalar!(
-        "SELECT host(public_ip) FROM nodes WHERE id = $1 AND public_ip IS NOT NULL",
-        node_id,
-    )
-    .fetch_optional(conn)
-    .await?
-    .flatten();
-    Ok(match ip {
-        Some(text) => (text.parse().ok(), text.parse().ok()),
-        None => (None, None),
-    })
+    crate::node_ips::main_addresses(conn, node_id).await
 }
 
 /// Creates a zone and its records.

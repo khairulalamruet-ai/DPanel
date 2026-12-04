@@ -120,7 +120,7 @@ fn internal(err: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) 
     AppError::internal(err)
 }
 
-fn map_error(err: OperationsError) -> AppError {
+pub(crate) fn map_error(err: OperationsError) -> AppError {
     match err {
         OperationsError::UnknownNode => AppError::not_found("node"),
         OperationsError::NodeRevoked => AppError::conflict(

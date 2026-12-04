@@ -191,7 +191,7 @@ impl Dispatcher {
                 _ = capabilities.tick() => { self.request_capabilities().await; }
                 _ = purges.tick() => { self.request_purges().await; }
                 _ = routes.tick() => { self.expire_previews().await; self.request_route_syncs().await; self.request_error_pages().await; self.request_user_agents().await; self.request_tls_options().await; self.request_service_certificates().await; self.request_firewalls().await; self.request_scans().await; self.request_signature_updates().await; self.request_image_checks().await; self.request_app_installs().await; self.settle_cache_instances().await; self.settle_runtime_apps().await; self.settle_git_deploys().await; self.request_import_progress().await; self.request_cron_runs().await; self.request_metrics().await; self.request_services().await; self.reconcile_db_isolation().await; }
-                _ = certificates.tick() => { self.request_certificates().await; self.request_service_reports().await; self.request_db_sizes().await; }
+                _ = certificates.tick() => { self.request_certificates().await; self.request_service_reports().await; self.request_address_reports().await; self.request_db_sizes().await; }
                 _ = mail_reports.tick() => { self.request_mail_reports().await; }
                 _ = expiry.tick() => { self.announce_expiring().await; }
                 Some(report) = results.recv() => self.handle_result(report).await,
@@ -798,6 +798,54 @@ impl Dispatcher {
             }
         }
         asked
+    }
+
+    /// Asks each connected node which addresses its interfaces have, once per
+    /// `certificates_every` (the key carries the time slot). Returns how many were asked.
+    pub async fn request_address_reports(&self) -> usize {
+        let slot = u64::try_from(unix_now()).unwrap_or(0)
+            / self.settings.certificates_every.as_secs().max(1);
+        let mut asked = 0;
+        for node in self.gateway.connected_nodes() {
+            let request = builtpanel_operations::Request::new(
+                node,
+                builtpanel_node_protocol::Operation::ReportAddresses,
+                format!("addresses:{slot}"),
+            );
+            match self.ops.enqueue(&request).await {
+                Ok(builtpanel_operations::Enqueued::Created(_)) => asked += 1,
+                Ok(builtpanel_operations::Enqueued::Existing(_)) => {}
+                Err(err) => {
+                    tracing::warn!(%node, error = %err, "could not ask for the addresses");
+                }
+            }
+        }
+        asked
+    }
+
+    async fn store_addresses(
+        &self,
+        node_id: Uuid,
+        items: &[builtpanel_node_protocol::InterfaceAddress],
+    ) {
+        let detected: Vec<builtpanel_database::node_ips::Detected<'_>> = items
+            .iter()
+            .take(builtpanel_node_protocol::MAX_INTERFACE_ADDRESSES)
+            .map(|i| builtpanel_database::node_ips::Detected {
+                interface: &i.interface,
+                address: i.address,
+                prefix: i.prefix,
+            })
+            .collect();
+        let result = async {
+            let mut tx = self.ops.db().begin().await?;
+            builtpanel_database::node_ips::record_detected(&mut tx, node_id, &detected).await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(err) = result {
+            tracing::warn!(%node_id, error = %err, "could not keep the addresses a node reported");
+        }
     }
 
     async fn store_service_certificates(
@@ -2258,6 +2306,9 @@ impl Dispatcher {
                     &output
                 {
                     self.store_service_certificates(node_id, items).await;
+                }
+                if let Some(builtpanel_node_protocol::Output::Addresses { items }) = &output {
+                    self.store_addresses(node_id, items).await;
                 }
                 if let Some(builtpanel_node_protocol::Output::DbSizes { items }) = &output {
                     self.store_db_sizes(node_id, items).await;
