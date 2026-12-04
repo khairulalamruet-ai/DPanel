@@ -15,7 +15,7 @@ use builtpanel_database::{node_ips, rbac::assign_role};
 use builtpanel_mod_nodes::{NodesState, router};
 use builtpanel_session::{CSRF_HEADER, NewSession, SessionConfig, SessionStore, set_cookie};
 use secrecy::SecretString;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -154,7 +154,6 @@ fn code(body: &Value) -> &str {
     body["code"].as_str().unwrap_or_default()
 }
 
-#[allow(dead_code)]
 async fn audit(pool: &PgPool) -> Vec<(String, Value)> {
     sqlx::query_as("SELECT action, metadata FROM audit_logs ORDER BY at, id")
         .fetch_all(pool)
@@ -314,5 +313,264 @@ async fn administrators_list_every_nodes_addresses_and_scan_a_node_again(pool: P
     assert_eq!(
         (status, code(&body)),
         (StatusCode::FORBIDDEN, "permission_denied")
+    );
+}
+
+/// An account on a node with one domain; returns the domain.
+async fn site(pool: &PgPool, node_id: Uuid, name: &str, uid: i32, fqdn: &str) -> Uuid {
+    let owner: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounts (kind, username, email, password_hash)
+         VALUES ('client', $1, $1 || '@example.com', $2) RETURNING id",
+    )
+    .bind(format!("{name}owner"))
+    .bind(HASH)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let plan: Uuid = sqlx::query_scalar("SELECT id FROM plans WHERE is_default")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let tenant: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants (owner_account_id, node_id, plan_id, username, uid)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    )
+    .bind(owner)
+    .bind(node_id)
+    .bind(plan)
+    .bind(name)
+    .bind(uid)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query_scalar(
+        "INSERT INTO domains (tenant_id, fqdn, kind) VALUES ($1, $2, 'primary') RETURNING id",
+    )
+    .bind(tenant)
+    .bind(fqdn)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn ip_id(e: &Env, who: &Browser, address: &str) -> (Uuid, Value) {
+    let (_, body) = e
+        .send(who, "GET", &format!("{IPS}?q={address}"), None)
+        .await;
+    let item = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["address"] == address)
+        .unwrap_or_else(|| panic!("{address} not listed: {body}"))
+        .clone();
+    (item["id"].as_str().unwrap().parse().unwrap(), item)
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn an_address_is_changed_made_main_and_removed_only_when_nothing_needs_it(pool: PgPool) {
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    detected(
+        &pool,
+        a,
+        &[
+            ("eth0", "203.0.113.7", 24),
+            ("eth0", "203.0.113.8", 24),
+            ("eth0", "203.0.113.9", 24),
+        ],
+    )
+    .await;
+    let d1 = site(&pool, a, "alice", 20001, "alice.com").await;
+    site(&pool, a, "bob", 20002, "bob.com").await;
+    let (main, item) = ip_id(&e, &root, "203.0.113.7").await;
+    assert_eq!(
+        (
+            item["is_main"].clone(),
+            item["domains"].clone(),
+            item["accounts"].clone()
+        ),
+        (json!(true), json!(2), json!(2))
+    );
+    assert_eq!(item["on_interface"], true);
+    let (second, _) = ip_id(&e, &root, "203.0.113.8").await;
+    let (third, _) = ip_id(&e, &root, "203.0.113.9").await;
+
+    // A note, a lock and a prefix.
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"note": "  spare  ", "locked": true, "prefix": 28})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (
+            body["note"].clone(),
+            body["locked"].clone(),
+            body["prefix"].clone()
+        ),
+        (json!("spare"), json!(true), json!(28))
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"prefix": 33})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, _) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"kind": "other"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The main address cannot be switched off or dedicated; a locked one cannot become main.
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{main}"),
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "ip_is_main"));
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{main}"),
+            Some(json!({"kind": "dedicated"})),
+        )
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "ip_is_main"));
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"main": true})),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "ip_not_usable")
+    );
+
+    // A domain chooses the second address: it cannot be switched off, and two accounts on it
+    // stop it from being dedicated.
+    sqlx::query("UPDATE domains SET ipv4_id = $1 WHERE id = $2")
+        .bind(second)
+        .bind(d1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{second}"),
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "ip_in_use"));
+    assert!(
+        body["detail"].as_str().unwrap().contains("alice.com"),
+        "{body}"
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{second}"),
+            Some(json!({"kind": "dedicated"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "one account: {body}");
+
+    // Another main address: the old one stops being it.
+    let (status, _) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"locked": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{third}"),
+            Some(json!({"main": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["is_main"], true);
+    let (_, old) = ip_id(&e, &root, "203.0.113.7").await;
+    assert_eq!(old["is_main"], false);
+
+    // Removing: the main one, one in use and one still on the server are refused, and nothing
+    // goes when one of them is refused.
+    let del = |ids: Vec<Uuid>| json!({ "ids": ids });
+    let (status, body) = e.send(&root, "DELETE", IPS, Some(del(vec![third]))).await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "ip_is_main"));
+    let (status, body) = e.send(&root, "DELETE", IPS, Some(del(vec![second]))).await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "ip_in_use"));
+    let (status, body) = e.send(&root, "DELETE", IPS, Some(del(vec![main]))).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "ip_on_interface")
+    );
+    // The next scan no longer has the old main address: it can go.
+    sqlx::query("UPDATE node_ips SET last_seen_at = now() - interval '1 day' WHERE id = $1")
+        .bind(main)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = e
+        .send(&root, "DELETE", IPS, Some(del(vec![main, second])))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "ip_in_use"),
+        "all or none"
+    );
+    let (status, body) = e.send(&root, "DELETE", IPS, Some(del(vec![main]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["addresses"], json!(["203.0.113.7"]));
+    let (status, _) = e.send(&root, "DELETE", IPS, Some(del(vec![]))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let actions: Vec<String> = audit(&pool).await.into_iter().map(|(a, _)| a).collect();
+    assert!(actions.contains(&"networking.ip_updated".to_owned()));
+    assert!(actions.contains(&"networking.ip_deleted".to_owned()));
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn removing_addresses_needs_a_recent_password(pool: PgPool) {
+    let e = env(&pool, None, 0);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let (status, body) = e
+        .send(&root, "DELETE", IPS, Some(json!({"ids": [Uuid::now_v7()]})))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "reauth_required")
     );
 }

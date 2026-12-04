@@ -1,0 +1,1 @@
+ALTER TABLE domains DROP COLUMN ipv4_id, DROP COLUMN ipv6_id;

@@ -5538,6 +5538,188 @@
             "session": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Removes addresses from the list, all or none: not the main ones, not ones domains are served\non, and not ones the server still has on an interface (switch those off instead).",
+        "operationId": "adminDeleteIps",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteIps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedIps"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "One of them does not exist",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ip_is_main`, `ip_in_use` or `ip_on_interface`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No address, or too many",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/ips/{id}": {
+      "patch": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Changes an address.",
+        "operationId": "adminUpdateIp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The address",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The address as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such address",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ip_is_main`, `ip_in_use`, `ip_shared_by_accounts` or `ip_not_usable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is not valid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/v1/admin/license": {
@@ -34552,6 +34734,40 @@
           }
         }
       },
+      "DeleteIps": {
+        "type": "object",
+        "description": "Addresses to remove.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 256 addresses."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeletedIps": {
+        "type": "object",
+        "description": "What was removed.",
+        "required": [
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses removed."
+          }
+        }
+      },
       "DeliverabilityView": {
         "type": "object",
         "description": "How one domain's mail stands.",
@@ -37217,9 +37433,17 @@
           "enabled",
           "note",
           "origin",
-          "created_at"
+          "created_at",
+          "domains",
+          "accounts",
+          "on_interface"
         ],
         "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts those domains belong to."
+          },
           "address": {
             "type": "string",
             "description": "The address.",
@@ -37229,6 +37453,11 @@
             "type": "integer",
             "format": "int64",
             "description": "When it was added (Unix seconds)."
+          },
+          "domains": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many domains are served on it (the main address: also every domain of the node\nwithout an address of its own)."
           },
           "enabled": {
             "type": "boolean",
@@ -37285,6 +37514,10 @@
           "note": {
             "type": "string",
             "description": "The administrator's note."
+          },
+          "on_interface": {
+            "type": "boolean",
+            "description": "The node had it on an interface when it last reported."
           },
           "origin": {
             "type": "string",
@@ -45391,6 +45624,54 @@
             "description": "The version it went to."
           }
         }
+      },
+      "UpdateIp": {
+        "type": "object",
+        "description": "Changes to an address; a field left out stays as it is.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Switched off: given to nothing."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`shared` or `dedicated`."
+          },
+          "locked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Never hand it out by itself."
+          },
+          "main": {
+            "type": "boolean",
+            "description": "`true`: make it the main address of its family on its server."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A note, up to 500 characters."
+          },
+          "prefix": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The length of its network prefix.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateOffer": {
         "type": "object",

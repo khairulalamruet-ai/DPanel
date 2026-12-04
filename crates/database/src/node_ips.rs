@@ -38,6 +38,13 @@ pub struct NodeIp {
     pub last_seen_at: Option<i64>,
     /// When the row was made (Unix seconds).
     pub created_at: i64,
+    /// How many domains are served on it (for the main address: also every domain of the node
+    /// that has no address of its own).
+    pub domains: i64,
+    /// How many accounts those domains belong to.
+    pub accounts: i64,
+    /// The node had it on an interface when it last reported.
+    pub on_interface: bool,
 }
 
 /// Which addresses to list.
@@ -45,7 +52,8 @@ pub struct NodeIp {
 pub struct Filter {
     /// Only this node's.
     pub node_id: Option<Uuid>,
-    /// Only addresses whose text contains this.
+    /// Only addresses whose text contains this, or that serve an account whose name contains
+    /// it.
     pub q: Option<String>,
 }
 
@@ -56,7 +64,20 @@ macro_rules! select {
         family(i.address) AS family, i.prefix, i.interface, i.kind, i.is_main, i.locked,
         i.enabled, i.note, i.origin,
         extract(epoch FROM i.last_seen_at)::bigint AS last_seen_at,
-        extract(epoch FROM i.created_at)::bigint AS created_at
+        extract(epoch FROM i.created_at)::bigint AS created_at,
+        (SELECT count(*) FROM domains d JOIN tenants t ON t.id = d.tenant_id
+         WHERE CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END = i.id
+            OR (i.is_main AND t.node_id = i.node_id
+                AND CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END IS NULL)
+        ) AS domains,
+        (SELECT count(DISTINCT t.id) FROM domains d JOIN tenants t ON t.id = d.tenant_id
+         WHERE CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END = i.id
+            OR (i.is_main AND t.node_id = i.node_id
+                AND CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END IS NULL)
+        ) AS accounts,
+        (i.last_seen_at IS NOT NULL AND i.last_seen_at >= (
+             SELECT max(o.last_seen_at) FROM node_ips o WHERE o.node_id = i.node_id
+         ) - interval '5 minutes') AS on_interface
      FROM node_ips i JOIN nodes n ON n.id = i.node_id"
     };
 }
@@ -84,7 +105,12 @@ pub async fn list(pool: &PgPool, filter: &Filter) -> Result<Vec<NodeIp>, sqlx::E
         "
          WHERE n.status <> 'revoked'
            AND ($1::uuid IS NULL OR i.node_id = $1)
-           AND ($2::text IS NULL OR host(i.address) LIKE $2)
+           AND ($2::text IS NULL OR host(i.address) LIKE $2
+                OR EXISTS (SELECT 1 FROM domains d JOIN tenants t ON t.id = d.tenant_id
+                           WHERE t.username LIKE $2
+                             AND (CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END = i.id
+                                  OR (i.is_main AND t.node_id = i.node_id
+                                      AND CASE WHEN family(i.address) = 4 THEN d.ipv4_id ELSE d.ipv6_id END IS NULL))))
          ORDER BY n.name, family(i.address), i.address
          LIMIT 5000"
     ))
@@ -211,4 +237,172 @@ pub async fn main_addresses(
         }
     }
     Ok((v4, v6))
+}
+
+/// Changes to one address; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes<'a> {
+    /// The length of its prefix.
+    pub prefix: Option<i16>,
+    /// `shared` or `dedicated`.
+    pub kind: Option<&'a str>,
+    /// Never handed out by itself.
+    pub locked: Option<bool>,
+    /// In use.
+    pub enabled: Option<bool>,
+    /// The note.
+    pub note: Option<&'a str>,
+    /// Make it the main address of its family (the old main one stops being it).
+    pub make_main: bool,
+}
+
+/// Why a change or a removal was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No such address.
+    NotFound,
+    /// The main address cannot be switched off, made dedicated or removed.
+    IsMain(String),
+    /// Domains are served on it: it cannot be switched off or removed.
+    InUse {
+        /// The address.
+        address: String,
+        /// Some of the domains (at most 20).
+        domains: Vec<String>,
+    },
+    /// More than one account uses it: it cannot be made dedicated.
+    SharedByAccounts(String),
+    /// The node has it on an interface: it would come back with the next scan.
+    OnInterface(String),
+    /// A main address must be on, shared and not kept back.
+    NotUsable(String),
+    /// The prefix does not fit the family.
+    BadPrefix,
+}
+
+/// Some of the domains served on an address (by its own choice, or as the node's main one).
+async fn domains_on(conn: &mut PgConnection, ip: &NodeIp) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT d.fqdn FROM domains d JOIN tenants t ON t.id = d.tenant_id
+         WHERE CASE WHEN $2 = 4 THEN d.ipv4_id ELSE d.ipv6_id END = $1
+            OR ($3 AND t.node_id = $4 AND CASE WHEN $2 = 4 THEN d.ipv4_id ELSE d.ipv6_id END IS NULL)
+         ORDER BY d.fqdn LIMIT 20",
+    )
+    .bind(ip.id)
+    .bind(ip.family)
+    .bind(ip.is_main)
+    .bind(ip.node_id)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+async fn get_in(conn: &mut PgConnection, id: Uuid) -> Result<Option<NodeIp>, sqlx::Error> {
+    sqlx::query_as(concat!(select!(), " WHERE i.id = $1 FOR UPDATE OF i"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
+/// Changes one address. Returns it as it is now, or why the change was refused (nothing is
+/// changed then).
+///
+/// # Errors
+/// Database errors.
+pub async fn update(
+    conn: &mut PgConnection,
+    id: Uuid,
+    changes: &Changes<'_>,
+) -> Result<Result<NodeIp, Refusal>, sqlx::Error> {
+    let Some(ip) = get_in(conn, id).await? else {
+        return Ok(Err(Refusal::NotFound));
+    };
+    let max = if ip.family == 4 { 32 } else { 128 };
+    if changes.prefix.is_some_and(|p| !(1..=max).contains(&p)) {
+        return Ok(Err(Refusal::BadPrefix));
+    }
+    let enabled = changes.enabled.unwrap_or(ip.enabled);
+    let kind = changes.kind.unwrap_or(&ip.kind);
+    let locked = changes.locked.unwrap_or(ip.locked);
+    let main = ip.is_main || changes.make_main;
+    if main && (!enabled || kind != "shared") {
+        return Ok(Err(if ip.is_main {
+            Refusal::IsMain(ip.address)
+        } else {
+            Refusal::NotUsable(ip.address)
+        }));
+    }
+    if changes.make_main && !ip.is_main && locked {
+        return Ok(Err(Refusal::NotUsable(ip.address)));
+    }
+    if !enabled && ip.enabled && ip.domains > 0 {
+        let domains = domains_on(conn, &ip).await?;
+        return Ok(Err(Refusal::InUse {
+            address: ip.address,
+            domains,
+        }));
+    }
+    if kind == "dedicated" && ip.kind != "dedicated" && ip.accounts > 1 {
+        return Ok(Err(Refusal::SharedByAccounts(ip.address)));
+    }
+    if changes.make_main && !ip.is_main {
+        sqlx::query(
+            "UPDATE node_ips SET is_main = false
+             WHERE node_id = $1 AND family(address) = $2 AND is_main",
+        )
+        .bind(ip.node_id)
+        .bind(ip.family)
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE node_ips SET prefix = coalesce($2, prefix), kind = $3, locked = $4, enabled = $5,
+             note = coalesce($6, note), is_main = $7
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(changes.prefix)
+    .bind(kind)
+    .bind(locked)
+    .bind(enabled)
+    .bind(changes.note)
+    .bind(main)
+    .execute(&mut *conn)
+    .await?;
+    Ok(get_in(conn, id).await?.ok_or(Refusal::NotFound))
+}
+
+/// Removes these addresses, all or none. Returns the ones removed, or why one of them could
+/// not be (nothing is removed then).
+///
+/// # Errors
+/// Database errors.
+pub async fn delete_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Result<Vec<NodeIp>, Refusal>, sqlx::Error> {
+    let mut gone = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(ip) = get_in(conn, *id).await? else {
+            return Ok(Err(Refusal::NotFound));
+        };
+        if ip.is_main {
+            return Ok(Err(Refusal::IsMain(ip.address)));
+        }
+        if ip.domains > 0 {
+            let domains = domains_on(conn, &ip).await?;
+            return Ok(Err(Refusal::InUse {
+                address: ip.address,
+                domains,
+            }));
+        }
+        if ip.on_interface {
+            return Ok(Err(Refusal::OnInterface(ip.address)));
+        }
+        gone.push(ip);
+    }
+    sqlx::query("DELETE FROM node_ips WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(&mut *conn)
+        .await?;
+    Ok(Ok(gone))
 }

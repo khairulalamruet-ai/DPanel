@@ -9,12 +9,14 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use builtpanel_audit::{AuditEntry, Outcome};
 use builtpanel_database::{node_ips, operations as ops_table};
+use builtpanel_http_kit::FieldError;
 use builtpanel_http_kit::{AppError, ProblemDetails};
 use builtpanel_node_protocol::Operation;
 use builtpanel_operations::Request;
 use builtpanel_rbac::{
-    Require,
+    Require, RequireRecent,
     permissions::{NodesManage, NodesRead},
 };
 use serde::{Deserialize, Serialize};
@@ -61,6 +63,13 @@ pub struct IpView {
     pub last_seen_at: Option<i64>,
     /// When it was added (Unix seconds).
     pub created_at: i64,
+    /// How many domains are served on it (the main address: also every domain of the node
+    /// without an address of its own).
+    pub domains: i64,
+    /// How many accounts those domains belong to.
+    pub accounts: i64,
+    /// The node had it on an interface when it last reported.
+    pub on_interface: bool,
 }
 
 impl From<node_ips::NodeIp> for IpView {
@@ -81,6 +90,9 @@ impl From<node_ips::NodeIp> for IpView {
             origin: r.origin,
             last_seen_at: r.last_seen_at,
             created_at: r.created_at,
+            domains: r.domains,
+            accounts: r.accounts,
+            on_interface: r.on_interface,
         }
     }
 }
@@ -219,4 +231,209 @@ pub async fn rescan_ips(
         items: rows.into_iter().map(IpView::from).collect(),
     })
     .into_response())
+}
+
+/// Turns a refusal into the answer the client gets.
+pub(crate) fn refused(r: node_ips::Refusal) -> AppError {
+    use node_ips::Refusal;
+    match r {
+        Refusal::NotFound => AppError::not_found("ip"),
+        Refusal::IsMain(a) => AppError::conflict(
+            "ip_is_main",
+            format!(
+                "{a} is the main address of its server: make another one the main address first."
+            ),
+        ),
+        Refusal::InUse { address, domains } => AppError::conflict(
+            "ip_in_use",
+            format!("Domains are served on {address}: {}.", domains.join(", ")),
+        ),
+        Refusal::SharedByAccounts(a) => AppError::conflict(
+            "ip_shared_by_accounts",
+            format!("More than one account uses {a}, so it cannot be dedicated to one."),
+        ),
+        Refusal::OnInterface(a) => AppError::conflict(
+            "ip_on_interface",
+            format!(
+                "The server still has {a} on a network interface; switch it off instead, or take it off the server first."
+            ),
+        ),
+        Refusal::NotUsable(a) => AppError::conflict(
+            "ip_not_usable",
+            format!("{a} must be on, shared and not locked to be the main address."),
+        ),
+        Refusal::BadPrefix => AppError::validation(vec![FieldError::new(
+            "prefix",
+            "out_of_range",
+            "Use 1-32 for IPv4 and 1-128 for IPv6.",
+        )]),
+    }
+}
+
+/// Changes to an address; a field left out stays as it is.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateIp {
+    /// The length of its network prefix.
+    pub prefix: Option<u8>,
+    /// `shared` or `dedicated`.
+    pub kind: Option<String>,
+    /// Never hand it out by itself.
+    pub locked: Option<bool>,
+    /// Switched off: given to nothing.
+    pub enabled: Option<bool>,
+    /// A note, up to 500 characters.
+    pub note: Option<String>,
+    /// `true`: make it the main address of its family on its server.
+    #[serde(default)]
+    pub main: bool,
+}
+
+/// Changes an address.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/admin/ips/{id}",
+    tag = "networking",
+    operation_id = "adminUpdateIp",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "The address"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = UpdateIp,
+    responses(
+        (status = 200, description = "The address as it is now", body = IpView),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such address", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`ip_is_main`, `ip_in_use`, `ip_shared_by_accounts` or `ip_not_usable`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not valid", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn update_ip(
+    State(state): State<NodesState>,
+    who: Require<NodesManage>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateIp>,
+) -> Result<Json<IpView>, AppError> {
+    let mut errors = Vec::new();
+    if let Some(k) = &req.kind
+        && !["shared", "dedicated"].contains(&k.as_str())
+    {
+        errors.push(FieldError::new(
+            "kind",
+            "invalid",
+            "Use shared or dedicated.",
+        ));
+    }
+    if let Some(n) = &req.note
+        && (n.chars().count() > 500 || n.chars().any(|c| c.is_control() && c != '\n'))
+    {
+        errors.push(FieldError::new(
+            "note",
+            "invalid",
+            "Up to 500 characters, no control characters.",
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(AppError::validation(errors));
+    }
+    let changes = node_ips::Changes {
+        prefix: req.prefix.map(i16::from),
+        kind: req.kind.as_deref(),
+        locked: req.locked,
+        enabled: req.enabled,
+        note: req.note.as_deref().map(str::trim),
+        make_main: req.main,
+    };
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    let ip = node_ips::update(&mut tx, id, &changes)
+        .await
+        .map_err(AppError::internal)?
+        .map_err(refused)?;
+    builtpanel_audit::insert(
+        &mut *tx,
+        &AuditEntry::new("networking.ip_updated", Outcome::Success)
+            .actor(who.0.account_id())
+            .node(ip.node_id)
+            .target("node_ip", ip.id)
+            .metadata(serde_json::json!({
+                "address": ip.address, "kind": ip.kind, "locked": ip.locked,
+                "enabled": ip.enabled, "main": ip.is_main, "prefix": ip.prefix,
+            })),
+    )
+    .await
+    .map_err(AppError::internal)?;
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(Json(ip.into()))
+}
+
+/// Addresses to remove.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteIps {
+    /// 1 to 256 addresses.
+    pub ids: Vec<Uuid>,
+}
+
+/// What was removed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeletedIps {
+    /// The addresses removed.
+    pub addresses: Vec<String>,
+}
+
+/// Removes addresses from the list, all or none: not the main ones, not ones domains are served
+/// on, and not ones the server still has on an interface (switch those off instead).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/ips",
+    tag = "networking",
+    operation_id = "adminDeleteIps",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = DeleteIps,
+    responses(
+        (status = 200, description = "Removed", body = DeletedIps),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "One of them does not exist", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`ip_is_main`, `ip_in_use` or `ip_on_interface`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "No address, or too many", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn delete_ips(
+    State(state): State<NodesState>,
+    RequireRecent(who, _): RequireRecent<NodesManage>,
+    Json(req): Json<DeleteIps>,
+) -> Result<Json<DeletedIps>, AppError> {
+    let mut ids = req.ids;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() || ids.len() > 256 {
+        return Err(AppError::validation(vec![FieldError::new(
+            "ids",
+            "out_of_range",
+            "Give 1 to 256 addresses.",
+        )]));
+    }
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    let gone = node_ips::delete_many(&mut tx, &ids)
+        .await
+        .map_err(AppError::internal)?
+        .map_err(refused)?;
+    for ip in &gone {
+        builtpanel_audit::insert(
+            &mut *tx,
+            &AuditEntry::new("networking.ip_deleted", Outcome::Success)
+                .actor(who.account_id())
+                .node(ip.node_id)
+                .target("node_ip", ip.id)
+                .metadata(serde_json::json!({ "address": ip.address })),
+        )
+        .await
+        .map_err(AppError::internal)?;
+    }
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(Json(DeletedIps {
+        addresses: gone.into_iter().map(|ip| ip.address).collect(),
+    }))
 }
