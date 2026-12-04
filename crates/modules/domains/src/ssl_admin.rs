@@ -7,6 +7,7 @@
 //! | POST | `/api/v1/admin/ssl/install-missing` | `admin.domains.manage` |
 //! | PUT | `/api/v1/admin/ssl/auto` | `admin.domains.manage`, sudo mode |
 //! | GET | `/api/v1/admin/ssl/logs` | `admin.domains.read` |
+//! | POST | `/api/v1/admin/ssl/revoke` | `admin.domains.manage`, sudo mode |
 //!
 //! Every domain of every hosting account that has its containers, by name, with the
 //! certificate its web server holds (or `none` yet): who issued it, until when, its key and the
@@ -23,6 +24,12 @@
 //! it, the name answers over plain HTTP only, forced HTTPS is not applied, and the automatic
 //! certificate it had is forgotten. Turning it on gets one again. It goes to the node with the
 //! account's routes.
+//!
+//! **Revoking** (T05.26) tells the CA that one domain's automatic certificate must no longer be
+//! trusted (its key leaked, it is replaced, the name is given up), with the web server's own
+//! account at that CA, and then gets it a new certificate at once. Only certificates from Let's
+//! Encrypt and ZeroSSL can be revoked; uploaded ones are refused. The node answers within a few
+//! seconds, or the request gets `202` with the operation to follow.
 //!
 //! **The SSL log** is what a node's web server wrote about getting, renewing and keeping
 //! certificates (T05.23), newest first, for one domain or for all of a node, read from the node
@@ -43,7 +50,9 @@ use builtpanel_database::{
     operations::{self, EnqueueError, NewOperation},
 };
 use builtpanel_http_kit::{AppError, FieldError, ProblemDetails};
-use builtpanel_node_protocol::{MAX_RENEW_HOSTS, MAX_TLS_LOG_ENTRIES, Operation, Output};
+use builtpanel_node_protocol::{
+    MAX_RENEW_HOSTS, MAX_TLS_LOG_ENTRIES, Operation, Output, RevocationReason,
+};
 use builtpanel_rbac::{
     Principal, Require, RequireRecent,
     permissions::{DomainsManage, DomainsRead},
@@ -68,6 +77,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .route("/api/v1/admin/ssl/install-missing", post(install_missing))
         .route("/api/v1/admin/ssl/auto", put(set_auto))
         .route("/api/v1/admin/ssl/logs", get(logs))
+        .route("/api/v1/admin/ssl/revoke", post(revoke))
 }
 
 /// Most domains one request names.
@@ -481,10 +491,11 @@ pub async fn set_auto(
 const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The operation once it has ended (succeeded or failed), looking every 60 ms for at most
-/// [`LOG_WAIT`]; `None` when it is still under way then (or is gone).
+/// `wait`; `None` when it is still under way then (or is gone).
 async fn wait_until_done(
     pool: &builtpanel_database::sqlx::PgPool,
     id: Uuid,
+    wait: std::time::Duration,
 ) -> Result<Option<operations::Operation>, builtpanel_database::sqlx::Error> {
     let started = std::time::Instant::now();
     loop {
@@ -497,7 +508,7 @@ async fn wait_until_done(
         ) {
             return Ok(Some(row));
         }
-        if started.elapsed() >= LOG_WAIT {
+        if started.elapsed() >= wait {
             return Ok(None);
         }
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
@@ -657,7 +668,10 @@ pub async fn logs(
         other => internal(other),
     })?;
     let id = queued.operation().id;
-    let Some(row) = wait_until_done(&state.db, id).await.map_err(internal)? else {
+    let Some(row) = wait_until_done(&state.db, id, LOG_WAIT)
+        .await
+        .map_err(internal)?
+    else {
         return Ok((
             StatusCode::ACCEPTED,
             Json(SslLogPending { operation_id: id }),
@@ -693,6 +707,187 @@ pub async fn logs(
             })
             .collect(),
         partial,
+    })
+    .into_response())
+}
+
+/// How long a revocation waits for the node (which waits for the CA) before it gets `202`.
+const REVOKE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Which certificate to revoke, and why.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeRequest {
+    /// The domain whose certificate it is.
+    pub domain_id: Uuid,
+    /// Why, as the CA is told.
+    pub reason: RevokeReason,
+}
+
+/// Why a certificate is revoked (RFC 5280 reasons an ACME CA takes from a subscriber).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RevokeReason {
+    /// No reason given.
+    Unspecified,
+    /// Its private key was seen by someone who should not have it.
+    KeyCompromise,
+    /// The site's details in it changed.
+    AffiliationChanged,
+    /// Another certificate replaces it.
+    Superseded,
+    /// The name is no longer used.
+    CessationOfOperation,
+}
+
+impl From<RevokeReason> for RevocationReason {
+    fn from(r: RevokeReason) -> Self {
+        match r {
+            RevokeReason::Unspecified => Self::Unspecified,
+            RevokeReason::KeyCompromise => Self::KeyCompromise,
+            RevokeReason::AffiliationChanged => Self::AffiliationChanged,
+            RevokeReason::Superseded => Self::Superseded,
+            RevokeReason::CessationOfOperation => Self::CessationOfOperation,
+        }
+    }
+}
+
+/// A revoked certificate.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Revoked {
+    /// The domain.
+    pub domain: String,
+    /// The CA's folder name in the web server's storage.
+    pub issuer: String,
+    /// The web server is getting a new certificate now.
+    pub renewing: bool,
+}
+
+/// The node has not answered yet.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RevokePending {
+    /// The operation (see the operations list).
+    pub operation_id: Uuid,
+}
+
+/// Revoke one domain's automatic certificate and get it a new one.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/ssl/revoke",
+    tag = "domains",
+    operation_id = "adminRevokeCertificate",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = RevokeRequest,
+    responses(
+        (status = 200, description = "Revoked; a new certificate is being obtained", body = Revoked),
+        (status = 202, description = "The node has not answered yet", body = RevokePending),
+        (status = 403, description = "`permission_denied`, `reauth_required` or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such domain, or its account has no containers", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`node_unavailable`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "An uploaded certificate, automatic SSL off, or the node or CA refused (`refused_by_node`)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "`node_failed`", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn revoke(
+    State(state): State<DomainsState>,
+    RequireRecent(who, _): RequireRecent<DomainsManage>,
+    Json(req): Json<RevokeRequest>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse as _;
+    let target = certificates::targets(&state.db, &[req.domain_id])
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::not_found("domain"))?;
+    let refused = |code: &str, message: &str| {
+        AppError::validation(vec![FieldError::new("domain_id", code, message)])
+    };
+    if target.kind.as_deref() == Some("custom") {
+        return Err(refused(
+            "custom_certificate",
+            "An uploaded certificate is revoked through whoever issued it.",
+        ));
+    }
+    if !target.auto_ssl {
+        return Err(refused(
+            "auto_ssl_off",
+            "Automatic SSL is off for this domain.",
+        ));
+    }
+    let op = Operation::RevokeCertificate {
+        host: target.fqdn.clone(),
+        reason: req.reason.into(),
+    };
+    let payload = serde_json::to_value(&op).map_err(internal)?;
+    let mut tx = state.db.begin().await.map_err(internal)?;
+    let queued = operations::enqueue_in(
+        &mut tx,
+        &NewOperation {
+            node_id: target.node_id,
+            kind: op.type_name(),
+            tenant_id: None,
+            payload: &payload,
+            idempotency_key: &format!("revokecert:{}", Uuid::now_v7().simple()),
+            created_by: Some(who.account_id()),
+            ttl_secs: 600,
+            max_attempts: 1,
+        },
+    )
+    .await
+    .map_err(|e| match e {
+        EnqueueError::UnknownNode => {
+            AppError::conflict("node_unavailable", "The domain's node is gone.")
+        }
+        other => internal(other),
+    })?;
+    let id = queued.operation().id;
+    builtpanel_audit::insert(
+        &mut *tx,
+        &AuditEntry::new("ssl.revoke_requested", Outcome::Success)
+            .actor(who.account_id())
+            .metadata(serde_json::json!({
+                "domain": target.fqdn,
+                "reason": req.reason,
+                "operation_id": id,
+            })),
+    )
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    let Some(row) = wait_until_done(&state.db, id, REVOKE_WAIT)
+        .await
+        .map_err(internal)?
+    else {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(RevokePending { operation_id: id }),
+        )
+            .into_response());
+    };
+    if row.status != operations::Status::Succeeded {
+        let error = row.error.unwrap_or_default();
+        let message = error["message"].as_str().unwrap_or_default();
+        return Err(if error["code"] == "invalid_arguments" {
+            refused("refused_by_node", &format!("It was refused: {message}."))
+        } else {
+            AppError::unavailable(
+                "node_failed",
+                "The node could not revoke it; try again in a moment.",
+            )
+        });
+    }
+    let Some(Output::CertificateRevoked {
+        issuer, renewing, ..
+    }) = row.output.and_then(|o| serde_json::from_value(o).ok())
+    else {
+        return Err(internal(std::io::Error::other("an unreadable answer")));
+    };
+    Ok(Json(Revoked {
+        domain: target.fqdn,
+        issuer,
+        renewing,
     })
     .into_response())
 }

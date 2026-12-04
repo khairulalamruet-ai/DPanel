@@ -5407,3 +5407,191 @@ async fn administrators_choose_and_reset_the_certificates_of_a_nodes_services(po
         ]
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_revoke_a_certificate_and_hear_what_the_ca_said(pool: PgPool) {
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let id_of = |v: &Value| v["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    let mut ids = Vec::new();
+    for name in ["example.com", "second.org", "custom.net", "slow.dev"] {
+        ids.push(id_of(
+            &e.call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+                .await
+                .1,
+        ));
+    }
+    let [main, refused, custom, slow] = ids[..] else {
+        unreachable!()
+    };
+    sqlx::query(
+        "INSERT INTO certificates (domain_id, kind, issuer, not_before, not_after, chain_pem, private_key_enc)
+         VALUES ($1, 'custom', 'My CA', now() - interval '1 day', now() + interval '300 days', 'x', '\\x00'::bytea)",
+    )
+    .bind(custom)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Plays the node: revokes example.com, refuses second.org, never answers slow.dev.
+    let answering = pool.clone();
+    let player = tokio::spawn(async move {
+        loop {
+            let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+                "SELECT id, payload FROM operations WHERE kind = 'revoke_certificate' AND status = 'pending'",
+            )
+            .fetch_all(&answering)
+            .await
+            .unwrap();
+            for (id, payload) in rows {
+                let host = payload["host"].as_str().unwrap().to_owned();
+                if host == "slow.dev" {
+                    continue;
+                }
+                let (status, output, error) = if host == "example.com" {
+                    (
+                        "succeeded",
+                        Some(json!({"type": "certificate_revoked", "host": host,
+                            "issuer": "acme-v02.api.letsencrypt.org-directory", "renewing": true})),
+                        None,
+                    )
+                } else {
+                    (
+                        "failed",
+                        None,
+                        Some(json!({"code": "invalid_arguments",
+                            "message": "no account of the web server holds this certificate"})),
+                    )
+                };
+                // As the dispatcher does: sent first, then its answer.
+                sqlx::query(
+                    "UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&answering)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "UPDATE operations SET status = $2, output = $3, error = $4, finished_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .bind(status)
+                .bind(output)
+                .bind(error)
+                .execute(&answering)
+                .await
+                .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    });
+    let url = "/api/v1/admin/ssl/revoke";
+    let revoke = |id: Uuid, reason: &str| json!({"domain_id": id, "reason": reason});
+
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(main, "key_compromise")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done,
+        json!({"domain": "example.com", "issuer": "acme-v02.api.letsencrypt.org-directory", "renewing": true})
+    );
+    let sent: Value = sqlx::query_scalar(
+        "SELECT payload FROM operations WHERE kind = 'revoke_certificate' ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sent["host"], "example.com");
+    assert_eq!(sent["reason"], "key_compromise");
+    // The CA (or the node) refuses: said back.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(refused, "superseded")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("refused_by_node"), "{body}");
+    assert!(
+        body.to_string().contains("no account of the web server"),
+        "{body}"
+    );
+    // Uploaded certificates are not revoked here; unknown domains are not found.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(custom, "unspecified")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.to_string().contains("custom_certificate"), "{body}");
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(Uuid::now_v7(), "unspecified")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A reason the CA does not take, and clients, are refused.
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(main, "ca_compromise")),
+            true,
+        )
+        .await;
+    assert!(status.is_client_error(), "{status}");
+    assert_eq!(
+        e.call(
+            Some(&a),
+            "POST",
+            url,
+            Some(revoke(main, "unspecified")),
+            true
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    // A node that does not answer in time: the operation is named.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "POST",
+            url,
+            Some(revoke(slow, "superseded")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(body["operation_id"].as_str().is_some(), "{body}");
+    player.abort();
+    let audited: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'ssl.revoke_requested'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(audited, 3);
+}

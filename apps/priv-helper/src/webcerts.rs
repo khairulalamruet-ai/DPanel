@@ -16,6 +16,11 @@
 //! renews the certificate of a service's name (the mail server's), and the agent hands it to
 //! that service. Only `<data>/certificates/*/<host>/<host>.{crt,key}` can be read, each file at
 //! most 64 KiB; the newest issuer's copy wins.
+//!
+//! To **revoke** a certificate (T05.26) the agent needs the certificate and the web server's
+//! ACME account key for its issuer: [`read_acme`] gives the newest copy's certificate (not its
+//! key) with `<data>/acme/<issuer>/users/*/*.key` (at most [`MAX_ACCOUNT_KEYS`]). Nothing is
+//! written.
 
 use std::{
     os::unix::fs::MetadataExt as _,
@@ -50,7 +55,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 /// Largest certificate or key file read.
 const MAX_FILE: u64 = 64 * 1024;
 /// Most the worker may write back (a certificate and its key, as JSON).
-const MAX_ANSWER: u64 = 3 * MAX_FILE;
+const MAX_ANSWER: u64 = (MAX_ACCOUNT_KEYS as u64 + 3) * MAX_FILE;
 
 /// What [`read`] finds: one name's certificate chain and private key, in PEM.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -206,6 +211,111 @@ pub fn read_copy(data: &Path, host: &str) -> Result<Option<StoredCertificate>, F
     Ok(newest.map(|(_, c)| c))
 }
 
+/// Most ACME account keys handed over for one issuer.
+pub const MAX_ACCOUNT_KEYS: usize = 8;
+
+/// What revoking a certificate needs (see [`read_acme`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AcmeMaterial {
+    /// The issuer's folder name (`acme-v02.api.letsencrypt.org-directory`).
+    pub issuer: String,
+    /// The certificate chain, leaf first.
+    pub certificate_pem: String,
+    /// The web server's account keys for that issuer, in PEM.
+    pub account_keys_pem: Vec<String>,
+}
+
+/// The certificate the web server keeps for `host`, with its issuer and the web server's account
+/// keys there, read as the owner of `data`; `None` when it has no certificate for the name.
+///
+/// # Errors
+/// [`Failure`]: a name that is not a host name, or files that cannot be read.
+pub fn read_acme(data: &Path, host: &str) -> Result<Option<AcmeMaterial>, Failure> {
+    if !valid_host(host) {
+        return Err((ErrorCode::InvalidArguments, "not a host name"));
+    }
+    let Some((uid, gid)) = owner_of(data)? else {
+        return Ok(None);
+    };
+    if uid == rustix::process::geteuid().as_raw() {
+        return read_acme_copy(data, host);
+    }
+    if uid == 0 {
+        return Err((ErrorCode::Failed, "the data directory belongs to root"));
+    }
+    let out = run_worker(data, "readacme", host, uid, gid)?;
+    serde_json::from_slice(&out).map_err(|_| (ErrorCode::Failed, "unreadable certificate"))
+}
+
+/// The worker's part of [`read_acme`], as whoever runs it.
+///
+/// # Errors
+/// As [`read_acme`].
+pub fn read_acme_copy(data: &Path, host: &str) -> Result<Option<AcmeMaterial>, Failure> {
+    if !valid_host(host) {
+        return Err((ErrorCode::InvalidArguments, "not a host name"));
+    }
+    let Ok(issuers) = std::fs::read_dir(data.join("certificates")) else {
+        return Ok(None);
+    };
+    let mut newest: Option<(std::time::SystemTime, String, String)> = None;
+    for issuer in issuers.flatten() {
+        if !issuer.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Some(name) = issuer.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let crt = issuer.path().join(host).join(format!("{host}.crt"));
+        let Some(certificate_pem) = read_small(&crt)? else {
+            continue;
+        };
+        let at = std::fs::metadata(&crt)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if newest.as_ref().is_none_or(|(t, _, _)| at > *t) {
+            newest = Some((at, name, certificate_pem));
+        }
+    }
+    let Some((_, issuer, certificate_pem)) = newest else {
+        return Ok(None);
+    };
+    let mut account_keys_pem = Vec::new();
+    if let Ok(users) = std::fs::read_dir(data.join("acme").join(&issuer).join("users")) {
+        let mut users: Vec<_> = users
+            .flatten()
+            .filter(|u| u.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|u| u.path())
+            .collect();
+        users.sort();
+        for user in users {
+            let Ok(files) = std::fs::read_dir(&user) else {
+                continue;
+            };
+            let mut keys: Vec<_> = files
+                .flatten()
+                .filter(|f| f.file_type().is_ok_and(|t| t.is_file()))
+                .map(|f| f.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "key"))
+                .collect();
+            keys.sort();
+            for key in keys {
+                if account_keys_pem.len() >= MAX_ACCOUNT_KEYS {
+                    break;
+                }
+                if let Some(pem) = read_small(&key)? {
+                    account_keys_pem.push(pem);
+                }
+            }
+        }
+    }
+    Ok(Some(AcmeMaterial {
+        issuer,
+        certificate_pem,
+        account_keys_pem,
+    }))
+}
+
 /// Removes `<data>/certificates/*/<host>/` (each issuer's copy) as the owner of `data`. A name
 /// that has none, or a server without the data directory, is fine.
 ///
@@ -344,5 +454,31 @@ mod tests {
             ErrorCode::InvalidArguments
         );
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn revoking_reads_the_newest_certificate_and_its_issuers_account_keys() {
+        let data = std::env::temp_dir().join(format!("bp-acme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let le = "acme-v02.api.letsencrypt.org-directory";
+        let folder = data.join("certificates").join(le).join("shop.example.com");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("shop.example.com.crt"), "CERT").unwrap();
+        std::fs::write(folder.join("shop.example.com.key"), "CERTKEY").unwrap();
+        let user = data.join("acme").join(le).join("users").join("default");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("default.key"), "ACCOUNTKEY").unwrap();
+        std::fs::write(user.join("default.json"), "{}").unwrap();
+        // Another issuer's account is not handed over.
+        let other = data.join("acme/acme.zerossl.com-v2-dv90/users/default");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("default.key"), "OTHER").unwrap();
+        let got = read_acme_copy(&data, "shop.example.com").unwrap().unwrap();
+        assert_eq!(got.issuer, le);
+        assert_eq!(got.certificate_pem, "CERT");
+        assert_eq!(got.account_keys_pem, ["ACCOUNTKEY"]);
+        assert!(read_acme_copy(&data, "none.example.com").unwrap().is_none());
+        assert!(read_acme_copy(&data, "../acme").is_err());
+        std::fs::remove_dir_all(&data).unwrap();
     }
 }

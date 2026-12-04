@@ -2988,6 +2988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ssl/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke one domain's automatic certificate and get it a new one. */
+        post: operations["adminRevokeCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ssl/services": {
         parameters: {
             query?: never;
@@ -12567,6 +12584,38 @@ export interface components {
             matches: boolean;
             /** @description Its PTR names (empty: none, or no answer). */
             names: string[];
+        };
+        /** @description The node has not answered yet. */
+        RevokePending: {
+            /**
+             * Format: uuid
+             * @description The operation (see the operations list).
+             */
+            operation_id: string;
+        };
+        /**
+         * @description Why a certificate is revoked (RFC 5280 reasons an ACME CA takes from a subscriber).
+         * @enum {string}
+         */
+        RevokeReason: "unspecified" | "key_compromise" | "affiliation_changed" | "superseded" | "cessation_of_operation";
+        /** @description Which certificate to revoke, and why. */
+        RevokeRequest: {
+            /**
+             * Format: uuid
+             * @description The domain whose certificate it is.
+             */
+            domain_id: string;
+            /** @description Why, as the CA is told. */
+            reason: components["schemas"]["RevokeReason"];
+        };
+        /** @description A revoked certificate. */
+        Revoked: {
+            /** @description The domain. */
+            domain: string;
+            /** @description The CA's folder name in the web server's storage. */
+            issuer: string;
+            /** @description The web server is getting a new certificate now. */
+            renewing: boolean;
         };
         /** @description Result of a bulk revocation. */
         RevokedCount: {
@@ -24794,6 +24843,87 @@ export interface operations {
             };
             /** @description No domains, or more than 500 */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminRevokeCertificate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Revoked; a new certificate is being obtained */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Revoked"];
+                };
+            };
+            /** @description The node has not answered yet */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokePending"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain, or its account has no containers */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_unavailable` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An uploaded certificate, automatic SSL off, or the node or CA refused (`refused_by_node`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `node_failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

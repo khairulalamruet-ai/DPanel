@@ -14,11 +14,12 @@ import {
   useToast,
 } from "@builtpanel/ui";
 import { useTranslation } from "@builtpanel/i18n";
-import { KeyRound, Lock, RefreshCw, ScrollText, Server, Settings2, ShieldCheck } from "lucide-react";
+import { Ban, KeyRound, Lock, RefreshCw, ScrollText, Server, Settings2, ShieldCheck } from "lucide-react";
 import { Failed, Loading, NoNodes, NodePicker, UtilityHeader, useNodes } from "../server-utilities/parts";
 import { SudoConfirmModal } from "../server-tools/SudoConfirmModal";
 import {
   KEY_TYPES,
+  REVOKE_REASONS,
   chooseServiceCertificate,
   confirmPassword,
   installMissing,
@@ -29,10 +30,12 @@ import {
   readSslLog,
   renewCertificates,
   resetServiceCertificate,
+  revokeCertificate,
   saveKeyType,
   setAutoSsl,
   type CertificateEntry,
   type RenewQueued,
+  type RevokeReason,
   type ServiceCertificateList,
   type ServiceCertificateView,
   type ServiceChoice,
@@ -96,6 +99,8 @@ function CertificatesTab({ sudo }: { sudo: ReturnType<typeof useSudo> }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<CertificateEntry | null>(null);
+  const [reason, setReason] = useState<RevokeReason>("key_compromise");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -156,6 +161,23 @@ function CertificatesTab({ sudo }: { sudo: ReturnType<typeof useSudo> }) {
       sudo.run(async () => {
         const done = await setAutoSsl(ids, enabled);
         toast({ title: t("sslAdmin.certificates.autoChanged", { count: done.changed }) });
+        await load();
+      }),
+    );
+
+  const revoke = (c: CertificateEntry) =>
+    act(() =>
+      sudo.run(async () => {
+        const done = await revokeCertificate(c.domain_id, reason);
+        setRevoking(null);
+        if ("operation_id" in done) {
+          toast({ title: t("sslAdmin.revoke.pendingTitle"), description: t("sslAdmin.revoke.pending", { domain: c.domain }) });
+        } else {
+          toast({
+            title: t("sslAdmin.revoke.doneTitle"),
+            description: t(done.renewing ? "sslAdmin.revoke.renewing" : "sslAdmin.revoke.done", { domain: done.domain }),
+          });
+        }
         await load();
       }),
     );
@@ -305,6 +327,20 @@ function CertificatesTab({ sudo }: { sudo: ReturnType<typeof useSudo> }) {
                       >
                         <RefreshCw className="h-4 w-4" />
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || c.ssl.kind === "custom" || !c.auto_ssl || c.ssl.state === "none"}
+                        onClick={() => {
+                          setReason("key_compromise");
+                          setRevoking(c);
+                        }}
+                        title={t("sslAdmin.revoke.action")}
+                        aria-label={t("sslAdmin.revoke.actionFor", { domain: c.domain })}
+                        data-testid="ssl-revoke"
+                      >
+                        <Ban className="h-4 w-4" />
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -324,6 +360,42 @@ function CertificatesTab({ sudo }: { sudo: ReturnType<typeof useSudo> }) {
           </div>
         </Card>
       )}
+      <Dialog open={revoking !== null} onOpenChange={(open) => !open && setRevoking(null)}>
+        <DialogContent data-testid="ssl-revoke-dialog">
+          <DialogHeader>
+            <DialogTitle>{t("sslAdmin.revoke.title", { domain: revoking?.domain ?? "" })}</DialogTitle>
+            <DialogDescription>{t("sslAdmin.revoke.explain")}</DialogDescription>
+          </DialogHeader>
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">{t("sslAdmin.revoke.reason")}</span>
+            <select
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={reason}
+              onChange={(e) => setReason(e.target.value as RevokeReason)}
+              data-testid="ssl-revoke-reason"
+            >
+              {REVOKE_REASONS.map((r) => (
+                <option key={r} value={r}>
+                  {t(`sslAdmin.revoke.reasons.${r}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRevoking(null)} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={busy || !revoking}
+              onClick={() => revoking && revoke(revoking)}
+              data-testid="ssl-revoke-confirm"
+            >
+              {t("sslAdmin.revoke.confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

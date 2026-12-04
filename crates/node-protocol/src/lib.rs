@@ -1809,6 +1809,23 @@ pub enum HostSignal {
     Kill,
 }
 
+/// Why a certificate is revoked ([`Operation::RevokeCertificate`]): the reasons RFC 5280 gives
+/// that an ACME CA accepts from a subscriber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevocationReason {
+    /// No reason given.
+    Unspecified,
+    /// Its private key was seen by someone who should not have it.
+    KeyCompromise,
+    /// The site's details in it changed.
+    AffiliationChanged,
+    /// Another certificate replaces it.
+    Superseded,
+    /// The name is no longer used.
+    CessationOfOperation,
+}
+
 /// The SSH access of a node (System menu).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2822,6 +2839,15 @@ pub enum Operation {
         /// A full host name, lower-case.
         name: String,
     },
+    /// Revokes the certificate the web server got for `host` from an ACME CA (Let's Encrypt,
+    /// ZeroSSL), with the web server's own account there, then has it get a new one at once
+    /// (as [`Operation::RenewCertificates`]). Answered with [`Output::CertificateRevoked`].
+    RevokeCertificate {
+        /// The name the certificate is for, lower-case.
+        host: String,
+        /// Why, as the CA is told.
+        reason: RevocationReason,
+    },
     /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
     /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
     TrustSshCa {
@@ -3538,6 +3564,7 @@ impl Operation {
         "read_resolvers",
         "set_resolvers",
         "set_hostname",
+        "revoke_certificate",
         "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
@@ -3706,6 +3733,7 @@ impl Operation {
             Self::ReadResolvers => "read_resolvers",
             Self::SetResolvers { .. } => "set_resolvers",
             Self::SetHostname { .. } => "set_hostname",
+            Self::RevokeCertificate { .. } => "revoke_certificate",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
@@ -4331,6 +4359,16 @@ pub enum Output {
     HostnameSet {
         /// The machine's name now.
         name: String,
+    },
+    /// Answer to [`Operation::RevokeCertificate`].
+    CertificateRevoked {
+        /// The name the certificate was for.
+        host: String,
+        /// The CA's folder name in the web server's storage
+        /// (`acme-v02.api.letsencrypt.org-directory`).
+        issuer: String,
+        /// The web server is getting a new certificate for the name now.
+        renewing: bool,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -5675,6 +5713,10 @@ mod tests {
             Operation::SetHostname {
                 name: "srv.example.com".into(),
             },
+            Operation::RevokeCertificate {
+                host: "shop.example.com".into(),
+                reason: RevocationReason::KeyCompromise,
+            },
             Operation::TrustSshCa {
                 public_key: "ssh-ed25519 AAAA ca".into(),
             },
@@ -5722,7 +5764,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            123,
+            124,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

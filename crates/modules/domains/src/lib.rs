@@ -1192,7 +1192,7 @@ pub async fn client_delete(
         nameservers::admin_check, nameservers::client_check, tls::ask, ssl::admin_ssl,
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
-        ssl_admin::set_auto, ssl_admin::logs, ssl_services::list, ssl_services::choose,
+        ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
         ssl_services::reset
     ),
     components(schemas(
@@ -1209,7 +1209,8 @@ pub async fn client_delete(
         ssl_admin::CertificateEntry, ssl_admin::CertificateList, ssl_admin::DomainIds,
         ssl_admin::SetAutoSsl, ssl_admin::QueuedRenewal, ssl_admin::SkippedDomain,
         ssl_admin::RenewQueued, ssl_admin::AutoSslSet, ssl_admin::SslLog,
-        ssl_admin::SslLogEntry, ssl_admin::SslLogPending, ssl_services::ServiceCertificateInfo,
+        ssl_admin::SslLogEntry, ssl_admin::SslLogPending, ssl_admin::RevokeRequest,
+        ssl_admin::RevokeReason, ssl_admin::Revoked, ssl_admin::RevokePending, ssl_services::ServiceCertificateInfo,
         ssl_services::ServiceCertificateView, ssl_services::ServiceCertificateList,
         ssl_services::ChooseServiceCertificate, ssl_services::ServiceCertificateChosen
     )),

@@ -48,6 +48,7 @@ pub mod pgimport;
 pub mod pgsplit;
 pub mod pma;
 pub mod resolvers;
+pub mod revoke;
 pub mod runtimeapp;
 pub mod scan;
 pub mod server;
@@ -590,6 +591,10 @@ impl Registry {
             self.register("renew_certificates", {
                 let context = context.clone();
                 move |op| crate::web::renew_certificates(context.clone(), op)
+            });
+            self.register("revoke_certificate", {
+                let context = context.clone();
+                move |op| revoke::revoke_certificate(context.clone(), op)
             });
             self.register("set_tls_options", {
                 let context = context.clone();

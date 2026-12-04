@@ -14025,6 +14025,113 @@
         ]
       }
     },
+    "/api/v1/admin/ssl/revoke": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Revoke one domain's automatic certificate and get it a new one.",
+        "operationId": "adminRevokeCertificate",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Revoked; a new certificate is being obtained",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revoked"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node has not answered yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokePending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain, or its account has no containers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An uploaded certificate, automatic SSL off, or the node or CA refused (`refused_by_node`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/ssl/services": {
       "get": {
         "tags": [
@@ -43652,6 +43759,74 @@
               "type": "string"
             },
             "description": "Its PTR names (empty: none, or no answer)."
+          }
+        }
+      },
+      "RevokePending": {
+        "type": "object",
+        "description": "The node has not answered yet.",
+        "required": [
+          "operation_id"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The operation (see the operations list)."
+          }
+        }
+      },
+      "RevokeReason": {
+        "type": "string",
+        "description": "Why a certificate is revoked (RFC 5280 reasons an ACME CA takes from a subscriber).",
+        "enum": [
+          "unspecified",
+          "key_compromise",
+          "affiliation_changed",
+          "superseded",
+          "cessation_of_operation"
+        ]
+      },
+      "RevokeRequest": {
+        "type": "object",
+        "description": "Which certificate to revoke, and why.",
+        "required": [
+          "domain_id",
+          "reason"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain whose certificate it is."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RevokeReason",
+            "description": "Why, as the CA is told."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Revoked": {
+        "type": "object",
+        "description": "A revoked certificate.",
+        "required": [
+          "domain",
+          "issuer",
+          "renewing"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The CA's folder name in the web server's storage."
+          },
+          "renewing": {
+            "type": "boolean",
+            "description": "The web server is getting a new certificate now."
           }
         }
       },

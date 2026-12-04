@@ -12,6 +12,9 @@ export type SslLogEntry = Schemas["SslLogEntry"];
 export type ServiceCertificateList = Schemas["ServiceCertificateList"];
 export type ServiceCertificateView = Schemas["ServiceCertificateView"];
 export type ServiceCertificateChosen = Schemas["ServiceCertificateChosen"];
+export type RevokeReason = Schemas["RevokeReason"];
+export type Revoked = Schemas["Revoked"];
+export type RevokePending = Schemas["RevokePending"];
 
 const enc = encodeURIComponent;
 
@@ -49,6 +52,26 @@ export function renewCertificates(domainIds: string[]): Promise<RenewQueued> {
 /** Gets a certificate for every active domain that has none (or one that has ended). */
 export function installMissing(): Promise<RenewQueued> {
   return apiFetch<RenewQueued>("/api/v1/admin/ssl/install-missing", { method: "POST" });
+}
+
+/** Why a certificate is revoked, as the CA is told. */
+export const REVOKE_REASONS: RevokeReason[] = [
+  "key_compromise",
+  "superseded",
+  "cessation_of_operation",
+  "affiliation_changed",
+  "unspecified",
+];
+
+/**
+ * Revokes one domain's automatic certificate and gets it a new one (needs a recent sign-in).
+ * A node that is slow to answer gives the operation instead.
+ */
+export function revokeCertificate(domainId: string, reason: RevokeReason): Promise<Revoked | RevokePending> {
+  return apiFetch<Revoked | RevokePending>("/api/v1/admin/ssl/revoke", {
+    method: "POST",
+    body: JSON.stringify({ domain_id: domainId, reason }),
+  });
 }
 
 /** Turns automatic SSL on or off for these domains (needs a recent sign-in). */

@@ -4168,6 +4168,26 @@
       "skipped": "Skipped: {{list}}",
       "autoChanged": "Changed {{count}} domains."
     },
+    "revoke": {
+      "action": "Revoke",
+      "actionFor": "Revoke the certificate of {{domain}}",
+      "title": "Revoke the certificate of {{domain}}?",
+      "explain": "The CA that issued it is told it must no longer be trusted, and a new certificate is obtained at once. Browsers may refuse the site for a few minutes until the new one is in place. This cannot be undone.",
+      "reason": "Reason",
+      "confirm": "Revoke and get a new one",
+      "doneTitle": "Certificate revoked",
+      "renewing": "The certificate of {{domain}} is revoked; a new one is being obtained.",
+      "done": "The certificate of {{domain}} is revoked. A new one is obtained when the web server next checks it.",
+      "pendingTitle": "Revocation sent",
+      "pending": "The server of {{domain}} has not answered yet; see the operations list.",
+      "reasons": {
+        "key_compromise": "Its private key leaked",
+        "superseded": "Replaced by another certificate",
+        "cessation_of_operation": "The name is no longer used",
+        "affiliation_changed": "The site's details changed",
+        "unspecified": "No reason given"
+      }
+    },
     "on": "On",
     "off": "Off",
     "previous": "Previous",

@@ -137,6 +137,39 @@ describe("AdminSslPage", () => {
     expect(JSON.parse(sent[sent.length - 1][1].body)).toEqual({ domain_ids: [D2], enabled: false });
   });
 
+  it("revokes a certificate with the reason chosen, after the password, and says a new one is coming", async () => {
+    let confirmed = false;
+    routes((path) => {
+      if (path === "/api/v1/auth/sudo") {
+        confirmed = true;
+        return {};
+      }
+      if (path === "/api/v1/admin/ssl/revoke") {
+        if (!confirmed) return Object.assign(new Error("reauth"), { status: 403, code: "reauth_required" });
+        return { domain: "a.com", issuer: "acme-v02.api.letsencrypt.org-directory", renewing: true };
+      }
+      return undefined;
+    });
+    render(<AdminSslPage />);
+    const rows = await screen.findAllByTestId("ssl-row");
+    // No certificate yet: nothing to revoke.
+    expect((within(rows[1]).getByTestId("ssl-revoke") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(rows[0]).getByTestId("ssl-revoke"));
+    await screen.findByTestId("ssl-revoke-dialog");
+    fireEvent.change(screen.getByTestId("ssl-revoke-reason"), { target: { value: "superseded" } });
+    fireEvent.click(screen.getByTestId("ssl-revoke-confirm"));
+    const password = await screen.findByTestId("input-sudo-modal-password");
+    fireEvent.change(password, { target: { value: "secret" } });
+    fireEvent.submit(password.closest("form")!);
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ description: "sslAdmin.revoke.renewing domain=a.com" }),
+      ),
+    );
+    const sent = mockApiFetch.mock.calls.filter(([p]) => p === "/api/v1/admin/ssl/revoke");
+    expect(JSON.parse(sent[sent.length - 1][1].body)).toEqual({ domain_id: D1, reason: "superseded" });
+  });
+
   it("shows each service's certificate and uploads one for the mail server", async () => {
     routes((path, init) =>
       path === "/api/v1/admin/ssl/services/mail" && init?.method === "PUT"

@@ -251,6 +251,14 @@ pub enum Action {
         /// A full host name, lower-case.
         name: String,
     },
+    /// What revoking the web server's certificate for `host` needs: the certificate, its issuer
+    /// and the web server's ACME account keys there (see [`crate::webcerts::read_acme`]).
+    /// Answered with that, or `null` when there is no certificate for the name. The keys are
+    /// secrets: never logged.
+    ReadAcmeMaterial {
+        /// A plain host name.
+        host: String,
+    },
     /// Removes a tenant's two (empty) directories after its files were
     /// deleted. Never deletes any file: a non-empty directory is a failure.
     RemoveTenant {
@@ -297,6 +305,7 @@ impl Action {
             Self::ReadResolvers => "read_resolvers",
             Self::SetResolvers { .. } => "set_resolvers",
             Self::SetHostname { .. } => "set_hostname",
+            Self::ReadAcmeMaterial { .. } => "read_acme_material",
         }
     }
 }

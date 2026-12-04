@@ -246,6 +246,15 @@ fn execute(
                 .transpose()
         });
     }
+    if let Action::ReadAcmeMaterial { host } = action {
+        return crate::webcerts::read_acme(&config.server.caddy_data, host).and_then(|found| {
+            found
+                .map(|m| {
+                    serde_json::to_value(m).map_err(|_| (ErrorCode::Failed, "unreadable answer"))
+                })
+                .transpose()
+        });
+    }
     if let Action::ReadSsh = action {
         return crate::sshaccess::read_all(&config.server).map(Some);
     }
@@ -319,7 +328,8 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
         | Action::SetAddresses { .. }
         | Action::ReadResolvers
         | Action::SetResolvers { .. }
-        | Action::SetHostname { .. } => Ok(()),
+        | Action::SetHostname { .. }
+        | Action::ReadAcmeMaterial { .. } => Ok(()),
         Action::AddSshKey { key } => crate::sshaccess::add_key(&config.server, key),
         Action::RemoveSshKey { blob } => crate::sshaccess::remove_key(&config.server, blob),
         Action::SetSshSettings {

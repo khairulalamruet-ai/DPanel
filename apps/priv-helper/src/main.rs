@@ -100,6 +100,30 @@ fn main() -> ExitCode {
             _ => ExitCode::from(64),
         };
     }
+    // The revocation reader: the certificate, its issuer and the account keys there, as JSON.
+    if std::env::args().nth(1).as_deref() == Some("readacme") {
+        let args: Vec<String> = std::env::args().collect();
+        return match (args.get(2), args.get(3)) {
+            (Some(data), Some(host)) if args.len() == 4 => {
+                match builtpanel_priv_helper::webcerts::read_acme_copy(
+                    std::path::Path::new(data),
+                    host,
+                ) {
+                    Ok(found) => {
+                        let text = serde_json::to_string(&found).unwrap_or_default();
+                        let mut out = std::io::stdout().lock();
+                        if std::io::Write::write_all(&mut out, text.as_bytes()).is_ok() {
+                            ExitCode::SUCCESS
+                        } else {
+                            ExitCode::FAILURE
+                        }
+                    }
+                    Err(_) => ExitCode::FAILURE,
+                }
+            }
+            _ => ExitCode::from(64),
+        };
+    }
     // The file worker: started by the helper itself, as the tenant's user id.
     if std::env::args().nth(1).as_deref() == Some("fileop") {
         let root = std::env::args().nth(3).map(PathBuf::from);

@@ -1269,6 +1269,57 @@ impl WebContext {
             })
     }
 
+    /// What revoking `host`'s certificate needs (T05.26): the newest certificate, its CA and
+    /// the web server's account keys there, read like [`Self::stored_certificate`]; `None` when
+    /// it has no certificate for the name.
+    ///
+    /// # Errors
+    /// [`AgentError`]: the files cannot be read, or this node has no way to them.
+    pub(crate) async fn acme_material(
+        &self,
+        host: &str,
+    ) -> Result<Option<builtpanel_priv_helper::webcerts::AcmeMaterial>, AgentError> {
+        let cancelled = |_| AgentError::new(ErrorCode::Internal, "cancelled").retryable();
+        if let Some(data) = self.settings.data_dir.clone() {
+            let host = host.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                builtpanel_priv_helper::webcerts::read_acme_copy(&data, &host)
+            })
+            .await
+            .map_err(cancelled)?
+            .map_err(|(_, why)| {
+                AgentError::new(
+                    ErrorCode::Internal,
+                    format!("the web server's certificate cannot be read: {why}"),
+                )
+            });
+        }
+        let Some(socket) = self.helper_socket.get().cloned() else {
+            return Err(AgentError::new(
+                ErrorCode::UnsupportedOperation,
+                "this node cannot reach the web server's stored certificates",
+            ));
+        };
+        let host = host.to_owned();
+        let data = tokio::task::spawn_blocking(move || {
+            crate::ops::tenant::ask_helper_data(
+                &socket,
+                builtpanel_priv_helper::protocol::Action::ReadAcmeMaterial { host },
+            )
+        })
+        .await
+        .map_err(cancelled)??;
+        data.filter(|d| !d.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| {
+                AgentError::new(
+                    ErrorCode::Internal,
+                    "the privileged helper gave an unreadable certificate",
+                )
+            })
+    }
+
     /// The certificates the web server shows for the panel's own names.
     pub(crate) async fn probe_panel(self: &Arc<Self>) -> Vec<CertificateInfo> {
         let hosts: BTreeSet<String> = self.panel_hosts().into_iter().collect();
