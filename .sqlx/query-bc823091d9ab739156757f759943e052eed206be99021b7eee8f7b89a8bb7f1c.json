@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT fqdn FROM domains\n         WHERE fqdn = $1 OR ($2 = 'suffix' AND fqdn LIKE '%.' || $1)\n         ORDER BY fqdn LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "fqdn",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "domains",
+            "name": "fqdn"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bc823091d9ab739156757f759943e052eed206be99021b7eee8f7b89a8bb7f1c"
+}

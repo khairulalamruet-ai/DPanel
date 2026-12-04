@@ -5862,3 +5862,185 @@ async fn administrators_list_add_resync_and_delete_every_zone(pool: PgPool) {
         ]
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn the_blacklist_closes_names_exactly_or_below_and_the_panels_own_names(pool: PgPool) {
+    const LIST: &str = "/api/v1/admin/dns/blacklist";
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let (status, _) = e
+        .call(
+            Some(&a),
+            "POST",
+            CLIENT,
+            Some(domain("shop.example.org")),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Many at once; `*.` means the name and below; a name already hosted is told, not touched.
+    let (status, added) = e
+        .call(
+            Some(&root),
+            "POST",
+            LIST,
+            Some(json!({"names": "Bank.com, *.example.org\nexact.net", "reason": "phishing"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(added["added"].as_array().unwrap().len(), 3);
+    assert_eq!(added["existing"], 0);
+    assert_eq!(
+        added["hosted"],
+        json!([{"name": "example.org", "domains": ["shop.example.org"]}])
+    );
+    let (_, again) = e
+        .call(
+            Some(&root),
+            "POST",
+            LIST,
+            Some(json!({"names": "bank.com"})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (
+            again["added"].as_array().unwrap().len(),
+            again["existing"].as_u64()
+        ),
+        (0, Some(1))
+    );
+    let (status, bad) = e
+        .call(
+            Some(&root),
+            "POST",
+            LIST,
+            Some(json!({"names": "no way!"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            LIST,
+            Some(json!({"names": "a.net", "match": "glob"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, list) = e.call(Some(&root), "GET", LIST, None, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let rules: Vec<(String, String)> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_owned(),
+                r["match"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            ("bank.com".to_owned(), "exact".to_owned()),
+            ("exact.net".to_owned(), "exact".to_owned()),
+            ("example.org".to_owned(), "suffix".to_owned()),
+        ]
+    );
+    assert_eq!(list["items"][0]["reason"], "phishing");
+
+    // What is closed, and what is not.
+    sqlx::query("UPDATE nodes SET hostname = 'server1.host.net'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    builtpanel_settings::set(
+        &e.settings,
+        &mut tx,
+        "domains",
+        Scope::Global,
+        json!({"nameserver_1": "ns1.host.net."})
+            .as_object()
+            .unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for name in [
+        "bank.com",
+        "example.org",
+        "new.example.org",
+        "exact.net",
+        "server1.host.net",
+        "ns1.host.net",
+    ] {
+        let (status, body) = e
+            .call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+        assert_eq!(
+            (status, body["errors"][0]["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("domain_blocked")),
+            "{name}"
+        );
+        assert!(
+            !body.to_string().contains("phishing"),
+            "the reason is for administrators"
+        );
+    }
+    for name in [
+        "www.bank.com",
+        "example.org.uk",
+        "sub.exact.net",
+        "host.net",
+    ] {
+        let (status, body) = e
+            .call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{name}: {body}");
+    }
+    // Administrators adding for an account are held to the same list.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "POST",
+            ADMIN,
+            Some(json!({"fqdn": "other.example.org", "user_id": alice})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Deleting opens the name again.
+    let id = list["items"][0]["id"].clone();
+    let (status, removed) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            LIST,
+            Some(json!({"ids": [id]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["names"], json!(["bank.com"]));
+    let (status, _) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("bank.com")), true)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = e.call(Some(&a), "GET", LIST, None, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

@@ -31,6 +31,7 @@
 
 pub mod dns;
 pub mod dns_admin;
+pub mod dns_blacklist;
 pub mod error_pages;
 pub mod nameservers;
 pub mod pagecache;
@@ -140,6 +141,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(ssl_services::admin_router())
         .merge(dns::admin_router())
         .merge(dns_admin::admin_router())
+        .merge(dns_blacklist::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -283,6 +285,8 @@ async fn client_hosting(state: &DomainsState, who: &Principal) -> Result<Hosting
 struct Policy {
     permit_subdomain_sharing: bool,
     blocklist: Blocklist,
+    /// The panel's own name servers (T21.05): nobody may host them.
+    nameservers: Vec<String>,
 }
 
 async fn policy(state: &DomainsState) -> Result<Policy, AppError> {
@@ -308,6 +312,12 @@ async fn policy(state: &DomainsState) -> Result<Policy, AppError> {
         // Entries were validated as names when they were saved; one that still
         // fails now (the rules changed) closes nothing rather than everything.
         blocklist: Blocklist::new(entries).unwrap_or_default(),
+        nameservers: (1..=4)
+            .filter_map(|n| values.get(&format!("nameserver_{n}")))
+            .filter_map(serde_json::Value::as_str)
+            .map(|v| v.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|v| !v.is_empty())
+            .collect(),
     })
 }
 
@@ -420,6 +430,19 @@ async fn add_domain(
         .blocklist
         .check(&fqdn)
         .map_err(|e| field("fqdn", &e))?;
+    // The administrators' blacklist (T21.05) and the panel's own names: its name servers and
+    // its nodes' hostnames. The answer is the same as for the list above, without the reason.
+    let name = fqdn.as_str();
+    if policy.nameservers.iter().any(|ns| ns == name)
+        || builtpanel_database::domain_blacklist::blocks(&state.db, name)
+            .await
+            .map_err(internal)?
+        || builtpanel_database::domain_blacklist::is_node_hostname(&state.db, name)
+            .await
+            .map_err(internal)?
+    {
+        return Err(field("fqdn", &DomainError::Blocked));
+    }
 
     let mut tx = state.db.begin().await.map_err(internal)?;
     domains::lock_tenant(&mut tx, hosting.tenant.id)
@@ -1196,7 +1219,7 @@ pub async fn client_delete(
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
         ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
         ssl_services::reset, dns_admin::list, dns_admin::create, dns_admin::delete,
-        dns_admin::resync
+        dns_admin::resync, dns_blacklist::list, dns_blacklist::add, dns_blacklist::remove
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1217,7 +1240,9 @@ pub async fn client_delete(
         ssl_services::ServiceCertificateView, ssl_services::ServiceCertificateList,
         ssl_services::ChooseServiceCertificate, ssl_services::ServiceCertificateChosen,
         dns_admin::ZoneEntry, dns_admin::ZoneList, dns_admin::ZoneIds, dns_admin::ZonesDone,
-        dns_admin::NewZone, dns_admin::ZoneCreated
+        dns_admin::NewZone, dns_admin::ZoneCreated, dns_blacklist::BlacklistRule,
+        dns_blacklist::BlacklistList, dns_blacklist::AddBlacklist, dns_blacklist::HostedMatch,
+        dns_blacklist::BlacklistAdded, dns_blacklist::BlacklistIds, dns_blacklist::BlacklistRemoved
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

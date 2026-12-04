@@ -311,6 +311,12 @@ impl Blocklist {
         Ok(Self(list))
     }
 
+    /// The entries, lower-case ASCII.
+    #[must_use]
+    pub fn entries(&self) -> &[String] {
+        &self.0
+    }
+
     /// Refuses a name that is, or lies below, an entry.
     ///
     /// # Errors

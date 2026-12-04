@@ -19,6 +19,7 @@ pub mod container_images;
 pub mod cron_jobs;
 pub mod databases;
 pub mod dns;
+pub mod domain_blacklist;
 pub mod domain_ips;
 pub mod domain_policies;
 pub mod domains;
