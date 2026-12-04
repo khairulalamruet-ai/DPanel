@@ -9137,6 +9137,209 @@
         ]
       }
     },
+    "/api/v1/admin/nodes/{id}/resolvers": {
+      "get": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "The resolvers a server uses now, read on the server.",
+        "operationId": "adminGetResolvers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The resolvers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolversView"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node has not answered yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodePending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_revoked`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Sets a server's resolvers. Each one is asked a question on the server first; when one does\nnot answer, nothing changes (422).",
+        "operationId": "adminSetResolvers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetResolvers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The resolvers now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolversView"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node has not answered yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodePending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_revoked`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not 1-3 usable addresses, or one did not answer (`refused_by_node`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/nodes/{id}/revoke": {
       "post": {
         "tags": [
@@ -39826,6 +40029,20 @@
           }
         }
       },
+      "NodePending": {
+        "type": "object",
+        "description": "The node has not answered yet; the operation goes on.",
+        "required": [
+          "operation_id"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Follow it under `/api/v1/admin/operations/{id}`."
+          }
+        }
+      },
       "NodePointView": {
         "type": "object",
         "description": "One point of a node's usage.",
@@ -42352,6 +42569,27 @@
         },
         "additionalProperties": false
       },
+      "ResolversView": {
+        "type": "object",
+        "description": "The resolvers a server uses.",
+        "required": [
+          "servers",
+          "via"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "In the order they are asked."
+          },
+          "via": {
+            "type": "string",
+            "description": "How they are set on the server: `systemd-resolved` or `resolv.conf`."
+          }
+        }
+      },
       "Resources": {
         "type": "object",
         "description": "The resources of a plan's containers. `-1` means unlimited.",
@@ -44045,6 +44283,23 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetResolvers": {
+        "type": "object",
+        "description": "New resolvers for a server.",
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One to three addresses, in the order they are asked."
           }
         },
         "additionalProperties": false

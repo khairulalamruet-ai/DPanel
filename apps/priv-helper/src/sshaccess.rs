@@ -119,7 +119,7 @@ fn path_text(path: &Path) -> Result<&str, Failure> {
 }
 
 /// A file's text; empty when the file is not there.
-fn read_file(env: &Env, path: &str) -> Option<String> {
+pub(crate) fn read_file(env: &Env, path: &str) -> Option<String> {
     let bytes = run_io(
         env,
         "/usr/bin/sh",
@@ -130,7 +130,7 @@ fn read_file(env: &Env, path: &str) -> Option<String> {
 }
 
 /// Writes a file in one step (beside it, then renamed over it), with the given mode.
-fn write_atomic(env: &Env, path: &str, mode: &str, content: &str) -> bool {
+pub(crate) fn write_atomic(env: &Env, path: &str, mode: &str, content: &str) -> bool {
     run_io(
         env,
         "/usr/bin/sh",

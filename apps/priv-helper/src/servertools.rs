@@ -45,6 +45,19 @@ pub struct Env {
     pub caddy_data: PathBuf,
     /// The list of addresses the panel put on interfaces (see [`crate::addresses`]).
     pub addresses_state: PathBuf,
+    /// The resolver file programs read (see [`crate::netconf`]).
+    pub resolv_conf: PathBuf,
+    /// The file systemd-resolved writes its upstream resolvers to; when it is there, the
+    /// resolvers are set through systemd-resolved.
+    pub resolved_upstream: PathBuf,
+    /// The drop-in file the panel writes systemd-resolved's resolvers to.
+    pub resolved_dropin: PathBuf,
+    /// The static host table.
+    pub hosts: PathBuf,
+    /// `systemctl` (restarts systemd-resolved).
+    pub systemctl: PathBuf,
+    /// `hostnamectl` (sets the host name).
+    pub hostnamectl: PathBuf,
 }
 
 impl Default for Env {
@@ -60,6 +73,12 @@ impl Default for Env {
             root_keys: "/root/.ssh/authorized_keys".into(),
             caddy_data: crate::webcerts::CADDY_DATA.into(),
             addresses_state: "/var/lib/builtpanel-priv-helper/addresses.json".into(),
+            resolv_conf: "/etc/resolv.conf".into(),
+            resolved_upstream: "/run/systemd/resolve/resolv.conf".into(),
+            resolved_dropin: "/etc/systemd/resolved.conf.d/90-builtpanel.conf".into(),
+            hosts: "/etc/hosts".into(),
+            systemctl: "/usr/bin/systemctl".into(),
+            hostnamectl: "/usr/bin/hostnamectl".into(),
         }
     }
 }

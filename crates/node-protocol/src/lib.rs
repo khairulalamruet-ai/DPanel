@@ -1578,6 +1578,9 @@ pub struct ServerStats {
 /// Most addresses one report carries ([`Output::Addresses`]).
 pub const MAX_INTERFACE_ADDRESSES: usize = 1024;
 
+/// Most resolvers a node is given ([`Operation::SetResolvers`]).
+pub const MAX_RESOLVERS: usize = 3;
+
 /// An address of one of the server's network interfaces (the IP list, T20.01). Loopback,
 /// link-local addresses and the bridges of the container engine are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2804,6 +2807,15 @@ pub enum Operation {
         /// At most [`MAX_INTERFACE_ADDRESSES`].
         items: Vec<InterfaceAddress>,
     },
+    /// The resolvers the server uses. Answered with [`Output::Resolvers`].
+    ReadResolvers,
+    /// Makes these the server's resolvers, after asking each one a question: when one does not
+    /// answer, nothing changes and the operation fails with `invalid_arguments`. Answered with
+    /// [`Output::Resolvers`].
+    SetResolvers {
+        /// 1 to [`MAX_RESOLVERS`] addresses, in the order they are asked.
+        servers: Vec<std::net::IpAddr>,
+    },
     /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
     /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
     TrustSshCa {
@@ -3517,6 +3529,8 @@ impl Operation {
         "report_server_hardware",
         "report_addresses",
         "set_panel_addresses",
+        "read_resolvers",
+        "set_resolvers",
         "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
@@ -3682,6 +3696,8 @@ impl Operation {
             Self::ReportServerHardware => "report_server_hardware",
             Self::ReportAddresses => "report_addresses",
             Self::SetPanelAddresses { .. } => "set_panel_addresses",
+            Self::ReadResolvers => "read_resolvers",
+            Self::SetResolvers { .. } => "set_resolvers",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
@@ -4295,6 +4311,13 @@ pub enum Output {
     PanelAddressesSet {
         /// The addresses that could not be put on their interface.
         failed: Vec<String>,
+    },
+    /// Answer to [`Operation::ReadResolvers`] and [`Operation::SetResolvers`].
+    Resolvers {
+        /// The resolvers, in the order they are asked (as the server's files spell them).
+        servers: Vec<String>,
+        /// How they are set: `systemd-resolved` or `resolv.conf`.
+        via: String,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -5632,6 +5655,10 @@ mod tests {
             Operation::ReportServerHardware,
             Operation::ReportAddresses,
             Operation::SetPanelAddresses { items: vec![] },
+            Operation::ReadResolvers,
+            Operation::SetResolvers {
+                servers: vec!["1.1.1.1".parse().unwrap()],
+            },
             Operation::TrustSshCa {
                 public_key: "ssh-ed25519 AAAA ca".into(),
             },
@@ -5679,7 +5706,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            120,
+            122,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

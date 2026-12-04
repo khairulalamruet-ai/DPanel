@@ -46,6 +46,7 @@ pub mod pg;
 pub mod pgimport;
 pub mod pgsplit;
 pub mod pma;
+pub mod resolvers;
 pub mod runtimeapp;
 pub mod scan;
 pub mod server;
@@ -323,6 +324,14 @@ impl Registry {
             registry.register("set_panel_addresses", {
                 let context = context.clone();
                 move |op| addresses::set_panel_addresses(context.clone(), op)
+            });
+            registry.register("read_resolvers", {
+                let context = context.clone();
+                move |op| resolvers::read_resolvers(context.clone(), op)
+            });
+            registry.register("set_resolvers", {
+                let context = context.clone();
+                move |op| resolvers::set_resolvers(context.clone(), op)
             });
             registry.register("set_timezone", {
                 let context = context.clone();

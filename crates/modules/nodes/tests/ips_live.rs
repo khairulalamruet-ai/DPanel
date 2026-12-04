@@ -1175,3 +1175,174 @@ async fn migrating_addresses_needs_a_recent_password(pool: PgPool) {
         (StatusCode::FORBIDDEN, "reauth_required")
     );
 }
+
+/// Plays the node: answers the next pending operation of this kind with an output or an error.
+fn answer_op(
+    pool: PgPool,
+    node_id: Uuid,
+    kind: &'static str,
+    answer: Result<Value, Value>,
+) -> tokio::task::JoinHandle<Value> {
+    tokio::spawn(async move {
+        loop {
+            let row: Option<(Uuid, Value)> = sqlx::query_as(
+                "SELECT id, payload FROM operations WHERE kind = $1 AND status = 'pending' AND node_id = $2",
+            )
+            .bind(kind)
+            .bind(node_id)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            if let Some((id, payload)) = row {
+                sqlx::query(
+                    "UPDATE operations SET status = 'dispatched', attempts = 1 WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+                let (status, output, error) = match &answer {
+                    Ok(o) => ("succeeded", Some(o.clone()), None),
+                    Err(e) => ("failed", None, Some(e.clone())),
+                };
+                sqlx::query("UPDATE operations SET status = $2, output = $3, error = $4, finished_at = now() WHERE id = $1")
+                    .bind(id)
+                    .bind(status)
+                    .bind(output)
+                    .bind(error)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                return payload;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_servers_resolvers_are_read_and_set_only_when_they_answer(pool: PgPool) {
+    use builtpanel_node_protocol::Output;
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let path = format!("/api/v1/admin/nodes/{a}/resolvers");
+    let out = |servers: &[&str], via: &str| {
+        serde_json::to_value(Output::Resolvers {
+            servers: servers.iter().map(|s| (*s).to_owned()).collect(),
+            via: via.to_owned(),
+        })
+        .unwrap()
+    };
+
+    let node_side = answer_op(
+        pool.clone(),
+        a,
+        "read_resolvers",
+        Ok(out(&["10.0.0.2"], "systemd-resolved")),
+    );
+    let (status, body) = e.send(&root, "GET", &path, None).await;
+    node_side.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"servers": ["10.0.0.2"], "via": "systemd-resolved"})
+    );
+
+    // Checked before anything is sent.
+    for bad in [
+        json!([]),
+        json!(["1.1.1.1", "1.1.1.1"]),
+        json!(["dns.google"]),
+        json!(["1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9"]),
+    ] {
+        let (status, body) = e
+            .send(&root, "PUT", &path, Some(json!({"servers": bad})))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    let sent: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM operations WHERE kind = 'set_resolvers'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sent, 0);
+
+    // One that does not answer: the node refuses and nothing changes.
+    let node_side = answer_op(
+        pool.clone(),
+        a,
+        "set_resolvers",
+        Err(
+            json!({"code": "invalid_arguments", "message": "did not answer: 192.0.2.1", "retryable": false}),
+        ),
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &path,
+            Some(json!({"servers": ["1.1.1.1", "192.0.2.1"]})),
+        )
+        .await;
+    node_side.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["errors"][0]["code"], "refused_by_node");
+    assert!(
+        body["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("192.0.2.1")
+    );
+
+    let node_side = answer_op(
+        pool.clone(),
+        a,
+        "set_resolvers",
+        Ok(out(&["1.1.1.1", "2606:4700:4700::1111"], "resolv.conf")),
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &path,
+            Some(json!({"servers": ["1.1.1.1", "2606:4700:4700::1111"]})),
+        )
+        .await;
+    let payload = node_side.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["servers"], json!(["1.1.1.1", "2606:4700:4700::1111"]));
+    assert_eq!(
+        payload["servers"],
+        json!(["1.1.1.1", "2606:4700:4700::1111"])
+    );
+    let log = audit(&pool).await;
+    let (action, meta) = log.last().unwrap();
+    assert_eq!(action, "networking.resolvers_set");
+    assert_eq!(meta["servers"], json!(["1.1.1.1", "2606:4700:4700::1111"]));
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn setting_resolvers_needs_a_recent_password(pool: PgPool) {
+    let e = env(&pool, None, 0);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &format!("/api/v1/admin/nodes/{a}/resolvers"),
+            Some(json!({"servers": ["1.1.1.1"]})),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "reauth_required")
+    );
+}

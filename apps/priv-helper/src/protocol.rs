@@ -236,6 +236,15 @@ pub enum Action {
         /// [`crate::addresses::MAX_ADDRESSES`].
         items: Vec<crate::addresses::ManagedAddress>,
     },
+    /// The resolvers the server uses (see [`crate::netconf`]). Answered with
+    /// `{"servers": [...], "via": "systemd-resolved" | "resolv.conf"}`.
+    ReadResolvers,
+    /// Makes these the server's resolvers (1-3 addresses; the agent has checked that each one
+    /// answers). Answered like [`Action::ReadResolvers`].
+    SetResolvers {
+        /// The addresses, in the order they are asked.
+        servers: Vec<String>,
+    },
     /// Removes a tenant's two (empty) directories after its files were
     /// deleted. Never deletes any file: a non-empty directory is a failure.
     RemoveTenant {
@@ -279,6 +288,8 @@ impl Action {
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::RemoveTenant { .. } => "remove_tenant",
             Self::SetAddresses { .. } => "set_addresses",
+            Self::ReadResolvers => "read_resolvers",
+            Self::SetResolvers { .. } => "set_resolvers",
         }
     }
 }

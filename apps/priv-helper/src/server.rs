@@ -252,7 +252,24 @@ fn execute(
     if let Action::SetAddresses { items } = action {
         return crate::addresses::set(&config.server, items).map(Some);
     }
+    if let Action::ReadResolvers = action {
+        return typed_answer(crate::netconf::read(&config.server));
+    }
+    if let Action::SetResolvers { servers } = action {
+        return typed_answer(crate::netconf::set(&config.server, servers));
+    }
     execute_one(action, config).map(|()| None)
+}
+
+/// A typed answer as the JSON the agent gets.
+fn typed_answer<T: serde::Serialize>(
+    result: Result<T, (ErrorCode, &'static str)>,
+) -> Result<Option<serde_json::Value>, (ErrorCode, &'static str)> {
+    result.and_then(|r| {
+        serde_json::to_value(r)
+            .map(Some)
+            .map_err(|_| (ErrorCode::Failed, "unreadable answer"))
+    })
 }
 
 fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'static str)> {
@@ -294,7 +311,11 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
         Action::SignalHost { pid, kill } => {
             crate::servertools::signal_host(&config.server, *pid, *kill)
         }
-        Action::ReadSsh | Action::ReadWebCertificate { .. } | Action::SetAddresses { .. } => Ok(()),
+        Action::ReadSsh
+        | Action::ReadWebCertificate { .. }
+        | Action::SetAddresses { .. }
+        | Action::ReadResolvers
+        | Action::SetResolvers { .. } => Ok(()),
         Action::AddSshKey { key } => crate::sshaccess::add_key(&config.server, key),
         Action::RemoveSshKey { blob } => crate::sshaccess::remove_key(&config.server, blob),
         Action::SetSshSettings {
