@@ -43,6 +43,12 @@ sync_tree() {
         --exclude .git --exclude target --exclude node_modules --exclude dist \
         --exclude playwright-report --exclude test-results --exclude .claude \
         "$@" "$ROOT/" "$BUILTPANEL_REMOTE_HOST:$REMOTE_DIR/"
+    # The Rust build output is shared by every worktree, and Cargo decides what to rebuild from
+    # file times. rsync keeps the times of the workstation, so a file that differs between two
+    # worktrees but is older than the other worktree's last build is taken as built (and the
+    # other worktree's code is tested). When the last sync was from another worktree, our own
+    # crates' files get the current time; third-party crates are not affected.
+    remote "m=\$HOME/target-rust/.last-worktree; if [ \"\$(cat \"\$m\" 2>/dev/null)\" != '$NAME' ]; then (cd '$REMOTE_DIR' && find apps crates migrations -type f -exec touch {} + 2>/dev/null); mkdir -p \"\$HOME/target-rust\"; echo '$NAME' > \"\$m\"; fi"
 }
 
 rust_checks() {
@@ -112,7 +118,7 @@ python3 - <<'PRUNE'
 import collections, os, re
 deps = os.path.join(os.environ["CARGO_TARGET_DIR"], "debug", "deps")
 groups = collections.defaultdict(list)
-for name in os.listdir(deps):
+for name in (os.listdir(deps) if os.path.isdir(deps) else []):
     m = re.match(r"^(lib)?(.+?)-([0-9a-f]{16})(\.[a-z]+)?$", name)
     if not m:
         continue
