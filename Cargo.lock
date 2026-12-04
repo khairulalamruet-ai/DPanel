@@ -536,6 +536,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "builtpanel-api-keys"
+version = "0.1.39"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "builtpanel-http-kit",
+ "builtpanel-session",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "time",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "builtpanel-audit"
 version = "0.1.39"
 dependencies = [
@@ -659,6 +680,7 @@ name = "builtpanel-control-api"
 version = "0.1.39"
 dependencies = [
  "axum",
+ "builtpanel-api-keys",
  "builtpanel-audit",
  "builtpanel-auth-core",
  "builtpanel-backup",
@@ -1004,12 +1026,14 @@ version = "0.1.39"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "builtpanel-api-keys",
  "builtpanel-audit",
  "builtpanel-auth-core",
  "builtpanel-cache",
  "builtpanel-database",
  "builtpanel-domain",
  "builtpanel-http-kit",
+ "builtpanel-rbac",
  "builtpanel-session",
  "getrandom 0.4.3",
  "secrecy",

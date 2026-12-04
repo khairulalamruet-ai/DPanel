@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 builtpanel-auth-core.workspace = true
+builtpanel-api-keys.workspace = true
+builtpanel-rbac.workspace = true
 builtpanel-audit.workspace = true
 builtpanel-cache.workspace = true
 builtpanel-database.workspace = true

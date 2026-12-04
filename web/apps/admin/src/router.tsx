@@ -62,7 +62,7 @@ import {
   DomainsHub,
   type DomainsTab,
   AppInstallerPage,
-  ApiTokensPage,
+  ApiCredentialsPage,
   SupportReportPage,
   AdminDnsClusterPage,
   AppsPage,
@@ -656,17 +656,17 @@ const appInstallerRoute = createRoute({
   component: AppInstallerPage,
 });
 
-// 50. API Tokens & Docs routes (T18.11)
+// API Credentials > API Keys, MCP Configuration (T18.11)
 const apiTokensRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/tokens",
-  component: ApiTokensPage,
+  path: "/api-credentials/$tab",
+  component: ApiCredentialsPage,
 });
 
 const adminApiTokensRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/admin/api-tokens",
-  component: ApiTokensPage,
+  component: () => <ApiCredentialsPage tab="keys" />,
 });
 const adminSupportReportRoute = createRoute({
   getParentRoute: () => rootRoute,

@@ -201,17 +201,18 @@ async fn app(pool: &PgPool) -> App {
             .into_iter()
             .collect(),
     );
+    builtpanel_api_keys::set_catalog(builtpanel_api_keys::Catalog::from_openapi(
+        &serde_json::to_value(openapi::document()).unwrap(),
+    ));
     let router = app::router(
-        mount.service().layer(axum::middleware::from_fn_with_state(
-            builtpanel_mod_license::Restrictor::new(pool.clone()),
-            builtpanel_mod_license::restrict,
-        )),
+        app::guarded(mount.service(), pool.clone()),
         Vec::new().into(),
     );
     // A real server tells the handlers who is on the other end; a test must too.
     let router = router.layer(axum::extract::connect_info::MockConnectInfo(
         std::net::SocketAddr::from(([198, 51, 100, 7], 40_000)),
     ));
+    builtpanel_api_keys::set_router(router.clone());
     App {
         _one: one,
         router,
@@ -317,6 +318,38 @@ impl App {
             headers,
             serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+        )
+    }
+}
+
+impl App {
+    /// A request with an API key (and no session).
+    async fn send_key(
+        &self,
+        key: &str,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        let req = match body {
+            Some(b) => req
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(b.to_string()))
+                .unwrap(),
+            None => req.body(Body::empty()).unwrap(),
+        };
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
     }
 }
@@ -792,4 +825,213 @@ async fn the_api_resists_the_usual_attacks(pool: PgPool) {
         5,
     )
     .await;
+    an_api_key_reaches_only_what_it_covers(pool.clone(), 6).await;
+}
+
+/// An API key (T18.11): it reaches the tools it covers and nothing else, never the keys
+/// themselves, only from its addresses; the MCP endpoint offers and runs the same tools; a
+/// removed key stops at once.
+async fn an_api_key_reaches_only_what_it_covers(pool: PgPool, n: u32) {
+    let a = app(&pool).await;
+    let admin = a
+        .account(&format!("keyadmin{n}"), "admin", "super_admin")
+        .await;
+    let who = a.sign_in(admin).await;
+    // Two administrator tools that read without parameters: the key gets the first only.
+    let catalog = builtpanel_api_keys::catalog();
+    let mut reads = catalog
+        .all()
+        .iter()
+        .filter(|t| {
+            t.method == "GET" && t.path.starts_with("/api/v1/admin/") && !t.path.contains('{')
+        })
+        .filter(|t| t.path.ends_with("/administrators") || t.path.ends_with("/audit-logs"));
+    let (given, other) = (reads.next().unwrap().clone(), reads.next().unwrap().clone());
+    let make = |tools: Vec<&str>, ips: Vec<&str>| {
+        json!({ "kind": "mcp", "name": "ci", "tools": tools, "allowed_ips": ips }).to_string()
+    };
+    let (status, _, made) = a
+        .send(
+            Some(&who),
+            true,
+            "POST",
+            "/api/v1/account/api-keys",
+            Some(&make(vec![&given.name], vec![])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let key = made["secret"].as_str().unwrap().to_owned();
+    let id = made["key"]["id"].as_str().unwrap().to_owned();
+    // The key's text is shown once: the list never has it.
+    let (_, _, list) = a
+        .send(Some(&who), false, "GET", "/api/v1/account/api-keys", None)
+        .await;
+    assert!(!list.to_string().contains(&key));
+    assert_eq!(list["keys"][0]["prefix"], json!(key[..8]));
+
+    assert_eq!(
+        a.send_key(&key, "GET", &given.path, None).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = a.send_key(&key, "GET", &other.path, None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("outside_key_scope"))
+    );
+    let (status, body) = a
+        .send_key(&key, "GET", "/api/v1/account/api-keys", None)
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_for_api_keys"))
+    );
+    let fake = format!("bpk_{}", "A".repeat(43));
+    assert_eq!(
+        a.send_key(&fake, "GET", &given.path, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        a.send_key("bpk_short", "GET", &given.path, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // From an address the key does not allow (the test client is 198.51.100.7).
+    let (_, _, far) = a
+        .send(
+            Some(&who),
+            true,
+            "POST",
+            "/api/v1/account/api-keys",
+            Some(&make(vec![&given.name], vec!["10.0.0.0/8"])),
+        )
+        .await;
+    let (status, body) = a
+        .send_key(far["secret"].as_str().unwrap(), "GET", &given.path, None)
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("api_key_address"))
+    );
+
+    // A tool of another area cannot be given.
+    let client_tool = catalog
+        .all()
+        .iter()
+        .find(|t| t.path.starts_with("/api/v1/client/"))
+        .unwrap();
+    let (status, _, _) = a
+        .send(
+            Some(&who),
+            true,
+            "POST",
+            "/api/v1/account/api-keys",
+            Some(&make(vec![&client_tool.name], vec![])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // MCP: the same tools.
+    let rpc = |method: &str, params: Value| json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let (status, init) = a
+        .send_key(
+            &key,
+            "POST",
+            "/api/v1/mcp",
+            Some(rpc(
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18" }),
+            )),
+        )
+        .await;
+    assert_eq!(
+        (status, &init["result"]["protocolVersion"]),
+        (StatusCode::OK, &json!("2025-06-18"))
+    );
+    let (_, listed) = a
+        .send_key(
+            &key,
+            "POST",
+            "/api/v1/mcp",
+            Some(rpc("tools/list", json!({}))),
+        )
+        .await;
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names, vec![given.name.as_str()]);
+    let (_, called) = a
+        .send_key(
+            &key,
+            "POST",
+            "/api/v1/mcp",
+            Some(rpc(
+                "tools/call",
+                json!({ "name": given.name, "arguments": {} }),
+            )),
+        )
+        .await;
+    assert_eq!(called["result"]["isError"], json!(false), "{called}");
+    let (_, refused) = a
+        .send_key(
+            &key,
+            "POST",
+            "/api/v1/mcp",
+            Some(rpc(
+                "tools/call",
+                json!({ "name": other.name, "arguments": {} }),
+            )),
+        )
+        .await;
+    assert!(refused["error"].is_object(), "{refused}");
+    // A session cannot use the MCP endpoint, and switched off it answers no key.
+    let (status, _, _) = a
+        .send(
+            Some(&who),
+            true,
+            "POST",
+            "/api/v1/mcp",
+            Some(&rpc("ping", json!({})).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = a
+        .send(
+            Some(&who),
+            true,
+            "PUT",
+            "/api/v1/admin/api-keys/settings",
+            Some(r#"{"mcp_enabled":false}"#),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = a
+        .send_key(&key, "POST", "/api/v1/mcp", Some(rpc("ping", json!({}))))
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("mcp_disabled"))
+    );
+    assert_eq!(
+        a.send_key(&key, "GET", &given.path, None).await.0,
+        StatusCode::OK
+    );
+
+    // Removed, it stops at once.
+    let (status, _, _) = a
+        .send(
+            Some(&who),
+            true,
+            "POST",
+            "/api/v1/account/api-keys/delete",
+            Some(&json!({ "ids": [id] }).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        a.send_key(&key, "GET", &given.path, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 }

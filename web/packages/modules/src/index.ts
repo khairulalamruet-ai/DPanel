@@ -58,7 +58,7 @@ export * from "./onboarding";
 export * from "./search";
 export * from "./update";
 export * from "./app-installer";
-export * from "./api-tokens";
+export * from "./api-keys";
 export * from "./support-report";
 export type { SslStatus } from "./domains";
 export * from "./tools";

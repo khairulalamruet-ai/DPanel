@@ -609,13 +609,14 @@ async fn main() -> ExitCode {
         std::time::Duration::from_secs(15),
     ));
     // While the license is not good, changes are closed (reading and the license page stay).
-    let app = app::router(
-        mount.service().layer(axum::middleware::from_fn_with_state(
-            builtpanel_mod_license::Restrictor::new(db.clone()),
-            builtpanel_mod_license::restrict,
-        )),
-        trusted_proxies,
-    );
+    // API keys (T18.11): the tools are the operations of the API description; the gate lets a
+    // request that brings a key in, as the key's owner, when the key covers it.
+    builtpanel_api_keys::set_catalog(builtpanel_api_keys::Catalog::from_openapi(
+        &serde_json::to_value(openapi::document()).unwrap_or_default(),
+    ));
+    let app = app::router(app::guarded(mount.service(), db.clone()), trusted_proxies);
+    // The MCP endpoint runs each tool call through the whole application.
+    builtpanel_api_keys::set_router(app.clone());
     // The event relay: hands outbox events to the enabled modules.
     let relay = builtpanel_events::Relay::new(
         db.clone(),

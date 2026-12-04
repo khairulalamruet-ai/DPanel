@@ -4,6 +4,78 @@
  */
 
 export interface paths {
+    "/api/v1/account/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the signed-in account's API keys (never their text). */
+        get: operations["listApiKeys"];
+        put?: never;
+        /** Make an API key. Its text is in the answer only: keep it, it cannot be shown again. */
+        post: operations["createApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/api-keys/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove some of the signed-in account's keys; they stop working at once. */
+        post: operations["deleteApiKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change what one of the signed-in account's keys may do. */
+        put: operations["updateApiKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/api-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The tools the signed-in account may give its keys (its own area of the API), and whether
+         *     the MCP endpoint answers.
+         */
+        get: operations["listApiTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/administrators": {
         parameters: {
             query?: never;
@@ -91,6 +163,26 @@ export interface paths {
         post?: never;
         /** Sign an administrator out everywhere. */
         delete: operations["endAdministratorSessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/api-keys/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch the MCP endpoint on or off for every account. Switched off, keys still reach the
+         *     REST API.
+         */
+        put: operations["updateMcpSettings"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7238,6 +7330,62 @@ export interface components {
             /** @description What it is. */
             title: string;
         };
+        /** @description A key as listed (never its secret). */
+        ApiKey: {
+            /** @description Every tool. */
+            all_tools: boolean;
+            /** @description Where it may be used from; empty is anywhere. */
+            allowed_ips: string[];
+            /** @description RFC 3339. */
+            created_at: string;
+            /** @description RFC 3339, when it stops working. */
+            expires_at?: string | null;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /** @description `api` or `mcp`. */
+            kind: string;
+            /** @description RFC 3339, when it was last used. */
+            last_used_at?: string | null;
+            /** @description Notes: what the key is for. */
+            name: string;
+            /** @description Its first characters (`bpk_Ab12`). */
+            prefix: string;
+            /** @description The tools when not every one. */
+            tools: string[];
+        };
+        /** @description What a key may do, changed. */
+        ApiKeyChange: {
+            /** @description Every tool. */
+            all_tools?: boolean;
+            /** @description Where it may be used from. */
+            allowed_ips?: string[];
+            /** @description Notes. */
+            name: string;
+            /** @description The tools. */
+            tools?: string[];
+        };
+        /** @description Keys to remove. */
+        ApiKeyIds: {
+            /** @description The keys' ids. */
+            ids: string[];
+        };
+        /** @description An account's keys. */
+        ApiKeyList: {
+            /** @description Newest first. */
+            keys: components["schemas"]["ApiKey"][];
+        };
+        /** @description The tools the signed-in account may give its keys, and the MCP endpoint. */
+        ApiTools: {
+            /** @description Whether the MCP endpoint answers. */
+            mcp_enabled: boolean;
+            /** @description The MCP endpoint's path (`/api/v1/mcp`), on this panel's address. */
+            mcp_path: string;
+            /** @description By category, then name. */
+            tools: components["schemas"]["ToolView"][];
+        };
         /** @description The applications. */
         AppList: {
             /** @description Oldest first. */
@@ -8494,6 +8642,13 @@ export interface components {
              */
             username: string;
         };
+        /** @description A key just made: its text is shown this once and kept nowhere. */
+        CreatedApiKey: {
+            /** @description The key. */
+            key: components["schemas"]["ApiKey"];
+            /** @description Its text (`bpk_...`): the `Authorization: Bearer` value. */
+            secret: string;
+        };
         /** @description A channel that was made. */
         CreatedChannel: {
             /** @description The channel. */
@@ -8669,6 +8824,14 @@ export interface components {
         DeleteIps: {
             /** @description 1 to 256 addresses. */
             ids: string[];
+        };
+        /** @description How many keys went. */
+        Deleted: {
+            /**
+             * Format: int64
+             * @description The number removed.
+             */
+            deleted: number;
         };
         /** @description What was removed. */
         DeletedIps: {
@@ -10573,6 +10736,11 @@ export interface components {
             /** @description Where webmail is (empty when there is none). */
             webmail_url: string;
         };
+        /** @description The MCP switch. */
+        McpSettings: {
+            /** @description Whether the MCP endpoint answers (for every account). */
+            mcp_enabled: boolean;
+        };
         /** @description The signed-in account and its session's CSRF token. */
         Me: {
             /** @description Send as `X-CSRF-Token` on POST/PUT/PATCH/DELETE. Keep in memory only. */
@@ -10867,6 +11035,24 @@ export interface components {
              * @description Packets sent.
              */
             packets_sent: number;
+        };
+        /** @description A new key. */
+        NewApiKey: {
+            /** @description Every tool, now and later. */
+            all_tools?: boolean;
+            /** @description Addresses or networks (CIDR) it may be used from; empty is anywhere. */
+            allowed_ips?: string[];
+            /**
+             * Format: int32
+             * @description Days until it stops working (1 to 3650); never when left out.
+             */
+            expires_in_days?: number | null;
+            /** @description `api` (listed under API Keys) or `mcp` (listed under MCP Configuration). */
+            kind: string;
+            /** @description Notes: what the key is for (1 to 200 characters). */
+            name: string;
+            /** @description The tools (operation ids) when not every one. */
+            tools?: string[];
         };
         /** @description A channel to make. */
         NewChannel: {
@@ -13986,6 +14172,21 @@ export interface components {
             /** @description `Area/City`, such as `Asia/Dhaka` or `UTC`. */
             zone: string;
         };
+        /** @description One tool a key may be given. */
+        ToolView: {
+            /** @description Its category (the API's tag). */
+            category: string;
+            /** @description Whether it changes something. */
+            changes: boolean;
+            /** @description What it does. */
+            description: string;
+            /** @description HTTP method. */
+            method: string;
+            /** @description Its name (the API operation's id). */
+            name: string;
+            /** @description The API path. */
+            path: string;
+        };
         /** @description One ranked account. */
         TopItem: {
             /**
@@ -14842,6 +15043,205 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `api` or `mcp`; every key when left out. */
+                kind: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyList"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApiKey"];
+            };
+        };
+        responses: {
+            /** @description The key and, this once, its text */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `too_many_keys` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteApiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyIds"];
+            };
+        };
+        responses: {
+            /** @description How many went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deleted"];
+                };
+            };
+            /** @description `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyChange"];
+            };
+        };
+        responses: {
+            /** @description The key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            /** @description `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid input */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listApiTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tools */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTools"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listAdministrators: {
         parameters: {
             query?: {
@@ -15284,6 +15684,39 @@ export interface operations {
             };
             /** @description No such administrator */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateMcpSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpSettings"];
+            };
+        };
+        responses: {
+            /** @description The switch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpSettings"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

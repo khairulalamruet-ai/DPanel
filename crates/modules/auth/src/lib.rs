@@ -34,6 +34,7 @@
 //! it has no session yet, accepts only `application/json` (which a cross-site
 //! form cannot send without a CORS preflight) and rotates any prior session.
 
+pub mod api_keys;
 pub mod impersonate;
 pub mod mfa;
 mod password;
@@ -182,6 +183,7 @@ pub fn router() -> Router<AuthState> {
         .merge(sessions::router())
         .merge(preferences::router())
         .merge(password::router())
+        .merge(api_keys::router())
 }
 
 /// Login request body.
@@ -749,15 +751,23 @@ impl Modify for SessionCookieScheme {
         login, logout, me, impersonate::redeem,
         mfa::login_mfa, mfa::sudo, mfa::status, mfa::enroll_totp, mfa::confirm_totp,
         mfa::disable_totp, sessions::list, sessions::revoke, sessions::revoke_others,
-        sessions::logout_all, preferences::read, preferences::replace, password::change
+        sessions::logout_all, preferences::read, preferences::replace, password::change,
+        api_keys::list, api_keys::create, api_keys::update, api_keys::remove, api_keys::tools,
+        api_keys::settings
     ),
     components(schemas(
         LoginRequest, Me, Impersonator, impersonate::RedeemRequest, mfa::MfaChallenge, mfa::MfaLoginRequest, mfa::MfaStatus,
         mfa::SudoRequest, mfa::SudoStatus, mfa::TotpEnrollment, mfa::CodeRequest, mfa::BackupCodes, sessions::SessionView, sessions::SessionList,
-        sessions::RevokedCount, preferences::Preferences, password::ChangePassword, password::PasswordChanged
+        sessions::RevokedCount, preferences::Preferences, password::ChangePassword, password::PasswordChanged,
+        api_keys::ApiKeyList, api_keys::NewApiKey, api_keys::ApiKeyChange, api_keys::CreatedApiKey,
+        api_keys::ApiKeyIds, api_keys::Deleted, api_keys::ToolView, api_keys::ApiTools,
+        api_keys::McpSettings, builtpanel_api_keys::store::ApiKey
     )),
     modifiers(&SessionCookieScheme),
-    tags((name = "auth", description = "Login, logout, the current account and two-factor authentication"))
+    tags(
+        (name = "auth", description = "Login, logout, the current account and two-factor authentication"),
+        (name = "api-keys", description = "API keys, their tools and the MCP endpoint")
+    )
 )]
 pub struct AuthApi;
 

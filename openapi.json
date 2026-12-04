@@ -15,6 +15,280 @@
     }
   ],
   "paths": {
+    "/api/v1/account/api-keys": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "List the signed-in account's API keys (never their text).",
+        "operationId": "listApiKeys",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`api` or `mcp`; every key when left out.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keys, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Make an API key. Its text is in the answer only: keep it, it cannot be shown again.",
+        "operationId": "createApiKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The key and, this once, its text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`too_many_keys`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/api-keys/delete": {
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Remove some of the signed-in account's keys; they stop working at once.",
+        "operationId": "deleteApiKeys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How many went",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/api-keys/{id}": {
+      "put": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Change what one of the signed-in account's keys may do.",
+        "operationId": "updateApiKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/api-tools": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "The tools the signed-in account may give its keys (its own area of the API), and whether\nthe MCP endpoint answers.",
+        "operationId": "listApiTools",
+        "responses": {
+          "200": {
+            "description": "The tools",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTools"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/administrators": {
       "get": {
         "tags": [
@@ -658,6 +932,52 @@
           },
           "404": {
             "description": "No such administrator",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/api-keys/settings": {
+      "put": {
+        "tags": [
+          "api-keys"
+        ],
+        "summary": "Switch the MCP endpoint on or off for every account. Switched off, keys still reach the\nREST API.",
+        "operationId": "updateMcpSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The switch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32800,6 +33120,167 @@
           }
         }
       },
+      "ApiKey": {
+        "type": "object",
+        "description": "A key as listed (never its secret).",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "prefix",
+          "all_tools",
+          "tools",
+          "allowed_ips",
+          "created_at"
+        ],
+        "properties": {
+          "all_tools": {
+            "type": "boolean",
+            "description": "Every tool."
+          },
+          "allowed_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where it may be used from; empty is anywhere."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, when it stops working."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`api` or `mcp`."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339, when it was last used."
+          },
+          "name": {
+            "type": "string",
+            "description": "Notes: what the key is for."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Its first characters (`bpk_Ab12`)."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools when not every one."
+          }
+        }
+      },
+      "ApiKeyChange": {
+        "type": "object",
+        "description": "What a key may do, changed.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "all_tools": {
+            "type": "boolean",
+            "description": "Every tool."
+          },
+          "allowed_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where it may be used from."
+          },
+          "name": {
+            "type": "string",
+            "description": "Notes."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiKeyIds": {
+        "type": "object",
+        "description": "Keys to remove.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The keys' ids."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApiKeyList": {
+        "type": "object",
+        "description": "An account's keys.",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiKey"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
+      "ApiTools": {
+        "type": "object",
+        "description": "The tools the signed-in account may give its keys, and the MCP endpoint.",
+        "required": [
+          "tools",
+          "mcp_enabled",
+          "mcp_path"
+        ],
+        "properties": {
+          "mcp_enabled": {
+            "type": "boolean",
+            "description": "Whether the MCP endpoint answers."
+          },
+          "mcp_path": {
+            "type": "string",
+            "description": "The MCP endpoint's path (`/api/v1/mcp`), on this panel's address."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolView"
+            },
+            "description": "By category, then name."
+          }
+        }
+      },
       "AppList": {
         "type": "object",
         "description": "The applications.",
@@ -35390,6 +35871,24 @@
         },
         "additionalProperties": false
       },
+      "CreatedApiKey": {
+        "type": "object",
+        "description": "A key just made: its text is shown this once and kept nowhere.",
+        "required": [
+          "key",
+          "secret"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiKey",
+            "description": "The key."
+          },
+          "secret": {
+            "type": "string",
+            "description": "Its text (`bpk_...`): the `Authorization: Bearer` value."
+          }
+        }
+      },
       "CreatedChannel": {
         "type": "object",
         "description": "A channel that was made.",
@@ -35743,6 +36242,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "Deleted": {
+        "type": "object",
+        "description": "How many keys went.",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number removed.",
+            "minimum": 0
+          }
+        }
       },
       "DeletedIps": {
         "type": "object",
@@ -39549,6 +40063,20 @@
           }
         }
       },
+      "McpSettings": {
+        "type": "object",
+        "description": "The MCP switch.",
+        "required": [
+          "mcp_enabled"
+        ],
+        "properties": {
+          "mcp_enabled": {
+            "type": "boolean",
+            "description": "Whether the MCP endpoint answers (for every account)."
+          }
+        },
+        "additionalProperties": false
+      },
       "Me": {
         "type": "object",
         "description": "The signed-in account and its session's CSRF token.",
@@ -40128,6 +40656,52 @@
             "minimum": 0
           }
         }
+      },
+      "NewApiKey": {
+        "type": "object",
+        "description": "A new key.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "all_tools": {
+            "type": "boolean",
+            "description": "Every tool, now and later."
+          },
+          "allowed_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses or networks (CIDR) it may be used from; empty is anywhere."
+          },
+          "expires_in_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Days until it stops working (1 to 3650); never when left out.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`api` (listed under API Keys) or `mcp` (listed under MCP Configuration)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Notes: what the key is for (1 to 200 characters)."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tools (operation ids) when not every one."
+          }
+        },
+        "additionalProperties": false
       },
       "NewChannel": {
         "type": "object",
@@ -46636,6 +47210,44 @@
         },
         "additionalProperties": false
       },
+      "ToolView": {
+        "type": "object",
+        "description": "One tool a key may be given.",
+        "required": [
+          "name",
+          "method",
+          "path",
+          "category",
+          "description",
+          "changes"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Its category (the API's tag)."
+          },
+          "changes": {
+            "type": "boolean",
+            "description": "Whether it changes something."
+          },
+          "description": {
+            "type": "string",
+            "description": "What it does."
+          },
+          "method": {
+            "type": "string",
+            "description": "HTTP method."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name (the API operation's id)."
+          },
+          "path": {
+            "type": "string",
+            "description": "The API path."
+          }
+        }
+      },
       "TopItem": {
         "type": "object",
         "description": "One ranked account.",
@@ -48479,6 +49091,10 @@
     {
       "name": "auth",
       "description": "Login, logout, the current account and two-factor authentication"
+    },
+    {
+      "name": "api-keys",
+      "description": "API keys, their tools and the MCP endpoint"
     },
     {
       "name": "audit",

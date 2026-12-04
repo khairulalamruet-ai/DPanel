@@ -26,6 +26,7 @@ members = [
     "crates/http-kit",
     "crates/observability",
     "crates/session",
+    "crates/api-keys",
     "crates/rbac",
     "crates/audit",
     "crates/node-protocol",
@@ -86,6 +87,7 @@ builtpanel-database = { path = "crates/database" }
 builtpanel-http-kit = { path = "crates/http-kit" }
 builtpanel-observability = { path = "crates/observability" }
 builtpanel-session = { path = "crates/session" }
+builtpanel-api-keys = { path = "crates/api-keys" }
 builtpanel-rbac = { path = "crates/rbac" }
 builtpanel-audit = { path = "crates/audit" }
 builtpanel-node-protocol = { path = "crates/node-protocol" }

@@ -774,8 +774,17 @@ where
     }
 }
 
+/// A request an API key let in (put in the request's extensions by the API-key gate, never by
+/// the client). It acts as the key's owner: no cookie, so no CSRF check, and `auth_time` 0, so
+/// it is never in sudo mode.
+#[derive(Debug, Clone)]
+pub struct KeyAuth(pub SessionData);
+
 /// Session + CSRF checks shared by the extractors.
 async fn authenticate(parts: &Parts, store: &SessionStore) -> Result<SessionData, AppError> {
+    if let Some(KeyAuth(data)) = parts.extensions.get::<KeyAuth>() {
+        return Ok(data.clone());
+    }
     let Some(value) = cookie_value(&parts.headers) else {
         return Err(AppError::Unauthorized);
     };

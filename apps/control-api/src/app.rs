@@ -93,6 +93,21 @@ pub fn base_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// The module routes as they are served: closed for changes while the license is not good
+/// (the license restrictor), and open to API keys within what each key covers (the API-key
+/// gate, T18.11).
+pub fn guarded(routes: Router, db: builtpanel_database::sqlx::PgPool) -> Router {
+    routes
+        .layer(axum::middleware::from_fn_with_state(
+            builtpanel_mod_license::Restrictor::new(db.clone()),
+            builtpanel_mod_license::restrict,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            db,
+            builtpanel_api_keys::gate::gate,
+        ))
+}
+
 /// Builds the HTTP application around `routes` (the base router alone, or the
 /// module mount's live router).
 ///

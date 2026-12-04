@@ -9,9 +9,9 @@ import { ThemeProvider, ToastProvider } from "@builtpanel/ui";
 import { SessionProvider, useSession, LoginPage, AccountSecurityPage } from "@builtpanel/auth";
 import { queryClient, QueryClientProvider } from "@builtpanel/api";
 import { AppShell, NotFoundPage, RouteErrorFallback } from "@builtpanel/shell";
-import { ClientDashboardPage, ClientDomainsPage, DnsEditorPage, SslPage, PhpManagementPage, ServicesPage, ClientDatabasesPage, FileManagerPage, DiskUsagePage, FtpAccountsPage, ClientBackupsPage, CronJobsPage, LogViewerPage, ClientUsagePage, ClientProcessesPage, ClientWafPage, ClientFirewallPage, AppsPage, ApplicationsPage, ClientEmailPage, ResellerPortalPage, MigrationPage, NotificationBell, NotificationPreferencesPage, ClientToolsPage, CommandPalette, CommandPaletteTrigger } from "@builtpanel/modules";
+import { ClientDashboardPage, ClientDomainsPage, DnsEditorPage, SslPage, PhpManagementPage, ServicesPage, ClientDatabasesPage, FileManagerPage, DiskUsagePage, FtpAccountsPage, ClientBackupsPage, CronJobsPage, LogViewerPage, ClientUsagePage, ClientProcessesPage, ClientWafPage, ClientFirewallPage, AppsPage, ApplicationsPage, ClientEmailPage, ResellerPortalPage, MigrationPage, NotificationBell, NotificationPreferencesPage, ClientToolsPage, ApiCredentialsPage, CommandPalette, CommandPaletteTrigger } from "@builtpanel/modules";
 import { useTranslation } from "@builtpanel/i18n";
-import { LayoutDashboard, ShieldCheck, ShieldAlert, Globe, Lock, Database, Folder, Server, Archive, Clock, FileText, Activity, Terminal, Flame, Boxes, Mail, Briefcase, ArrowRightLeft, Wrench, Code2 } from "lucide-react";
+import { LayoutDashboard, ShieldCheck, ShieldAlert, Globe, Lock, Database, Folder, Server, Archive, Clock, FileText, Activity, Terminal, Flame, Boxes, Mail, Briefcase, ArrowRightLeft, Wrench, Code2, KeyRound, Key, Network } from "lucide-react";
 
 /** The plan feature a menu entry needs; entries that are not listed are always shown. */
 const NAV_FEATURE: Record<string, string> = {
@@ -160,6 +160,16 @@ function AuthenticatedContent() {
       labelKey: "security.nav",
       icon: <ShieldCheck className="h-4 w-4" />,
       href: "/security",
+    },
+    {
+      id: "api-credentials",
+      labelKey: "apiKeys.nav",
+      icon: <KeyRound className="h-4 w-4" />,
+      href: "/api-credentials/keys",
+      children: [
+        { id: "api-keys", labelKey: "apiKeys.menu.keys", icon: <Key className="h-4 w-4" />, href: "/api-credentials/keys" },
+        { id: "api-mcp", labelKey: "apiKeys.menu.mcp", icon: <Network className="h-4 w-4" />, href: "/api-credentials/mcp" },
+      ],
     },
   ];
 
@@ -369,6 +379,12 @@ const securityRoute = createRoute({
   component: AccountSecurityPage,
 });
 
+const apiCredentialsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/api-credentials/$tab",
+  component: ApiCredentialsPage,
+});
+
 const notificationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/notifications",
@@ -395,7 +411,7 @@ const loginRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, domainsRoute, dnsRoute, sslRoute, phpRoute, servicesRoute, databasesRoute, filesRoute, diskUsageRoute, ftpRoute, backupsRoute, cronRoute, toolsRoute, logsRoute, usageRoute, processesRoute, wafRoute, firewallRoute, appsRoute, applicationsRoute, emailRoute, resellerRoute, migrationRoute, securityRoute, notificationsRoute, settingsNotificationsRoute, loginRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, domainsRoute, dnsRoute, sslRoute, phpRoute, servicesRoute, databasesRoute, filesRoute, diskUsageRoute, ftpRoute, backupsRoute, cronRoute, toolsRoute, logsRoute, usageRoute, processesRoute, wafRoute, firewallRoute, appsRoute, applicationsRoute, emailRoute, resellerRoute, migrationRoute, securityRoute, apiCredentialsRoute, notificationsRoute, settingsNotificationsRoute, loginRoute]);
 
 export const router = createRouter({
   routeTree,

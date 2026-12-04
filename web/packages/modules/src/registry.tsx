@@ -94,6 +94,40 @@ export const registeredFrontendModules: FrontendModule[] = [
   },
   {
     manifest: {
+      name: "api-credentials",
+      title: { en: "API Credentials", bn: "API ক্রেডেনশিয়াল" },
+      category: "core",
+      core: true,
+    },
+    adminNav: [
+      {
+        id: "api-credentials",
+        labelKey: "apiKeys.nav",
+        icon: <KeyRound className="h-4 w-4" />,
+        href: "/api-credentials/keys",
+        order: 92,
+        children: [
+          { id: "api-keys", labelKey: "apiKeys.menu.keys", icon: <Key className="h-4 w-4" />, href: "/api-credentials/keys" },
+          { id: "api-mcp", labelKey: "apiKeys.menu.mcp", icon: <Network className="h-4 w-4" />, href: "/api-credentials/mcp" },
+        ],
+      },
+    ],
+    clientNav: [
+      {
+        id: "api-credentials",
+        labelKey: "apiKeys.nav",
+        icon: <KeyRound className="h-4 w-4" />,
+        href: "/api-credentials/keys",
+        order: 92,
+        children: [
+          { id: "api-keys", labelKey: "apiKeys.menu.keys", icon: <Key className="h-4 w-4" />, href: "/api-credentials/keys" },
+          { id: "api-mcp", labelKey: "apiKeys.menu.mcp", icon: <Network className="h-4 w-4" />, href: "/api-credentials/mcp" },
+        ],
+      },
+    ],
+  },
+  {
+    manifest: {
       name: "admin-tools",
       title: { en: "System tools", bn: "সিস্টেম টুলস" },
       category: "core",

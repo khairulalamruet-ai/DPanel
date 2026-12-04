@@ -29,6 +29,7 @@ builtpanel-database.workspace = true
 serde_json = "1"
 builtpanel-http-kit.workspace = true
 builtpanel-mod-admin.workspace = true
+builtpanel-api-keys.workspace = true
 builtpanel-mod-auth.workspace = true
 builtpanel-mod-nodes.workspace = true
 builtpanel-mod-plans.workspace = true
