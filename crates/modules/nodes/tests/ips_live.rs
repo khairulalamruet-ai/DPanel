@@ -1346,3 +1346,183 @@ async fn setting_resolvers_needs_a_recent_password(pool: PgPool) {
         (StatusCode::FORBIDDEN, "reauth_required")
     );
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_new_host_name_is_checked_and_its_mail_server_and_certificates_follow(pool: PgPool) {
+    use builtpanel_node_protocol::Output;
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    detected(&pool, a, &[("eth0", "203.0.113.7", 24)]).await;
+    sqlx::query("UPDATE nodes SET hostname = 'old.example.com' WHERE id = $1")
+        .bind(a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO mail_servers (node_id, hostname, applied_hostname) VALUES ($1, 'old.example.com', 'old.example.com')")
+        .bind(a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (service, source, host) in [
+        ("mail", "automatic", "old.example.com"),
+        ("ftp", "self_signed", "old.example.com"),
+        ("panel", "self_signed", "panel.example.com"),
+    ] {
+        sqlx::query("INSERT INTO service_certificates (node_id, service, source, host, version, applied_version) VALUES ($1, $2, $3, $4, 1, 1)")
+            .bind(a)
+            .bind(service)
+            .bind(source)
+            .bind(host)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let path = format!("/api/v1/admin/nodes/{a}/hostname");
+
+    // Not a full name: refused before anything is sent.
+    for bad in ["srv", "srv_1.example.com", "203.0.113.7"] {
+        let (status, body) = e
+            .send(&root, "PUT", &path, Some(json!({"name": bad})))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+    }
+
+    // The check: a name that does not exist gets a warning, and so does the missing PTR.
+    let (status, check) = e
+        .send(
+            &root,
+            "POST",
+            &format!("{path}/check"),
+            Some(json!({"name": "New.Example.invalid"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(check["name"], "new.example.invalid");
+    assert_eq!(check["points_here"], false);
+    assert_eq!(check["reverse"][0]["address"], "203.0.113.7");
+    assert_eq!(check["reverse"][0]["matches"], false);
+    assert_eq!(check["warnings"].as_array().unwrap().len(), 2, "{check}");
+
+    // The node refuses: nothing changes.
+    let node_side = answer_op(
+        pool.clone(),
+        a,
+        "set_hostname",
+        Err(
+            json!({"code": "invalid_arguments", "message": "not a full host name", "retryable": false}),
+        ),
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &path,
+            Some(json!({"name": "new.example.invalid"})),
+        )
+        .await;
+    node_side.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let name: String = sqlx::query_scalar("SELECT hostname FROM nodes WHERE id = $1")
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "old.example.com");
+
+    // Warnings do not stop the change; the mail server and the certificates for the old name follow.
+    let node_side = answer_op(
+        pool.clone(),
+        a,
+        "set_hostname",
+        Ok(serde_json::to_value(Output::HostnameSet {
+            name: "new.example.invalid".into(),
+        })
+        .unwrap()),
+    );
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &path,
+            Some(json!({"name": "new.example.invalid"})),
+        )
+        .await;
+    let payload = node_side.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(payload["name"], "new.example.invalid");
+    assert_eq!(body["name"], "new.example.invalid");
+    assert_eq!(body["previous"], "old.example.com");
+    assert_eq!(body["mail_server_renamed"], true);
+    assert_eq!(body["certificates_renamed"], 2);
+    assert!(!body["check"]["warnings"].as_array().unwrap().is_empty());
+    let name: String = sqlx::query_scalar("SELECT hostname FROM nodes WHERE id = $1")
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "new.example.invalid");
+    let mail: (String, String) =
+        sqlx::query_as("SELECT hostname, applied_hostname FROM mail_servers WHERE node_id = $1")
+            .bind(a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        mail,
+        (
+            "new.example.invalid".to_owned(),
+            "old.example.com".to_owned()
+        ),
+        "the mail tick applies it"
+    );
+    let certs: Vec<(String, String, i32)> = sqlx::query_as("SELECT service, host, version FROM service_certificates WHERE node_id = $1 ORDER BY service")
+        .bind(a)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        certs,
+        [
+            ("ftp".to_owned(), "new.example.invalid".to_owned(), 2),
+            ("mail".to_owned(), "new.example.invalid".to_owned(), 2),
+            ("panel".to_owned(), "panel.example.com".to_owned(), 1),
+        ]
+    );
+    let log = audit(&pool).await;
+    let (action, meta) = log.last().unwrap();
+    assert_eq!(action, "networking.hostname_set");
+    assert_eq!(meta["previous"], "old.example.com");
+
+    // Recording it again (the dispatcher does when the node answers) changes nothing more.
+    let mut conn = pool.acquire().await.unwrap();
+    let again = builtpanel_database::nodes::rename_host(&mut conn, a, "new.example.invalid")
+        .await
+        .unwrap();
+    assert_eq!((again.previous, again.certificates), (None, 0));
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_new_host_name_needs_a_recent_password(pool: PgPool) {
+    let e = env(&pool, None, 0);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let (status, body) = e
+        .send(
+            &root,
+            "PUT",
+            &format!("/api/v1/admin/nodes/{a}/hostname"),
+            Some(json!({"name": "a.example.com"})),
+        )
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "reauth_required")
+    );
+}

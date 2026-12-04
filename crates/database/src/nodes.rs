@@ -385,3 +385,71 @@ pub async fn needing_capabilities(
     .fetch_all(pool)
     .await
 }
+
+/// What giving a node a new host name changed besides its own record (T20.07).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renamed {
+    /// The name before (`None`: it had none, or had this one already).
+    pub previous: Option<String>,
+    /// The mail server had the old name and now has the new one.
+    pub mail_server: bool,
+    /// Service certificates (automatic or self-signed) that were for the old name and are now
+    /// for the new one (they go to the node again).
+    pub certificates: u64,
+}
+
+/// Records a node's new host name, and moves what carried the old one: the mail server's name
+/// and the automatic and self-signed service certificates for it. Doing it again changes
+/// nothing.
+///
+/// # Errors
+/// Database errors.
+pub async fn rename_host(
+    conn: &mut sqlx::PgConnection,
+    node_id: Uuid,
+    name: &str,
+) -> Result<Renamed, sqlx::Error> {
+    let previous: Option<Option<String>> =
+        sqlx::query_scalar("SELECT hostname FROM nodes WHERE id = $1 FOR UPDATE")
+            .bind(node_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let previous = previous.flatten();
+    let unchanged = Renamed {
+        previous: None,
+        mail_server: false,
+        certificates: 0,
+    };
+    if previous.as_deref() == Some(name) {
+        return Ok(unchanged);
+    }
+    sqlx::query("UPDATE nodes SET hostname = $2 WHERE id = $1")
+        .bind(node_id)
+        .bind(name)
+        .execute(&mut *conn)
+        .await?;
+    let Some(old) = previous else {
+        return Ok(unchanged);
+    };
+    let mail =
+        sqlx::query("UPDATE mail_servers SET hostname = $3 WHERE node_id = $1 AND hostname = $2")
+            .bind(node_id)
+            .bind(&old)
+            .bind(name)
+            .execute(&mut *conn)
+            .await?;
+    let certificates = sqlx::query(
+        "UPDATE service_certificates SET host = $3, version = version + 1, changed_at = now()
+         WHERE node_id = $1 AND host = $2 AND source IN ('automatic', 'self_signed')",
+    )
+    .bind(node_id)
+    .bind(&old)
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
+    Ok(Renamed {
+        previous: Some(old),
+        mail_server: mail.rows_affected() > 0,
+        certificates: certificates.rows_affected(),
+    })
+}

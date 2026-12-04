@@ -258,6 +258,9 @@ fn execute(
     if let Action::SetResolvers { servers } = action {
         return typed_answer(crate::netconf::set(&config.server, servers));
     }
+    if let Action::SetHostname { name } = action {
+        return crate::netconf::set_hostname(&config.server, name).map(Some);
+    }
     execute_one(action, config).map(|()| None)
 }
 
@@ -315,7 +318,8 @@ fn execute_one(action: &Action, config: &Config) -> Result<(), (ErrorCode, &'sta
         | Action::ReadWebCertificate { .. }
         | Action::SetAddresses { .. }
         | Action::ReadResolvers
-        | Action::SetResolvers { .. } => Ok(()),
+        | Action::SetResolvers { .. }
+        | Action::SetHostname { .. } => Ok(()),
         Action::AddSshKey { key } => crate::sshaccess::add_key(&config.server, key),
         Action::RemoveSshKey { blob } => crate::sshaccess::remove_key(&config.server, blob),
         Action::SetSshSettings {

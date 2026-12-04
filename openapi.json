@@ -8864,6 +8864,210 @@
         ]
       }
     },
+    "/api/v1/admin/nodes/{id}/hostname": {
+      "put": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Gives a server a new host name. The mail server's name and the automatic and self-signed\nservice certificates for the old name follow. DNS problems are warnings, not refusals.",
+        "operationId": "adminSetHostname",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostnameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostnameChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The node has not answered yet; the rest follows when it does",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodePending"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage), `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`node_revoked`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a full host name, or the node refused it",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`node_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/nodes/{id}/hostname/check": {
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "What the public DNS says about a host name for this server (A/AAAA and reverse DNS).",
+        "operationId": "adminCheckHostname",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostnameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostnameCheck"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a full host name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/nodes/{id}/ips": {
       "post": {
         "tags": [
@@ -37788,6 +37992,99 @@
           }
         }
       },
+      "HostnameChanged": {
+        "type": "object",
+        "description": "The server's new name and what followed it.",
+        "required": [
+          "name",
+          "mail_server_renamed",
+          "certificates_renamed",
+          "check"
+        ],
+        "properties": {
+          "certificates_renamed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Service certificates that move to the new name.",
+            "minimum": 0
+          },
+          "check": {
+            "$ref": "#/components/schemas/HostnameCheck",
+            "description": "The check made before the change."
+          },
+          "mail_server_renamed": {
+            "type": "boolean",
+            "description": "The mail server had the old name and takes the new one."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name now."
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name before."
+          }
+        }
+      },
+      "HostnameCheck": {
+        "type": "object",
+        "description": "What the public DNS says about a host name for this server. Warnings do not stop a change.",
+        "required": [
+          "name",
+          "addresses",
+          "points_here",
+          "reverse",
+          "warnings"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its A and AAAA addresses."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, lower-case."
+          },
+          "points_here": {
+            "type": "boolean",
+            "description": "One of them is an address of this server."
+          },
+          "reverse": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReverseName"
+            },
+            "description": "The PTR names of the server's main addresses."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Things to fix, in words."
+          }
+        }
+      },
+      "HostnameRequest": {
+        "type": "object",
+        "description": "A host name to check or give a server.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A full host name (`server1.example.com`)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ImageList": {
         "type": "object",
         "description": "The images of the allow-list.",
@@ -42755,6 +43052,32 @@
           "verify_only": {
             "type": "boolean",
             "description": "Whether it was only a check."
+          }
+        }
+      },
+      "ReverseName": {
+        "type": "object",
+        "description": "What a server's main address points back to.",
+        "required": [
+          "address",
+          "names",
+          "matches"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address."
+          },
+          "matches": {
+            "type": "boolean",
+            "description": "One of them is the host name."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its PTR names (empty: none, or no answer)."
           }
         }
       },

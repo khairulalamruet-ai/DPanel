@@ -1307,6 +1307,7 @@ dependencies = [
  "builtpanel-audit",
  "builtpanel-cache",
  "builtpanel-database",
+ "builtpanel-dns",
  "builtpanel-http-kit",
  "builtpanel-mod-migration",
  "builtpanel-node-gateway",

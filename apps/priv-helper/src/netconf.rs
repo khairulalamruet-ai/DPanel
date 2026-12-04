@@ -1,4 +1,4 @@
-//! The server's name resolution (T20.06).
+//! The server's name resolution (T20.06) and its own name (T20.07).
 //!
 //! When the machine resolves through systemd-resolved (`/etc/resolv.conf` names its stub,
 //! `127.0.0.53`, and resolved's own list is there), the panel's resolvers go in a drop-in file of
@@ -183,6 +183,72 @@ pub fn set(env: &Env, servers: &[String]) -> Result<Resolvers, Failure> {
     read(env)
 }
 
+/// A full host name the panel may give the machine: two or more labels of lower-case letters,
+/// digits and inner hyphens, at most 253 characters, not ending in a number.
+#[must_use]
+pub fn valid_hostname(name: &str) -> bool {
+    let labels: Vec<&str> = name.split('.').collect();
+    (1..=253).contains(&name.len())
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            (1..=63).contains(&l.len())
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && !labels
+            .last()
+            .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The host table with the machine's own line (`127.0.1.1 <name> <short>`) for this name; the
+/// other lines are kept.
+fn hosts_with(old: &str, name: &str) -> String {
+    let short = name.split('.').next().unwrap_or(name);
+    let own = format!("127.0.1.1\t{name} {short}");
+    let mut out = String::new();
+    let mut placed = false;
+    for l in old.lines() {
+        if l.split_whitespace().next() == Some("127.0.1.1") {
+            if !placed {
+                out.push_str(&own);
+                out.push('\n');
+                placed = true;
+            }
+            continue;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    if !placed {
+        out.push_str(&own);
+        out.push('\n');
+    }
+    out
+}
+
+/// Gives the machine this name (`hostnamectl set-hostname`, which also writes `/etc/hostname`)
+/// and puts it in the host table. Answers `{"name": ...}`.
+///
+/// # Errors
+/// A name that is not a full host name, or the name or the table not being written.
+pub fn set_hostname(env: &Env, name: &str) -> Result<serde_json::Value, Failure> {
+    if !valid_hostname(name) {
+        return Err((ErrorCode::InvalidArguments, "not a full host name"));
+    }
+    let hostnamectl = env.hostnamectl.to_string_lossy().into_owned();
+    if !run(env, &hostnamectl, &["set-hostname", name]) {
+        return Err((ErrorCode::Failed, "the host name could not be set"));
+    }
+    let hosts = path_text(&env.hosts)?;
+    let old = read_file(env, hosts).unwrap_or_default();
+    if !write_atomic(env, hosts, "644", &hosts_with(&old, name)) {
+        return Err((ErrorCode::Failed, "the host table could not be written"));
+    }
+    Ok(serde_json::json!({ "name": name }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -289,6 +355,73 @@ mod tests {
         };
         assert!(set(&failing, &strings(&["8.8.8.8"])).is_err());
         assert_eq!(read(&env).unwrap().servers, ["9.9.9.9", "1.1.1.1"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn host_names_are_full_names() {
+        assert!(valid_hostname("server1.example.com"));
+        assert!(valid_hostname("s-1.host.example.co.uk"));
+        assert!(!valid_hostname("server1"), "a full name");
+        assert!(!valid_hostname("Server1.example.com"), "lower case");
+        assert!(!valid_hostname("-a.example.com"));
+        assert!(!valid_hostname("a..example.com"));
+        assert!(!valid_hostname("a.example.com."));
+        assert!(!valid_hostname("203.0.113.7"));
+        assert!(!valid_hostname("a b.example.com"));
+        assert!(!valid_hostname("a.example.com;reboot"));
+    }
+
+    #[test]
+    fn the_host_table_gets_one_own_line() {
+        let old =
+            "127.0.0.1 localhost\n127.0.1.1 old.example.com old\n::1 localhost ip6-localhost\n";
+        let new = hosts_with(old, "srv.example.net");
+        assert_eq!(
+            new,
+            "127.0.0.1 localhost\n127.0.1.1\tsrv.example.net srv\n::1 localhost ip6-localhost\n"
+        );
+        assert_eq!(hosts_with(&new, "srv.example.net"), new);
+        assert!(
+            hosts_with("127.0.0.1 localhost\n", "a.example.com")
+                .ends_with("127.0.1.1\ta.example.com a\n")
+        );
+    }
+
+    #[test]
+    fn the_name_is_set_and_written_to_the_host_table() {
+        let dir = std::env::temp_dir().join(format!("bp-hostname-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = Env {
+            direct: true,
+            hosts: dir.join("hosts"),
+            hostnamectl: "/usr/bin/true".into(),
+            ..Env::default()
+        };
+        std::fs::write(&env.hosts, "127.0.0.1 localhost\n").unwrap();
+        assert_eq!(
+            set_hostname(&env, "srv.example.net").unwrap()["name"],
+            "srv.example.net"
+        );
+        assert!(
+            std::fs::read_to_string(&env.hosts)
+                .unwrap()
+                .contains("127.0.1.1\tsrv.example.net srv\n")
+        );
+        assert_eq!(
+            set_hostname(&env, "nope").unwrap_err().0,
+            ErrorCode::InvalidArguments
+        );
+        let failing = Env {
+            hostnamectl: "/usr/bin/false".into(),
+            ..env.clone()
+        };
+        assert!(set_hostname(&failing, "b.example.net").is_err());
+        assert!(
+            !std::fs::read_to_string(&env.hosts)
+                .unwrap()
+                .contains("b.example.net")
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

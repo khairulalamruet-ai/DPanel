@@ -35,6 +35,7 @@ pub mod files;
 pub mod ftp;
 pub mod gitdeploy;
 pub mod hardware;
+pub mod hostname;
 pub mod hoststats;
 pub mod imagescan;
 pub mod logs;
@@ -332,6 +333,10 @@ impl Registry {
             registry.register("set_resolvers", {
                 let context = context.clone();
                 move |op| resolvers::set_resolvers(context.clone(), op)
+            });
+            registry.register("set_hostname", {
+                let context = context.clone();
+                move |op| hostname::set_hostname(context.clone(), op)
             });
             registry.register("set_timezone", {
                 let context = context.clone();

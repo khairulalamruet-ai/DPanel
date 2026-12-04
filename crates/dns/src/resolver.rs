@@ -74,6 +74,79 @@ impl NsResolver for SystemResolver {
     }
 }
 
+/// The reverse-lookup name of an address (`7.113.0.203.in-addr.arpa.`).
+#[must_use]
+pub fn arpa_name(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, c, d] = v4.octets();
+            format!("{d}.{c}.{b}.{a}.in-addr.arpa.")
+        }
+        std::net::IpAddr::V6(v6) => {
+            let mut out = String::with_capacity(73);
+            for byte in v6.octets().iter().rev() {
+                out.push_str(&format!("{:x}.{:x}.", byte & 0x0f, byte >> 4));
+            }
+            out.push_str("ip6.arpa.");
+            out
+        }
+    }
+}
+
+impl SystemResolver {
+    fn resolver(&self) -> Result<&hickory_resolver::TokioResolver, DnsError> {
+        self.inner
+            .get_or_init(Self::build)
+            .as_ref()
+            .map_err(|e| DnsError::Unavailable(e.clone()))
+    }
+
+    /// The A and AAAA addresses of a name (empty when it has none).
+    ///
+    /// # Errors
+    /// [`DnsError::Unavailable`] when no answer could be had.
+    pub async fn addresses(&self, name: &str) -> Result<Vec<std::net::IpAddr>, DnsError> {
+        let query = format!("{}.", name.trim_end_matches('.'));
+        match self.resolver()?.lookup_ip(query).await {
+            Ok(found) => {
+                let mut ips: Vec<std::net::IpAddr> = found.iter().collect();
+                ips.sort_unstable();
+                ips.dedup();
+                Ok(ips)
+            }
+            Err(error) if error.is_no_records_found() || error.is_nx_domain() => Ok(Vec::new()),
+            Err(error) => Err(DnsError::Unavailable(error.to_string())),
+        }
+    }
+
+    /// The names an address points back to (PTR), lower-case without the final dot.
+    ///
+    /// # Errors
+    /// [`DnsError::Unavailable`] when no answer could be had.
+    pub async fn reverse(&self, ip: std::net::IpAddr) -> Result<Vec<String>, DnsError> {
+        match self.resolver()?.reverse_lookup(arpa_name(ip)).await {
+            Ok(found) => {
+                let mut names: Vec<String> = found
+                    .answers()
+                    .iter()
+                    .map(|record| {
+                        record
+                            .data
+                            .to_string()
+                            .trim_end_matches('.')
+                            .to_ascii_lowercase()
+                    })
+                    .collect();
+                names.sort();
+                names.dedup();
+                Ok(names)
+            }
+            Err(error) if error.is_no_records_found() || error.is_nx_domain() => Ok(Vec::new()),
+            Err(error) => Err(DnsError::Unavailable(error.to_string())),
+        }
+    }
+}
+
 /// How a domain's delegation compares with the panel's name servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,5 +243,41 @@ mod tests {
             Delegation::NotConfigured
         );
         assert_eq!(assess(&[], &[]).status, Delegation::NotConfigured);
+    }
+
+    #[test]
+    fn addresses_have_reverse_names() {
+        assert_eq!(
+            arpa_name(std::net::IpAddr::from([203, 0, 113, 7])),
+            "7.113.0.203.in-addr.arpa."
+        );
+        assert_eq!(
+            arpa_name(std::net::IpAddr::from(std::net::Ipv6Addr::new(
+                0x2001, 0xdb8, 0, 0, 0, 0, 0, 1
+            ))),
+            "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa."
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the internet"]
+    async fn a_real_name_and_address_are_looked_up() {
+        let r = SystemResolver::new();
+        let one = std::net::IpAddr::from([1, 1, 1, 1]);
+        assert!(
+            r.addresses("one.one.one.one")
+                .await
+                .is_ok_and(|a| a.contains(&one))
+        );
+        assert!(
+            r.reverse(one)
+                .await
+                .is_ok_and(|n| n.iter().any(|n| n == "one.one.one.one"))
+        );
+        assert!(
+            r.addresses("nothing.example.invalid")
+                .await
+                .is_ok_and(|a| a.is_empty())
+        );
     }
 }

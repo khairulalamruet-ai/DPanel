@@ -14,6 +14,7 @@ workspace = true
 builtpanel-audit.workspace = true
 builtpanel-cache.workspace = true
 builtpanel-database.workspace = true
+builtpanel-dns.workspace = true
 builtpanel-http-kit.workspace = true
 builtpanel-mod-migration.workspace = true
 builtpanel-node-gateway.workspace = true

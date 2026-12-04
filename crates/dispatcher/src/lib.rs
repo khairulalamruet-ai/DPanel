@@ -887,6 +887,20 @@ impl Dispatcher {
         told
     }
 
+    /// The node took a new host name (T20.07): its record, the mail server's name and the
+    /// service certificates for the old name follow.
+    async fn store_hostname(&self, node_id: Uuid, name: &str) {
+        let result = async {
+            let mut tx = self.ops.db().begin().await?;
+            builtpanel_database::nodes::rename_host(&mut tx, node_id, name).await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(err) = result {
+            tracing::warn!(%node_id, error = %err, "could not record the node's new host name");
+        }
+    }
+
     async fn store_addresses(
         &self,
         node_id: Uuid,
@@ -2385,6 +2399,9 @@ impl Dispatcher {
                 }
                 if let Some(builtpanel_node_protocol::Output::Addresses { items }) = &output {
                     self.store_addresses(node_id, items).await;
+                }
+                if let Some(builtpanel_node_protocol::Output::HostnameSet { name }) = &output {
+                    self.store_hostname(node_id, name).await;
                 }
                 if let Some(builtpanel_node_protocol::Output::DbSizes { items }) = &output {
                     self.store_db_sizes(node_id, items).await;

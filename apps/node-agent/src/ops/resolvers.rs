@@ -79,7 +79,7 @@ fn helper_answer(data: Option<serde_json::Value>) -> Result<Output, AgentError> 
     })
 }
 
-async fn ask(
+pub(crate) async fn ask(
     context: &super::tenant::TenantContext,
     action: Action,
 ) -> Result<Option<serde_json::Value>, AgentError> {

@@ -2816,6 +2816,12 @@ pub enum Operation {
         /// 1 to [`MAX_RESOLVERS`] addresses, in the order they are asked.
         servers: Vec<std::net::IpAddr>,
     },
+    /// Gives the machine a new host name (`/etc/hostname`, the running name and its line in
+    /// `/etc/hosts`). Answered with [`Output::HostnameSet`].
+    SetHostname {
+        /// A full host name, lower-case.
+        name: String,
+    },
     /// Lets root log in over SSH with a short certificate signed by the panel's SSH user CA (the
     /// terminal's single sign-on). Answered with [`Output::SshCaTrusted`].
     TrustSshCa {
@@ -3531,6 +3537,7 @@ impl Operation {
         "set_panel_addresses",
         "read_resolvers",
         "set_resolvers",
+        "set_hostname",
         "trust_ssh_ca",
         "list_host_processes",
         "inspect_host_process",
@@ -3698,6 +3705,7 @@ impl Operation {
             Self::SetPanelAddresses { .. } => "set_panel_addresses",
             Self::ReadResolvers => "read_resolvers",
             Self::SetResolvers { .. } => "set_resolvers",
+            Self::SetHostname { .. } => "set_hostname",
             Self::TrustSshCa { .. } => "trust_ssh_ca",
             Self::ListHostProcesses => "list_host_processes",
             Self::InspectHostProcess { .. } => "inspect_host_process",
@@ -4318,6 +4326,11 @@ pub enum Output {
         servers: Vec<String>,
         /// How they are set: `systemd-resolved` or `resolv.conf`.
         via: String,
+    },
+    /// Answer to [`Operation::SetHostname`].
+    HostnameSet {
+        /// The machine's name now.
+        name: String,
     },
     /// Answer to [`Operation::ListHostProcesses`].
     HostProcesses {
@@ -5659,6 +5672,9 @@ mod tests {
             Operation::SetResolvers {
                 servers: vec!["1.1.1.1".parse().unwrap()],
             },
+            Operation::SetHostname {
+                name: "srv.example.com".into(),
+            },
             Operation::TrustSshCa {
                 public_key: "ssh-ed25519 AAAA ca".into(),
             },
@@ -5706,7 +5722,7 @@ mod tests {
         }
         assert_eq!(
             Operation::TYPE_NAMES.len(),
-            122,
+            123,
             "update TYPE_NAMES and type_name() together with the enum"
         );
     }

@@ -245,6 +245,12 @@ pub enum Action {
         /// The addresses, in the order they are asked.
         servers: Vec<String>,
     },
+    /// Gives the machine a new host name (see [`crate::netconf::set_hostname`]). Answered with
+    /// `{"name": ...}`.
+    SetHostname {
+        /// A full host name, lower-case.
+        name: String,
+    },
     /// Removes a tenant's two (empty) directories after its files were
     /// deleted. Never deletes any file: a non-empty directory is a failure.
     RemoveTenant {
@@ -290,6 +296,7 @@ impl Action {
             Self::SetAddresses { .. } => "set_addresses",
             Self::ReadResolvers => "read_resolvers",
             Self::SetResolvers { .. } => "set_resolvers",
+            Self::SetHostname { .. } => "set_hostname",
         }
     }
 }
