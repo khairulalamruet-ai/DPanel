@@ -2252,6 +2252,178 @@
         ]
       }
     },
+    "/api/v1/admin/domain-ips": {
+      "get": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "The domains and the addresses they are served on.",
+        "operationId": "adminListDomainIps",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "query",
+            "description": "Only this node's.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only domains or accounts whose name contains this.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ip_id",
+            "in": "query",
+            "description": "Only domains served on this address.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1-500 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Default 0.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The domains",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainIpList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Serves domains on other addresses: their zones' A and AAAA records that held the old address\nget the new one. All or none.",
+        "operationId": "adminAssignIps",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignIps"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignedIps"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A domain does not exist",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ip_disabled` or `ip_dedicated` (it would serve a second account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing chosen, too many domains, a subdomain (choose its parent), or an address of another node or family",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/domains": {
       "get": {
         "tags": [
@@ -32192,6 +32364,59 @@
           }
         }
       },
+      "AssignIps": {
+        "type": "object",
+        "description": "New addresses for domains, or for every domain of some accounts.",
+        "properties": {
+          "domain_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Domains with a zone of their own (main, addon, alias); their subdomains follow."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`main` (the node's main address), an address id, or left out (unchanged)."
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for IPv6."
+          },
+          "tenant_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Every such domain of these accounts."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssignedIps": {
+        "type": "object",
+        "description": "What assigning did.",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainIpChange"
+            },
+            "description": "The domains whose address changed (their zones are pushed again)."
+          }
+        }
+      },
       "Assignment": {
         "type": "object",
         "description": "A column set to a value (`None` is `NULL`).",
@@ -35428,6 +35653,151 @@
           }
         },
         "additionalProperties": false
+      },
+      "DomainIpChange": {
+        "type": "object",
+        "description": "One domain whose address changed.",
+        "required": [
+          "domain_id",
+          "fqdn"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain."
+          },
+          "fqdn": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "ipv4_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv4 address now."
+          },
+          "ipv4_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv4 address before."
+          },
+          "ipv6_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv6 address now."
+          },
+          "ipv6_before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv6 address before."
+          }
+        }
+      },
+      "DomainIpList": {
+        "type": "object",
+        "description": "A page of domains.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DomainIpView"
+            },
+            "description": "The domains on this page, by name."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
+          }
+        }
+      },
+      "DomainIpView": {
+        "type": "object",
+        "description": "One domain and the addresses it is served on.",
+        "required": [
+          "domain_id",
+          "fqdn",
+          "kind",
+          "tenant_id",
+          "username",
+          "node_id",
+          "node_name"
+        ],
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The domain."
+          },
+          "fqdn": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv4 address it is served on."
+          },
+          "ipv4_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The IPv4 address chosen for it; none: the node's main one."
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IPv6 address it is served on."
+          },
+          "ipv6_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The IPv6 address chosen for it; none: the node's main one."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`primary`, `addon`, `sub` (follows its parent) or `alias`."
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The node."
+          },
+          "node_name": {
+            "type": "string",
+            "description": "The node's name."
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account."
+          },
+          "username": {
+            "type": "string",
+            "description": "The account's name."
+          }
+        }
       },
       "DomainList": {
         "type": "object",

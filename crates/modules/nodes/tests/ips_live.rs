@@ -720,3 +720,211 @@ async fn adding_addresses_needs_a_recent_password(pool: PgPool) {
         (StatusCode::FORBIDDEN, "reauth_required")
     );
 }
+
+async fn zone(pool: &PgPool, domain: Uuid, name: &str, records: &[(&str, &str, &str)]) -> Uuid {
+    let zone: Uuid = sqlx::query_scalar(
+        "INSERT INTO dns_zones (domain_id, name, status) VALUES ($1, $2, 'active') RETURNING id",
+    )
+    .bind(domain)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    for (n, t, c) in records {
+        sqlx::query(
+            "INSERT INTO dns_records (zone_id, name, rtype, content) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(zone)
+        .bind(n)
+        .bind(t)
+        .bind(c)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    zone
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_domain_moves_to_another_address_with_its_subdomains_and_zone(pool: PgPool) {
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    let b = node(&pool, "beta").await;
+    detected(
+        &pool,
+        a,
+        &[
+            ("eth0", "203.0.113.7", 24),
+            ("eth0", "203.0.113.8", 24),
+            ("eth0", "2001:db8::7", 64),
+            ("eth0", "2001:db8::8", 64),
+        ],
+    )
+    .await;
+    detected(&pool, b, &[("eth0", "198.51.100.5", 24)]).await;
+    let alice = site(&pool, a, "alice", 20001, "alice.com").await;
+    let bob = site(&pool, a, "bob", 20002, "bob.com").await;
+    let tenant: Uuid = sqlx::query_scalar("SELECT tenant_id FROM domains WHERE id = $1")
+        .bind(alice)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let blog: Uuid = sqlx::query_scalar("INSERT INTO domains (tenant_id, fqdn, kind, parent_domain_id) VALUES ($1, 'blog.alice.com', 'sub', $2) RETURNING id")
+        .bind(tenant)
+        .bind(alice)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let z = zone(
+        &pool,
+        alice,
+        "alice.com",
+        &[
+            ("@", "A", "203.0.113.7"),
+            ("www", "A", "203.0.113.7"),
+            ("blog", "A", "203.0.113.7"),
+            ("@", "AAAA", "2001:db8::7"),
+            ("ext", "A", "192.0.2.50"),
+            ("@", "TXT", "203.0.113.7"),
+        ],
+    )
+    .await;
+    let (second, _) = ip_id(&e, &root, "203.0.113.8").await;
+    let (second6, _) = ip_id(&e, &root, "2001:db8::8").await;
+    let (other_node, _) = ip_id(&e, &root, "198.51.100.5").await;
+
+    // The list: every domain on the main addresses.
+    let (status, body) = e
+        .send(
+            &root,
+            "GET",
+            &format!("/api/v1/admin/domain-ips?node_id={a}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 3);
+    assert!(
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["ipv4"] == "203.0.113.7" && d["ipv4_id"].is_null())
+    );
+
+    // Moving alice.com: its subdomain follows, the records that held the old address change.
+    let put = |body: Value| e.send(&root, "PUT", "/api/v1/admin/domain-ips", Some(body));
+    let (status, body) = put(
+        json!({"domain_ids": [alice], "ipv4": second.to_string(), "ipv6": second6.to_string()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"][0]["ipv4_before"], "203.0.113.7");
+    assert_eq!(body["changed"][0]["ipv4_after"], "203.0.113.8");
+    assert_eq!(body["changed"][0]["ipv6_after"], "2001:db8::8");
+    let records: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT name, rtype, content FROM dns_records WHERE zone_id = $1 ORDER BY name, rtype",
+    )
+    .bind(z)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for (n, t, c) in &records {
+        let want = match (n.as_str(), t.as_str()) {
+            ("ext", _) => "192.0.2.50",
+            ("@", "TXT") => "203.0.113.7",
+            (_, "AAAA") => "2001:db8::8",
+            _ => "203.0.113.8",
+        };
+        assert_eq!(c, want, "{n} {t}");
+    }
+    let status_now: String = sqlx::query_scalar("SELECT status FROM dns_zones WHERE id = $1")
+        .bind(z)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status_now, "pending", "pushed again");
+    let (_, body) = e
+        .send(&root, "GET", "/api/v1/admin/domain-ips?q=blog", None)
+        .await;
+    assert_eq!(
+        body["items"][0]["ipv4"], "203.0.113.8",
+        "the subdomain follows"
+    );
+    let (_, item) = ip_id(&e, &root, "203.0.113.8").await;
+    assert_eq!(
+        (item["domains"].clone(), item["accounts"].clone()),
+        (json!(2), json!(1))
+    );
+
+    // A new subdomain takes its parent's address.
+    let news: Uuid = sqlx::query_scalar("INSERT INTO domains (tenant_id, fqdn, kind, parent_domain_id) VALUES ($1, 'shop.alice.com', 'sub', $2) RETURNING id")
+        .bind(tenant)
+        .bind(alice)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    builtpanel_database::domain_ips::inherit(&mut conn, news)
+        .await
+        .unwrap();
+    let (v4, _) = builtpanel_database::domain_ips::addresses_of(&mut conn, news)
+        .await
+        .unwrap();
+    assert_eq!(v4, Some("203.0.113.8".parse().unwrap()));
+
+    // Refusals.
+    let (status, body) = put(json!({"domain_ids": [blog], "ipv4": "main"})).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a subdomain: {body}"
+    );
+    let (status, _) = put(json!({"domain_ids": [alice], "ipv4": other_node.to_string()})).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "another node's address"
+    );
+    let (status, _) = put(json!({"domain_ids": [alice], "ipv4": second6.to_string()})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the other family");
+    let (status, _) = put(json!({"domain_ids": [alice]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "nothing chosen");
+    let (status, _) = put(json!({"domain_ids": [Uuid::now_v7()], "ipv4": "main"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = e
+        .send(
+            &root,
+            "PATCH",
+            &format!("{IPS}/{second}"),
+            Some(json!({"kind": "dedicated"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = put(json!({"tenant_ids": [sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM domains WHERE id = $1").bind(bob).fetch_one(&pool).await.unwrap()], "ipv4": second.to_string()})).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "ip_dedicated")
+    );
+    let (_, body) = e
+        .send(&root, "GET", "/api/v1/admin/domain-ips?q=bob", None)
+        .await;
+    assert_eq!(body["items"][0]["ipv4"], "203.0.113.7", "nothing changed");
+
+    // Back to the main address.
+    let (status, body) = put(json!({"tenant_ids": [tenant], "ipv4": "main", "ipv6": "main"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM dns_records WHERE zone_id = $1 AND name = 'www'")
+            .bind(z)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(content, "203.0.113.7");
+    let actions: Vec<String> = audit(&pool).await.into_iter().map(|(a, _)| a).collect();
+    assert!(actions.contains(&"networking.domain_ip_changed".to_owned()));
+}

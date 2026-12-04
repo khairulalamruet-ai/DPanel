@@ -68,7 +68,11 @@ pub(crate) async fn provision(
     domain: &Domain,
     fqdn: &Fqdn,
 ) -> Result<serde_json::Value, AppError> {
-    let (ipv4, ipv6) = store::node_addresses(conn, hosting.tenant.node_id)
+    // The domain takes the addresses of the one it belongs to (T20.04), and is served there.
+    builtpanel_database::domain_ips::inherit(conn, domain.id)
+        .await
+        .map_err(internal)?;
+    let (ipv4, ipv6) = builtpanel_database::domain_ips::addresses_of(conn, domain.id)
         .await
         .map_err(internal)?;
     match domain.kind {

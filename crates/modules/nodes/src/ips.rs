@@ -840,6 +840,291 @@ pub async fn add_ips(
     ))
 }
 
+/// One domain and the addresses it is served on.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainIpView {
+    /// The domain.
+    pub domain_id: Uuid,
+    /// Its name.
+    pub fqdn: String,
+    /// `primary`, `addon`, `sub` (follows its parent) or `alias`.
+    pub kind: String,
+    /// The account.
+    pub tenant_id: Uuid,
+    /// The account's name.
+    pub username: String,
+    /// The node.
+    pub node_id: Uuid,
+    /// The node's name.
+    pub node_name: String,
+    /// The IPv4 address chosen for it; none: the node's main one.
+    pub ipv4_id: Option<Uuid>,
+    /// The IPv4 address it is served on.
+    pub ipv4: Option<String>,
+    /// The IPv6 address chosen for it; none: the node's main one.
+    pub ipv6_id: Option<Uuid>,
+    /// The IPv6 address it is served on.
+    pub ipv6: Option<String>,
+}
+
+impl From<builtpanel_database::domain_ips::DomainIps> for DomainIpView {
+    fn from(r: builtpanel_database::domain_ips::DomainIps) -> Self {
+        Self {
+            domain_id: r.domain_id,
+            fqdn: r.fqdn,
+            kind: r.kind,
+            tenant_id: r.tenant_id,
+            username: r.username,
+            node_id: r.node_id,
+            node_name: r.node_name,
+            ipv4_id: r.ipv4_id,
+            ipv4: r.ipv4,
+            ipv6_id: r.ipv6_id,
+            ipv6: r.ipv6,
+        }
+    }
+}
+
+/// A page of domains.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainIpList {
+    /// The domains on this page, by name.
+    pub items: Vec<DomainIpView>,
+    /// How many match in all.
+    pub total: i64,
+}
+
+/// Which domains.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DomainIpQuery {
+    /// Only this node's.
+    pub node_id: Option<Uuid>,
+    /// Only domains or accounts whose name contains this.
+    pub q: Option<String>,
+    /// Only domains served on this address.
+    pub ip_id: Option<Uuid>,
+    /// 1-500 (default 50).
+    pub limit: Option<i64>,
+    /// Default 0.
+    pub offset: Option<i64>,
+}
+
+/// The domains and the addresses they are served on.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/domain-ips",
+    tag = "networking",
+    operation_id = "adminListDomainIps",
+    security(("session" = [])),
+    params(DomainIpQuery),
+    responses(
+        (status = 200, description = "The domains", body = DomainIpList),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.read)", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn list_domain_ips(
+    State(state): State<NodesState>,
+    _who: Require<NodesRead>,
+    Query(q): Query<DomainIpQuery>,
+) -> Result<Json<DomainIpList>, AppError> {
+    let (rows, total) = builtpanel_database::domain_ips::list(
+        &state.db,
+        &builtpanel_database::domain_ips::Filter {
+            node_id: q.node_id,
+            q: q.q
+                .map(|s| s.chars().filter(|c| !c.is_control()).take(64).collect()),
+            ip_id: q.ip_id,
+            limit: q.limit.unwrap_or(50).clamp(1, 500),
+            offset: q.offset.unwrap_or(0).clamp(0, 1_000_000),
+        },
+    )
+    .await
+    .map_err(AppError::internal)?;
+    Ok(Json(DomainIpList {
+        items: rows.into_iter().map(DomainIpView::from).collect(),
+        total,
+    }))
+}
+
+/// New addresses for domains, or for every domain of some accounts.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssignIps {
+    /// Domains with a zone of their own (main, addon, alias); their subdomains follow.
+    #[serde(default)]
+    pub domain_ids: Vec<Uuid>,
+    /// Every such domain of these accounts.
+    #[serde(default)]
+    pub tenant_ids: Vec<Uuid>,
+    /// `main` (the node's main address), an address id, or left out (unchanged).
+    pub ipv4: Option<String>,
+    /// The same for IPv6.
+    pub ipv6: Option<String>,
+}
+
+/// One domain whose address changed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainIpChange {
+    /// The domain.
+    pub domain_id: Uuid,
+    /// Its name.
+    pub fqdn: String,
+    /// The IPv4 address before.
+    pub ipv4_before: Option<String>,
+    /// The IPv4 address now.
+    pub ipv4_after: Option<String>,
+    /// The IPv6 address before.
+    pub ipv6_before: Option<String>,
+    /// The IPv6 address now.
+    pub ipv6_after: Option<String>,
+}
+
+/// What assigning did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AssignedIps {
+    /// The domains whose address changed (their zones are pushed again).
+    pub changed: Vec<DomainIpChange>,
+}
+
+/// Serves domains on other addresses: their zones' A and AAAA records that held the old address
+/// get the new one. All or none.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/domain-ips",
+    tag = "networking",
+    operation_id = "adminAssignIps",
+    security(("session" = [])),
+    params(("X-CSRF-Token" = String, Header, description = "The session's csrf_token")),
+    request_body = AssignIps,
+    responses(
+        (status = 200, description = "Done", body = AssignedIps),
+        (status = 403, description = "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "A domain does not exist", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`ip_disabled` or `ip_dedicated` (it would serve a second account)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Nothing chosen, too many domains, a subdomain (choose its parent), or an address of another node or family", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn assign_ips(
+    State(state): State<NodesState>,
+    who: Require<NodesManage>,
+    Json(req): Json<AssignIps>,
+) -> Result<Json<AssignedIps>, AppError> {
+    use builtpanel_database::domain_ips::{AssignRefusal, Choice};
+    let choice = |field: &'static str, v: &Option<String>| -> Result<Choice, AppError> {
+        match v.as_deref() {
+            None => Ok(Choice::Keep),
+            Some("main") => Ok(Choice::Main),
+            Some(id) => id.parse().map(Choice::Ip).map_err(|_| {
+                AppError::validation(vec![FieldError::new(
+                    field,
+                    "invalid",
+                    "Use main or an address id.",
+                )])
+            }),
+        }
+    };
+    let (ipv4, ipv6) = (choice("ipv4", &req.ipv4)?, choice("ipv6", &req.ipv6)?);
+    if ipv4 == Choice::Keep && ipv6 == Choice::Keep {
+        return Err(AppError::validation(vec![FieldError::new(
+            "ipv4",
+            "required",
+            "Choose an IPv4 or IPv6 address.",
+        )]));
+    }
+    if req.domain_ids.len() + req.tenant_ids.len() > 500 {
+        return Err(AppError::validation(vec![FieldError::new(
+            "domain_ids",
+            "too_many",
+            "Up to 500 at a time.",
+        )]));
+    }
+    let mut ids = req.domain_ids.clone();
+    if !req.tenant_ids.is_empty() {
+        let more: Vec<Uuid> = builtpanel_database::sqlx::query_scalar(
+            "SELECT id FROM domains WHERE tenant_id = ANY($1) AND kind <> 'sub' ORDER BY fqdn",
+        )
+        .bind(&req.tenant_ids)
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::internal)?;
+        ids.extend(more);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(AppError::validation(vec![FieldError::new(
+            "domain_ids",
+            "required",
+            "Choose at least one domain.",
+        )]));
+    }
+    let mut tx = state.db.begin().await.map_err(AppError::internal)?;
+    let changed = match builtpanel_database::domain_ips::assign(&mut tx, &ids, ipv4, ipv6)
+        .await
+        .map_err(AppError::internal)?
+    {
+        Ok(c) => c,
+        Err(AssignRefusal::NoDomain(_)) => return Err(AppError::not_found("domain")),
+        Err(AssignRefusal::Subdomain(d)) => {
+            return Err(AppError::validation(vec![FieldError::new(
+                "domain_ids",
+                "subdomain",
+                format!("{d} follows its parent domain: choose the parent."),
+            )]));
+        }
+        Err(AssignRefusal::WrongIp(_)) => {
+            return Err(AppError::validation(vec![FieldError::new(
+                "ipv4",
+                "wrong_ip",
+                "The address is not one of this server's, or of the other family.",
+            )]));
+        }
+        Err(AssignRefusal::Disabled(a)) => {
+            return Err(AppError::conflict(
+                "ip_disabled",
+                format!("{a} is switched off."),
+            ));
+        }
+        Err(AssignRefusal::Dedicated(a)) => {
+            return Err(AppError::conflict(
+                "ip_dedicated",
+                format!("{a} is dedicated to one account."),
+            ));
+        }
+    };
+    let text = |a: Option<std::net::IpAddr>| a.map(|a| a.to_string());
+    for c in &changed {
+        builtpanel_audit::insert(
+            &mut *tx,
+            &AuditEntry::new("networking.domain_ip_changed", Outcome::Success)
+                .actor(who.0.account_id())
+                .target("domain", c.domain_id)
+                .metadata(serde_json::json!({
+                    "fqdn": c.fqdn,
+                    "ipv4": [text(c.ipv4.0), text(c.ipv4.1)],
+                    "ipv6": [text(c.ipv6.0), text(c.ipv6.1)],
+                })),
+        )
+        .await
+        .map_err(AppError::internal)?;
+    }
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(Json(AssignedIps {
+        changed: changed
+            .into_iter()
+            .map(|c| DomainIpChange {
+                domain_id: c.domain_id,
+                fqdn: c.fqdn,
+                ipv4_before: text(c.ipv4.0),
+                ipv4_after: text(c.ipv4.1),
+                ipv6_before: text(c.ipv6.0),
+                ipv6_after: text(c.ipv6.1),
+            })
+            .collect(),
+    }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
