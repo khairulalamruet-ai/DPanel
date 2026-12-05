@@ -7,7 +7,12 @@ use std::{
 
 use builtpanel_domain::DnsRecord;
 
-use crate::{BoxFuture, DnsError, DnsProvider, ZoneSpec};
+use secrecy::{ExposeSecret as _, SecretString};
+
+use crate::{
+    BoxFuture, DnsError, DnsProvider, ZoneSpec,
+    dnssec::{DnsKey, KeyType, NewKey},
+};
 
 /// What the mock holds and what was asked of it.
 #[derive(Debug, Default)]
@@ -20,6 +25,10 @@ pub struct State {
     pub calls: Vec<String>,
     /// Errors to hand out, one per call, oldest first (then calls succeed).
     pub failures: Vec<DnsError>,
+    /// DNSSEC keys by zone, with the private key each was made from.
+    pub keys: BTreeMap<String, Vec<(DnsKey, String)>>,
+    /// The last key id handed out.
+    pub last_key_id: u64,
 }
 
 /// An in-memory [`DnsProvider`]; clones share the same state.
@@ -113,6 +122,7 @@ impl DnsProvider for MockProvider {
             self.with(|s| {
                 s.zones.remove(zone);
                 s.nameservers.remove(zone);
+                s.keys.remove(zone);
             });
             Ok(())
         })
@@ -124,6 +134,134 @@ impl DnsProvider for MockProvider {
             Ok(self.with(|s| s.zones.keys().cloned().collect()))
         })
     }
+
+    fn list_keys<'a>(&'a self, zone: &'a str) -> BoxFuture<'a, Result<Vec<DnsKey>, DnsError>> {
+        Box::pin(async move {
+            self.call("list_keys", zone)?;
+            self.with(|s| {
+                if !s.zones.contains_key(zone) {
+                    return Err(DnsError::Rejected("no such zone".to_owned()));
+                }
+                Ok(s.keys
+                    .get(zone)
+                    .map(|k| k.iter().map(|(key, _)| key.clone()).collect())
+                    .unwrap_or_default())
+            })
+        })
+    }
+
+    fn add_key<'a>(
+        &'a self,
+        zone: &'a str,
+        key: &'a NewKey,
+    ) -> BoxFuture<'a, Result<(DnsKey, SecretString), DnsError>> {
+        Box::pin(async move {
+            self.call("add_key", zone)?;
+            self.with(|s| {
+                if !s.zones.contains_key(zone) {
+                    return Err(DnsError::Rejected("no such zone".to_owned()));
+                }
+                s.last_key_id += 1;
+                let id = s.last_key_id;
+                // The same private key gives the same public key, as on a real server.
+                let private = key.private_key.as_ref().map_or_else(
+                    || format!("mock-private-{zone}-{id}"),
+                    |p| p.expose_secret().to_owned(),
+                );
+                let seed: u32 = private
+                    .bytes()
+                    .fold(7u32, |n, b| n.wrapping_mul(31).wrapping_add(u32::from(b)));
+                let flags = if key.key_type == KeyType::Zsk {
+                    256
+                } else {
+                    257
+                };
+                let dnskey = format!(
+                    "{flags} 3 {} {}",
+                    key.algorithm.number(),
+                    mock_base64(&seed.to_be_bytes())
+                );
+                let key_tag = crate::dnssec::key_tag(&dnskey).unwrap_or_default();
+                let ds = if key.key_type == KeyType::Zsk {
+                    Vec::new()
+                } else {
+                    vec![format!(
+                        "{key_tag} {} 2 {seed:064X}",
+                        key.algorithm.number()
+                    )]
+                };
+                let made = DnsKey {
+                    id,
+                    key_type: key.key_type,
+                    algorithm: key.algorithm,
+                    active: key.active,
+                    key_tag,
+                    dnskey,
+                    ds,
+                };
+                s.keys
+                    .entry(zone.to_owned())
+                    .or_default()
+                    .push((made.clone(), private.clone()));
+                Ok((made, SecretString::from(private)))
+            })
+        })
+    }
+
+    fn set_key_active<'a>(
+        &'a self,
+        zone: &'a str,
+        id: u64,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), DnsError>> {
+        Box::pin(async move {
+            self.call("set_key_active", zone)?;
+            self.with(|s| {
+                match s
+                    .keys
+                    .get_mut(zone)
+                    .and_then(|k| k.iter_mut().find(|(key, _)| key.id == id))
+                {
+                    Some((key, _)) => {
+                        key.active = active;
+                        Ok(())
+                    }
+                    None => Err(DnsError::Rejected("no such key".to_owned())),
+                }
+            })
+        })
+    }
+
+    fn delete_key<'a>(&'a self, zone: &'a str, id: u64) -> BoxFuture<'a, Result<(), DnsError>> {
+        Box::pin(async move {
+            self.call("delete_key", zone)?;
+            self.with(|s| {
+                if let Some(keys) = s.keys.get_mut(zone) {
+                    keys.retain(|(key, _)| key.id != id);
+                }
+            });
+            Ok(())
+        })
+    }
+}
+
+fn mock_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// What a name will answer.
@@ -133,6 +271,7 @@ type Answers = BTreeMap<String, Result<Vec<String>, DnsError>>;
 #[derive(Debug, Clone, Default)]
 pub struct MockResolver {
     answers: Arc<Mutex<Answers>>,
+    ds: Arc<Mutex<BTreeMap<String, Vec<u16>>>>,
 }
 
 impl MockResolver {
@@ -149,6 +288,14 @@ impl MockResolver {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(name.to_owned(), answer);
     }
+
+    /// The key tags of the DS records the parent of `name` (without the final dot) gives.
+    pub fn answer_ds(&self, name: &str, key_tags: Vec<u16>) {
+        self.ds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_owned(), key_tags);
+    }
 }
 
 impl crate::resolver::NsResolver for MockResolver {
@@ -160,6 +307,18 @@ impl crate::resolver::NsResolver for MockResolver {
                 .get(name.trim_end_matches('.'))
                 .cloned()
                 .unwrap_or(Ok(Vec::new()))
+        })
+    }
+
+    fn lookup_ds_tags<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<u16>, DnsError>> {
+        Box::pin(async move {
+            Ok(self
+                .ds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(name.trim_end_matches('.'))
+                .cloned()
+                .unwrap_or_default())
         })
     }
 }

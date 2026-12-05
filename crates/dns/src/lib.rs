@@ -11,6 +11,7 @@
 //! to the zone); the SOA and the apex name servers are the server's own and are
 //! neither listed nor changed.
 
+pub mod dnssec;
 pub mod mock;
 pub mod powerdns;
 pub mod resolver;
@@ -82,4 +83,29 @@ pub trait DnsProvider: Send + Sync + 'static {
 
     /// The names of every zone the server has, without the final dot, sorted (T21.03).
     fn list_zones(&self) -> BoxFuture<'_, Result<Vec<String>, DnsError>>;
+
+    /// The DNSSEC keys of a zone (T21.08).
+    fn list_keys<'a>(
+        &'a self,
+        zone: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<dnssec::DnsKey>, DnsError>>;
+
+    /// Makes a key for a zone (or puts the given private key there) and hands back the key and
+    /// its private key, so the panel can keep it sealed.
+    fn add_key<'a>(
+        &'a self,
+        zone: &'a str,
+        key: &'a dnssec::NewKey,
+    ) -> BoxFuture<'a, Result<(dnssec::DnsKey, secrecy::SecretString), DnsError>>;
+
+    /// Turns a key on or off.
+    fn set_key_active<'a>(
+        &'a self,
+        zone: &'a str,
+        id: u64,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), DnsError>>;
+
+    /// Removes a key. Not having it is success.
+    fn delete_key<'a>(&'a self, zone: &'a str, id: u64) -> BoxFuture<'a, Result<(), DnsError>>;
 }

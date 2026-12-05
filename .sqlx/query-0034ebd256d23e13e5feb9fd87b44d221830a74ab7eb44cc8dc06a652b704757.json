@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT z.id, z.name, z.domain_id, d.kind AS domain_kind, t.id AS tenant_id,\n                  t.username, t.node_id,\n                  (SELECT count(*) FROM dns_records r WHERE r.zone_id = z.id) AS \"records!\",\n                  (SELECT min(r.ttl) FROM dns_records r WHERE r.zone_id = z.id) AS min_ttl,\n                  z.status, z.last_error,\n                  extract(epoch FROM z.updated_at)::bigint AS \"updated_at!\"\n           FROM dns_zones z\n           JOIN domains d ON d.id = z.domain_id\n           JOIN tenants t ON t.id = d.tenant_id\n           WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)\n             AND ($2::text IS NULL OR z.status = $2)\n             AND ($3::uuid IS NULL OR t.id = $3)\n           ORDER BY z.name, z.id\n           LIMIT $4 OFFSET $5",
+  "query": "SELECT z.id, z.name, z.domain_id, d.kind AS domain_kind, t.id AS tenant_id,\n                  t.username, t.node_id,\n                  (SELECT count(*) FROM dns_records r WHERE r.zone_id = z.id) AS \"records!\",\n                  (SELECT min(r.ttl) FROM dns_records r WHERE r.zone_id = z.id) AS min_ttl,\n                  EXISTS (SELECT 1 FROM dns_keys k WHERE k.zone_id = z.id) AS \"dnssec!\",\n                  z.status, z.last_error,\n                  extract(epoch FROM z.updated_at)::bigint AS \"updated_at!\"\n           FROM dns_zones z\n           JOIN domains d ON d.id = z.domain_id\n           JOIN tenants t ON t.id = d.tenant_id\n           WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)\n             AND ($2::text IS NULL OR z.status = $2)\n             AND ($3::uuid IS NULL OR t.id = $3)\n           ORDER BY z.name, z.id\n           LIMIT $4 OFFSET $5",
   "describe": {
     "columns": [
       {
@@ -94,6 +94,12 @@
       },
       {
         "ordinal": 9,
+        "name": "dnssec!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -104,7 +110,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -115,7 +121,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "updated_at!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -140,10 +146,11 @@
       false,
       null,
       null,
+      null,
       false,
       true,
       null
     ]
   },
-  "hash": "60e2ea3a1ad5551a8a17f4ac4c7dec6867b3f75d76b618c2fbf8da06f2a708e8"
+  "hash": "0034ebd256d23e13e5feb9fd87b44d221830a74ab7eb44cc8dc06a652b704757"
 }

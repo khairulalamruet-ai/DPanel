@@ -16,6 +16,13 @@ pub trait NsResolver: Send + Sync + 'static {
     /// # Errors
     /// [`DnsError::Unavailable`] when no answer could be had (timeout, no resolver).
     fn lookup_ns<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<String>, DnsError>>;
+
+    /// The key tags of the DS records the public DNS gives for `name` (T21.08): what the
+    /// parent zone holds for its DNSSEC. Empty when there are none.
+    ///
+    /// # Errors
+    /// [`DnsError::Unavailable`] when no answer could be had.
+    fn lookup_ds_tags<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<u16>, DnsError>>;
 }
 
 /// The machine's own resolver (`/etc/resolv.conf`), with a short time limit.
@@ -66,6 +73,39 @@ impl NsResolver for SystemResolver {
                     names.sort();
                     names.dedup();
                     Ok(names)
+                }
+                Err(error) if error.is_no_records_found() || error.is_nx_domain() => Ok(Vec::new()),
+                Err(error) => Err(DnsError::Unavailable(error.to_string())),
+            }
+        })
+    }
+
+    fn lookup_ds_tags<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<u16>, DnsError>> {
+        Box::pin(async move {
+            let resolver = self
+                .inner
+                .get_or_init(Self::build)
+                .as_ref()
+                .map_err(|e| DnsError::Unavailable(e.clone()))?;
+            let query = format!("{}.", name.trim_end_matches('.'));
+            match resolver
+                .lookup(query, hickory_resolver::proto::rr::RecordType::DS)
+                .await
+            {
+                // Without hickory's DNSSEC support a DS record comes as raw data, which is
+                // all that is needed: its first two bytes are the key tag.
+                Ok(lookup) => {
+                    let raw: Vec<Vec<u8>> = lookup
+                        .answers()
+                        .iter()
+                        .filter_map(|record| match &record.data {
+                            hickory_resolver::proto::rr::RData::Unknown { rdata, .. } => {
+                                Some(rdata.anything.clone())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    Ok(crate::dnssec::ds_key_tags(&raw))
                 }
                 Err(error) if error.is_no_records_found() || error.is_nx_domain() => Ok(Vec::new()),
                 Err(error) => Err(DnsError::Unavailable(error.to_string())),

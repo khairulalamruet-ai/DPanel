@@ -455,6 +455,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dns/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare the DNS server's zones with the panel's. */
+        get: operations["adminDnsCleanupReport"];
+        put?: never;
+        /** Remove, delete and push again what was chosen from the report. */
+        post: operations["adminDnsCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/dnssec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign many zones with a CSK each. */
+        post: operations["adminBulkDnssec"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/dns/nameservers": {
         parameters: {
             query?: never;
@@ -652,6 +687,43 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/domains/{id}/dns/dnssec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A domain's DNSSEC. */
+        get: operations["adminGetDnssec"];
+        put?: never;
+        /** Make a DNSSEC key (or a pair) for a domain's zone. */
+        post: operations["adminAddDnssecKey"];
+        /** Turn DNSSEC off for a domain's zone (removes every key). */
+        delete: operations["adminDisableDnssec"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/domains/{id}/dns/dnssec/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove one DNSSEC key. */
+        delete: operations["adminDeleteDnssecKey"];
+        options?: never;
+        head?: never;
+        /** Turn one DNSSEC key on or off. */
+        patch: operations["adminSetDnssecKey"];
         trace?: never;
     };
     "/api/v1/admin/domains/{id}/dns/records": {
@@ -5008,6 +5080,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/domains/{id}/dns/dnssec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your domain's DNSSEC. */
+        get: operations["clientGetDnssec"];
+        put?: never;
+        /** Make a DNSSEC key (or a pair) for your domain's zone. */
+        post: operations["clientAddDnssecKey"];
+        /** Turn DNSSEC off for your domain's zone. */
+        delete: operations["clientDisableDnssec"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/domains/{id}/dns/dnssec/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove one of your zone's DNSSEC keys. */
+        delete: operations["clientDeleteDnssecKey"];
+        options?: never;
+        head?: never;
+        /** Turn one of your zone's DNSSEC keys on or off. */
+        patch: operations["clientSetDnssecKey"];
+        trace?: never;
+    };
     "/api/v1/client/domains/{id}/dns/records": {
         parameters: {
             query?: never;
@@ -7058,6 +7167,18 @@ export interface components {
              */
             settings: unknown;
         };
+        /** @description A key (or a pair) to make. */
+        AddDnssecKey: {
+            /** @description Whether it signs at once (default true). */
+            active?: boolean | null;
+            /**
+             * @description `ECDSAP256SHA256` (default), `ECDSAP384SHA384`, `RSASHA256` or `RSASHA512` (or 13, 14,
+             *     8, 10).
+             */
+            algorithm?: string | null;
+            /** @description `csk` (default: one key for both jobs) or `ksk_zsk` (a pair). */
+            key_type?: string | null;
+        };
         /** @description A domain to add. */
         AddDomain: {
             /** @description Where its files are, relative to the web directory (default: the directory itself). */
@@ -8079,6 +8200,33 @@ export interface components {
             /** @description Where clients write for support. */
             support_email: string;
         };
+        /** @description Zones to sign. */
+        BulkDnssec: {
+            /** @description The algorithm of their CSK (default `ECDSAP256SHA256`). */
+            algorithm?: string | null;
+            /** @description 1 to 500 zone ids; zones that are signed already are left as they are. */
+            zone_ids: string[];
+        };
+        /** @description What signing many zones did. */
+        BulkDnssecDone: {
+            /** @description Zones signed now. */
+            signed: string[];
+            /**
+             * @description Zones left out, with why (`signed_already`, `not_on_server`, `not_found` or the server's
+             *     words).
+             */
+            skipped: components["schemas"]["BulkSkipped"][];
+        };
+        /** @description A zone left out. */
+        BulkSkipped: {
+            /** @description Why. */
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            zone_id: string;
+        };
         /** @description The account's cache servers. */
         CacheList: {
             /** @description `memcached` before `redis`. */
@@ -8347,6 +8495,39 @@ export interface components {
             private_key?: string | null;
             /** @description `automatic`, `custom`, `domain` or `self_signed`. */
             source: string;
+        };
+        /** @description What cleaning up did. */
+        CleanupDone: {
+            /** @description Deleted from the panel. */
+            deleted: string[];
+            /** @description Removed from the DNS server. */
+            removed_from_server: string[];
+            /** @description Marked to be pushed again. */
+            resynced: string[];
+            /** @description Left on the server because they are the panel's (now) or were never there. */
+            skipped: string[];
+        };
+        /** @description Where the DNS server and the panel disagree. */
+        CleanupReport: {
+            /** @description Panel zones of accounts that are being deleted or were never made. */
+            orphaned: components["schemas"]["PanelZone"][];
+            /** @description Panel zones the server does not have. */
+            panel_only: components["schemas"]["PanelZone"][];
+            /** @description How many zones the panel has. */
+            panel_zones: number;
+            /** @description Zones the server has and the panel does not. */
+            server_only: components["schemas"]["ServerOnlyZone"][];
+            /** @description How many zones the server has. */
+            server_zones: number;
+        };
+        /** @description What to clean up. */
+        CleanupRequest: {
+            /** @description Orphaned zones to delete from the panel. */
+            delete_zone_ids?: string[];
+            /** @description Names of server-only zones to remove from the DNS server. */
+            remove_from_server?: string[];
+            /** @description Panel-only zones to push again. */
+            resync_zone_ids?: string[];
         };
         /** @description What a mail program needs to know. */
         ClientConfig: {
@@ -9230,6 +9411,74 @@ export interface components {
              * @description Last change (RFC 3339, UTC).
              */
             updated_at: string;
+        };
+        /** @description After turning DNSSEC off. */
+        DnssecDisabled: {
+            /**
+             * @description Whether the parent zone still holds a DS: then the domain does not resolve for
+             *     validating resolvers until it is removed at the registrar.
+             */
+            parent_ds_remains: boolean;
+            /**
+             * Format: int64
+             * @description How many keys were removed.
+             */
+            removed: number;
+        };
+        /** @description One key. */
+        DnssecKeyView: {
+            /** @description Whether it signs. */
+            active: boolean;
+            /** @description `ECDSAP256SHA256`, `ECDSAP384SHA384`, `RSASHA256` or `RSASHA512`. */
+            algorithm: string;
+            /**
+             * Format: int32
+             * @description The algorithm's number (13, 14, 8, 10).
+             */
+            algorithm_number: number;
+            /**
+             * Format: int64
+             * @description When it was made (Unix seconds).
+             */
+            created_at: number;
+            /** @description The DNSKEY record's data. */
+            dnskey: string;
+            /** @description The DS records to give the registrar (none for a ZSK). */
+            ds: string[];
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /**
+             * Format: int32
+             * @description Its key tag.
+             */
+            key_tag: number;
+            /** @description `csk`, `ksk` or `zsk`. */
+            key_type: string;
+        };
+        /** @description The DNSSEC of a zone. */
+        DnssecView: {
+            /**
+             * @description Whether the account may change it (the plan has the `dnssec` feature); always true for
+             *     administrators.
+             */
+            allowed: boolean;
+            /** @description Whether the zone has keys. */
+            enabled: boolean;
+            /** @description Its keys, oldest first. */
+            keys: components["schemas"]["DnssecKeyView"][];
+            /**
+             * @description What the parent zone holds: `present` (a DS for one of these keys), `absent`, `other`
+             *     (DS records for keys that are not here) or `unknown` (the DNS did not answer).
+             */
+            parent_ds: string;
+            /**
+             * @description The zone.
+             * @example example.com
+             */
+            zone: string;
         };
         /** @description Domains to act on. */
         DomainIds: {
@@ -11899,6 +12148,22 @@ export interface components {
             /** @description The login (default `root`; the export needs root). */
             ssh_user?: string | null;
         };
+        /** @description A zone of the panel in the report. */
+        PanelZone: {
+            /** @description The account's state. */
+            account_status: string;
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description The zone's sync state (`pending`, `active`, `error`). */
+            status: string;
+            /** @description The hosting account's username. */
+            username: string;
+        };
         /** @description One stored part of a backup. */
         PartView: {
             /** @description The database, for a `database` part. */
@@ -13179,6 +13444,14 @@ export interface components {
              */
             updated_at: string;
         };
+        /** @description A zone only the DNS server has. */
+        ServerOnlyZone: {
+            /**
+             * @description Its name.
+             * @example old.example.com
+             */
+            name: string;
+        };
         /** @description A name for a node's mail server. */
         ServerRequest: {
             /**
@@ -13424,6 +13697,11 @@ export interface components {
              * @description Memory it may use, in MiB (64 when absent).
              */
             memory_mb?: number | null;
+        };
+        /** @description A key turned on or off. */
+        SetDnssecKey: {
+            /** @description Whether it signs. */
+            active: boolean;
         };
         /** @description An image to approve, or the changes to one. */
         SetImage: {
@@ -15297,6 +15575,8 @@ export interface components {
         };
         /** @description One zone. */
         ZoneEntry: {
+            /** @description Whether the zone is signed (has DNSSEC keys). */
+            dnssec: boolean;
             /**
              * Format: uuid
              * @description The domain it belongs to (its records are edited through it).
@@ -17005,6 +17285,170 @@ export interface operations {
             };
         };
     };
+    adminDnsCleanupReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where they disagree; nothing is changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupReport"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDnsCleanup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CleanupRequest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupDone"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Nothing chosen, or more than 500 of a kind */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminBulkDnssec: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkDnssec"];
+            };
+        };
+        responses: {
+            /** @description Signed, and what was left out */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkDnssecDone"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No zones or more than 500, an unknown algorithm */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminNameservers: {
         parameters: {
             query?: never;
@@ -17985,6 +18429,325 @@ export interface operations {
                 };
             };
             /** @description `dns_lookup_failed`: the public DNS could not be asked */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminGetDnssec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its keys and what the parent zone holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `permission_denied` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDnssecKey"];
+            };
+        };
+        responses: {
+            /** @description Made; the zone is signed with it if active */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone`, `zone_not_on_server`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An unknown key type or algorithm */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDisableDnssec: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off; says whether the parent still holds a DS */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecDisabled"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDnssecKey"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `key_not_on_server`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -32080,6 +32843,325 @@ export interface operations {
                 };
             };
             /** @description `dns_lookup_failed`: the public DNS could not be asked */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientGetDnssec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its keys, what the parent zone holds, and whether the plan allows changes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `client_only` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientAddDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDnssecKey"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone`, `zone_not_on_server`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description An unknown key type or algorithm */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientDisableDnssec: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecDisabled"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_zone`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientDeleteDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientSetDnssecKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Domain id */
+                id: string;
+                /** @description Key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDnssecKey"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnssecView"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such domain or key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `key_not_on_server`, `dns_not_configured` or `dns_refused` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `dns_unavailable` */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -197,3 +197,125 @@ async fn the_system_resolver_finds_the_name_servers_of_a_real_domain() {
         .unwrap();
     assert!(none.is_empty(), "{none:?}");
 }
+
+#[tokio::test]
+#[ignore = "needs a PowerDNS (see the file header)"]
+async fn dnssec_keys_are_made_read_switched_and_removed_on_a_real_server() {
+    use builtpanel_dns::dnssec::{Algorithm, KeyType, NewKey, key_tag};
+    let Some(dns) = server() else {
+        eprintln!("skipped: no PowerDNS configured");
+        return;
+    };
+    let zone = format!("builtpanel-sec-{}.test", std::process::id());
+    dns.ensure_zone(&ZoneSpec {
+        name: zone.clone(),
+        nameservers: vec![format!("ns1.{zone}.")],
+    })
+    .await
+    .unwrap();
+    dns.replace_records(&zone, &[rec("@", "A", "192.0.2.1", 300, None)])
+        .await
+        .unwrap();
+    assert!(dns.list_keys(&zone).await.unwrap().is_empty());
+
+    let (csk, private) = dns
+        .add_key(
+            &zone,
+            &NewKey {
+                key_type: KeyType::Csk,
+                algorithm: Algorithm::EcdsaP256Sha256,
+                active: true,
+                private_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (csk.key_type, csk.algorithm, csk.active),
+        (KeyType::Csk, Algorithm::EcdsaP256Sha256, true)
+    );
+    assert_eq!(key_tag(&csk.dnskey), Some(csk.key_tag));
+    assert!(!csk.ds.is_empty());
+    assert!(
+        csk.ds
+            .iter()
+            .all(|d| d.starts_with(&format!("{} 13 ", csk.key_tag))),
+        "the server's DS carries the key tag computed here: {:?}",
+        csk.ds
+    );
+    use secrecy::ExposeSecret as _;
+    assert!(
+        private.expose_secret().contains("PrivateKey"),
+        "the server's private key format"
+    );
+
+    // The same private key on a second zone gives the same public key (a cluster copies it).
+    let twin = format!("twin-{zone}");
+    dns.ensure_zone(&ZoneSpec {
+        name: twin.clone(),
+        nameservers: vec![format!("ns1.{zone}.")],
+    })
+    .await
+    .unwrap();
+    let (copy, _) = dns
+        .add_key(
+            &twin,
+            &NewKey {
+                key_type: KeyType::Csk,
+                algorithm: Algorithm::EcdsaP256Sha256,
+                active: true,
+                private_key: Some(private),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(copy.dnskey, csk.dnskey);
+
+    // A ZSK with RSA, off; then on; then removed.
+    let (zsk, _) = dns
+        .add_key(
+            &zone,
+            &NewKey {
+                key_type: KeyType::Zsk,
+                algorithm: Algorithm::RsaSha256,
+                active: false,
+                private_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(zsk.ds.is_empty() && !zsk.active, "{zsk:?}");
+    dns.set_key_active(&zone, zsk.id, true).await.unwrap();
+    let keys = dns.list_keys(&zone).await.unwrap();
+    assert!(keys.iter().any(|k| k.id == zsk.id && k.active));
+    dns.delete_key(&zone, zsk.id).await.unwrap();
+    dns.delete_key(&zone, zsk.id).await.unwrap();
+    assert_eq!(dns.list_keys(&zone).await.unwrap().len(), 1);
+
+    dns.delete_zone(&twin).await.unwrap();
+    // Signed over DNS too, when the test may ask the server (BUILTPANEL_TEST_PDNS_DNS, a TCP
+    // address such as 127.0.0.1:5300): `dig` shows the RRSIG at once, the cache was flushed.
+    if let Ok(addr) = std::env::var("BUILTPANEL_TEST_PDNS_DNS") {
+        let (host, port) = addr.rsplit_once(':').unwrap();
+        let out = std::process::Command::new("dig")
+            .args([
+                "+tcp",
+                "+norec",
+                "+dnssec",
+                "-p",
+                port,
+                &format!("@{host}"),
+                &zone,
+                "A",
+            ])
+            .output()
+            .expect("dig runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("RRSIG"), "{text}");
+    }
+    if std::env::var("BUILTPANEL_TEST_PDNS_KEEP").is_err() {
+        dns.delete_zone(&zone).await.unwrap();
+    } else {
+        println!("kept zone {zone}");
+    }
+}

@@ -2370,6 +2370,224 @@
         ]
       }
     },
+    "/api/v1/admin/dns/cleanup": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Compare the DNS server's zones with the panel's.",
+        "operationId": "adminDnsCleanupReport",
+        "responses": {
+          "200": {
+            "description": "Where they disagree; nothing is changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupReport"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.domains.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dns_not_configured`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Remove, delete and push again what was chosen from the report.",
+        "operationId": "adminDnsCleanup",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dns_not_configured`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing chosen, or more than 500 of a kind",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/dnssec": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Sign many zones with a CSK each.",
+        "operationId": "adminBulkDnssec",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDnssec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed, and what was left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkDnssecDone"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dns_not_configured`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No zones or more than 500, an unknown algorithm",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/dns/nameservers": {
       "get": {
         "tags": [
@@ -3825,6 +4043,466 @@
           },
           "503": {
             "description": "`dns_lookup_failed`: the public DNS could not be asked",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/domains/{id}/dns/dnssec": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "A domain's DNSSEC.",
+        "operationId": "adminGetDnssec",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its keys and what the parent zone holds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Make a DNSSEC key (or a pair) for a domain's zone.",
+        "operationId": "adminAddDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDnssecKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made; the zone is signed with it if active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`, `zone_not_on_server`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An unknown key type or algorithm",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turn DNSSEC off for a domain's zone (removes every key).",
+        "operationId": "adminDisableDnssec",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Off; says whether the parent still holds a DS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecDisabled"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/domains/{id}/dns/dnssec/keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Remove one DNSSEC key.",
+        "operationId": "adminDeleteDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turn one DNSSEC key on or off.",
+        "operationId": "adminSetDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDnssecKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_not_on_server`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24106,6 +24784,466 @@
         ]
       }
     },
+    "/api/v1/client/domains/{id}/dns/dnssec": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Your domain's DNSSEC.",
+        "operationId": "clientGetDnssec",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Its keys, what the parent zone holds, and whether the plan allows changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Make a DNSSEC key (or a pair) for your domain's zone.",
+        "operationId": "clientAddDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDnssecKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`, `zone_not_on_server`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An unknown key type or algorithm",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turn DNSSEC off for your domain's zone.",
+        "operationId": "clientDisableDnssec",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecDisabled"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_zone`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/client/domains/{id}/dns/dnssec/keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Remove one of your zone's DNSSEC keys.",
+        "operationId": "clientDeleteDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turn one of your zone's DNSSEC keys on or off.",
+        "operationId": "clientSetDnssecKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Domain id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "Key id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDnssecKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnssecView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such domain or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_not_on_server`, `dns_not_configured` or `dns_refused`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`dns_unavailable`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/client/domains/{id}/dns/records": {
       "get": {
         "tags": [
@@ -33067,6 +34205,34 @@
         },
         "additionalProperties": false
       },
+      "AddDnssecKey": {
+        "type": "object",
+        "description": "A key (or a pair) to make.",
+        "properties": {
+          "active": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it signs at once (default true)."
+          },
+          "algorithm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ECDSAP256SHA256` (default), `ECDSAP384SHA384`, `RSASHA256` or `RSASHA512` (or 13, 14,\n8, 10)."
+          },
+          "key_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`csk` (default: one key for both jobs) or `ksk_zsk` (a pair)."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddDomain": {
         "type": "object",
         "description": "A domain to add.",
@@ -35297,6 +36463,74 @@
           }
         }
       },
+      "BulkDnssec": {
+        "type": "object",
+        "description": "Zones to sign.",
+        "required": [
+          "zone_ids"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The algorithm of their CSK (default `ECDSAP256SHA256`)."
+          },
+          "zone_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 500 zone ids; zones that are signed already are left as they are."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkDnssecDone": {
+        "type": "object",
+        "description": "What signing many zones did.",
+        "required": [
+          "signed",
+          "skipped"
+        ],
+        "properties": {
+          "signed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Zones signed now."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkSkipped"
+            },
+            "description": "Zones left out, with why (`signed_already`, `not_on_server`, `not_found` or the server's\nwords)."
+          }
+        }
+      },
+      "BulkSkipped": {
+        "type": "object",
+        "description": "A zone left out.",
+        "required": [
+          "zone_id",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why."
+          },
+          "zone_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The zone's id."
+          }
+        }
+      },
       "CacheList": {
         "type": "object",
         "description": "The account's cache servers.",
@@ -35872,6 +37106,120 @@
           "source": {
             "type": "string",
             "description": "`automatic`, `custom`, `domain` or `self_signed`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CleanupDone": {
+        "type": "object",
+        "description": "What cleaning up did.",
+        "required": [
+          "removed_from_server",
+          "skipped",
+          "deleted",
+          "resynced"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Deleted from the panel."
+          },
+          "removed_from_server": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Removed from the DNS server."
+          },
+          "resynced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Marked to be pushed again."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Left on the server because they are the panel's (now) or were never there."
+          }
+        }
+      },
+      "CleanupReport": {
+        "type": "object",
+        "description": "Where the DNS server and the panel disagree.",
+        "required": [
+          "server_only",
+          "orphaned",
+          "panel_only",
+          "server_zones",
+          "panel_zones"
+        ],
+        "properties": {
+          "orphaned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PanelZone"
+            },
+            "description": "Panel zones of accounts that are being deleted or were never made."
+          },
+          "panel_only": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PanelZone"
+            },
+            "description": "Panel zones the server does not have."
+          },
+          "panel_zones": {
+            "type": "integer",
+            "description": "How many zones the panel has.",
+            "minimum": 0
+          },
+          "server_only": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServerOnlyZone"
+            },
+            "description": "Zones the server has and the panel does not."
+          },
+          "server_zones": {
+            "type": "integer",
+            "description": "How many zones the server has.",
+            "minimum": 0
+          }
+        }
+      },
+      "CleanupRequest": {
+        "type": "object",
+        "description": "What to clean up.",
+        "properties": {
+          "delete_zone_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Orphaned zones to delete from the panel."
+          },
+          "remove_from_server": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of server-only zones to remove from the DNS server."
+          },
+          "resync_zone_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Panel-only zones to push again."
           }
         },
         "additionalProperties": false
@@ -37588,6 +38936,124 @@
             "type": "string",
             "format": "date-time",
             "description": "Last change (RFC 3339, UTC)."
+          }
+        }
+      },
+      "DnssecDisabled": {
+        "type": "object",
+        "description": "After turning DNSSEC off.",
+        "required": [
+          "removed",
+          "parent_ds_remains"
+        ],
+        "properties": {
+          "parent_ds_remains": {
+            "type": "boolean",
+            "description": "Whether the parent zone still holds a DS: then the domain does not resolve for\nvalidating resolvers until it is removed at the registrar."
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many keys were removed.",
+            "minimum": 0
+          }
+        }
+      },
+      "DnssecKeyView": {
+        "type": "object",
+        "description": "One key.",
+        "required": [
+          "id",
+          "key_type",
+          "algorithm",
+          "algorithm_number",
+          "active",
+          "key_tag",
+          "dnskey",
+          "ds",
+          "created_at"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether it signs."
+          },
+          "algorithm": {
+            "type": "string",
+            "description": "`ECDSAP256SHA256`, `ECDSAP384SHA384`, `RSASHA256` or `RSASHA512`."
+          },
+          "algorithm_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The algorithm's number (13, 14, 8, 10).",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was made (Unix seconds)."
+          },
+          "dnskey": {
+            "type": "string",
+            "description": "The DNSKEY record's data."
+          },
+          "ds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The DS records to give the registrar (none for a ZSK)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "key_tag": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its key tag."
+          },
+          "key_type": {
+            "type": "string",
+            "description": "`csk`, `ksk` or `zsk`."
+          }
+        }
+      },
+      "DnssecView": {
+        "type": "object",
+        "description": "The DNSSEC of a zone.",
+        "required": [
+          "zone",
+          "enabled",
+          "allowed",
+          "keys",
+          "parent_ds"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether the account may change it (the plan has the `dnssec` feature); always true for\nadministrators."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the zone has keys."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DnssecKeyView"
+            },
+            "description": "Its keys, oldest first."
+          },
+          "parent_ds": {
+            "type": "string",
+            "description": "What the parent zone holds: `present` (a DS for one of these keys), `absent`, `other`\n(DS records for keys that are not here) or `unknown` (the DNS did not answer)."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The zone.",
+            "example": "example.com"
           }
         }
       },
@@ -42857,6 +44323,40 @@
           }
         }
       },
+      "PanelZone": {
+        "type": "object",
+        "description": "A zone of the panel in the report.",
+        "required": [
+          "id",
+          "name",
+          "username",
+          "account_status",
+          "status"
+        ],
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "The account's state."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The zone's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "status": {
+            "type": "string",
+            "description": "The zone's sync state (`pending`, `active`, `error`)."
+          },
+          "username": {
+            "type": "string",
+            "description": "The hosting account's username."
+          }
+        }
+      },
       "PartView": {
         "type": "object",
         "description": "One stored part of a backup.",
@@ -45472,6 +46972,20 @@
           }
         }
       },
+      "ServerOnlyZone": {
+        "type": "object",
+        "description": "A zone only the DNS server has.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name.",
+            "example": "old.example.com"
+          }
+        }
+      },
       "ServerRequest": {
         "type": "object",
         "description": "A name for a node's mail server.",
@@ -46017,6 +47531,20 @@
             ],
             "format": "int32",
             "description": "Memory it may use, in MiB (64 when absent)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetDnssecKey": {
+        "type": "object",
+        "description": "A key turned on or off.",
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether it signs."
           }
         },
         "additionalProperties": false
@@ -50158,10 +51686,15 @@
           "username",
           "node_id",
           "records",
+          "dnssec",
           "status",
           "updated_at"
         ],
         "properties": {
+          "dnssec": {
+            "type": "boolean",
+            "description": "Whether the zone is signed (has DNSSEC keys)."
+          },
           "domain_id": {
             "type": "string",
             "format": "uuid",

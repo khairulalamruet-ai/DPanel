@@ -33,6 +33,7 @@ pub mod dns;
 pub mod dns_admin;
 pub mod dns_blacklist;
 pub mod dns_cleanup;
+pub mod dns_dnssec;
 pub mod dns_ttl;
 pub mod error_pages;
 pub mod nameservers;
@@ -148,6 +149,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(dns_blacklist::admin_router())
         .merge(dns_ttl::admin_router())
         .merge(dns_cleanup::admin_router())
+        .merge(dns_dnssec::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -163,6 +165,7 @@ pub fn admin_router() -> Router<DomainsState> {
 /// Routes for clients, with full paths.
 pub fn client_router() -> Router<DomainsState> {
     php::client_router()
+        .merge(dns_dnssec::client_router())
         .merge(previews::client_router())
         .merge(services::client_router())
         .merge(php_settings::client_router())
@@ -1226,7 +1229,11 @@ pub async fn client_delete(
         ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
         ssl_services::reset, dns_admin::list, dns_admin::create, dns_admin::delete,
         dns_admin::resync, dns_blacklist::list, dns_blacklist::add, dns_blacklist::remove,
-        dns_ttl::preview, dns_ttl::apply, dns_cleanup::report, dns_cleanup::apply
+        dns_ttl::preview, dns_ttl::apply, dns_cleanup::report, dns_cleanup::apply,
+        dns_dnssec::admin_get, dns_dnssec::admin_add, dns_dnssec::admin_disable,
+        dns_dnssec::admin_set_key, dns_dnssec::admin_delete_key, dns_dnssec::admin_bulk,
+        dns_dnssec::client_get, dns_dnssec::client_add, dns_dnssec::client_disable,
+        dns_dnssec::client_set_key, dns_dnssec::client_delete_key
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1252,7 +1259,10 @@ pub async fn client_delete(
         dns_blacklist::BlacklistAdded, dns_blacklist::BlacklistIds, dns_blacklist::BlacklistRemoved,
         dns_ttl::TtlChange, dns_ttl::TtlPreview, dns_ttl::TtlApplied,
         dns_cleanup::ServerOnlyZone, dns_cleanup::PanelZone, dns_cleanup::CleanupReport,
-        dns_cleanup::CleanupRequest, dns_cleanup::CleanupDone
+        dns_cleanup::CleanupRequest, dns_cleanup::CleanupDone, dns_dnssec::DnssecKeyView,
+        dns_dnssec::DnssecView, dns_dnssec::AddDnssecKey, dns_dnssec::SetDnssecKey,
+        dns_dnssec::BulkDnssec, dns_dnssec::BulkDnssecDone, dns_dnssec::BulkSkipped,
+        dns_dnssec::DnssecDisabled
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

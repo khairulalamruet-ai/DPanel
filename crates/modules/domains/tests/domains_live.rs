@@ -6325,3 +6325,281 @@ async fn cleanup_shows_where_the_dns_server_and_the_panel_disagree_and_fixes_wha
             .unwrap();
     assert_eq!(audits, 1);
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn dnssec_keys_are_made_on_the_dns_server_kept_sealed_and_checked_at_the_parent(
+    pool: PgPool,
+) {
+    let e = env(&pool).await;
+    let (alice, alice_tenant) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("signed.com")), true)
+        .await;
+    let (_, other) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("other.com")), true)
+        .await;
+    let id = main["id"].as_str().unwrap().to_owned();
+    let admin_path = format!("/api/v1/admin/domains/{id}/dns/dnssec");
+    let client_path = format!("/api/v1/client/domains/{id}/dns/dnssec");
+
+    // Not on the DNS server yet: refused.
+    let (status, body) = e
+        .call(Some(&root), "POST", &admin_path, Some(json!({})), true)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "zone_not_on_server")
+    );
+    e.dns.with(|s| {
+        s.zones.insert("signed.com".to_owned(), Vec::new());
+        s.zones.insert("other.com".to_owned(), Vec::new());
+    });
+    sqlx::query("UPDATE dns_zones SET status = 'active'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, off) = e.call(Some(&root), "GET", &admin_path, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{off}");
+    assert_eq!(
+        (off["enabled"].as_bool(), off["parent_ds"].as_str()),
+        (Some(false), Some("absent"))
+    );
+
+    // The default: one active CSK with ECDSA P-256, and its DS for the registrar.
+    let (status, on) = e
+        .call(Some(&root), "POST", &admin_path, Some(json!({})), true)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{on}");
+    assert_eq!(on["enabled"], true);
+    let csk = &on["keys"][0];
+    assert_eq!(
+        (csk["key_type"].as_str(), csk["algorithm_number"].as_u64()),
+        (Some("csk"), Some(13))
+    );
+    assert_eq!(csk["active"], true);
+    let tag = csk["key_tag"].as_i64().unwrap();
+    assert!(
+        csk["ds"][0]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{tag} 13 2 "))
+    );
+    assert!(
+        !on.to_string().contains("mock-private"),
+        "the private key is never given out"
+    );
+    // Kept sealed: the stored bytes are not the private key, and open with the master key.
+    let (sealed, dnskey): (Vec<u8>, String) =
+        sqlx::query_as("SELECT private_key_enc, dnskey FROM dns_keys")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("mock-private"));
+    let zone_id: Uuid = sqlx::query_scalar("SELECT id FROM dns_zones WHERE name = 'signed.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let opened = builtpanel_auth_core::secretbox::MasterKey::from_bytes(&[7u8; 32])
+        .open(
+            &builtpanel_database::dns_keys::key_context(zone_id, &dnskey),
+            &sealed,
+        )
+        .unwrap();
+    assert!(
+        String::from_utf8(opened)
+            .unwrap()
+            .starts_with("mock-private-signed.com-")
+    );
+
+    // The parent: our DS, then someone else's.
+    e.resolver
+        .answer_ds("signed.com", vec![u16::try_from(tag).unwrap()]);
+    let (_, view) = e.call(Some(&root), "GET", &admin_path, None, false).await;
+    assert_eq!(view["parent_ds"], "present");
+    e.resolver.answer_ds("signed.com", vec![1]);
+    let (_, view) = e.call(Some(&root), "GET", &admin_path, None, false).await;
+    assert_eq!(view["parent_ds"], "other");
+
+    // A KSK and ZSK pair with RSA, made inactive, then turned on, then one removed.
+    let (status, pair) = e
+        .call(
+            Some(&root),
+            "POST",
+            &admin_path,
+            Some(json!({"key_type": "ksk_zsk", "algorithm": "RSASHA256", "active": false})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{pair}");
+    let kinds: Vec<(&str, bool, usize)> = pair["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            (
+                k["key_type"].as_str().unwrap(),
+                k["active"].as_bool().unwrap(),
+                k["ds"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [("csk", true, 1), ("ksk", false, 1), ("zsk", false, 0)]
+    );
+    let zsk = pair["keys"][2]["id"].as_str().unwrap().to_owned();
+    let (status, changed) = e
+        .call(
+            Some(&root),
+            "PATCH",
+            &format!("{admin_path}/keys/{zsk}"),
+            Some(json!({"active": true})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["keys"][2]["active"], true);
+    assert!(e.dns.with(|s| {
+        s.keys["signed.com"]
+            .iter()
+            .all(|(k, _)| k.key_type != builtpanel_dns::dnssec::KeyType::Zsk || k.active)
+    }));
+    let (status, fewer) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            &format!("{admin_path}/keys/{zsk}"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fewer}");
+    assert_eq!(fewer["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(e.dns.with(|s| s.keys["signed.com"].len()), 2);
+    let (status, bad) = e
+        .call(
+            Some(&root),
+            "POST",
+            &admin_path,
+            Some(json!({"algorithm": "RSASHA1"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+
+    // The zone list shows it signed.
+    let (_, zones) = e
+        .call(Some(&root), "GET", "/api/v1/admin/dns/zones", None, false)
+        .await;
+    let flags: Vec<(String, bool)> = zones["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|z| {
+            (
+                z["name"].as_str().unwrap().to_owned(),
+                z["dnssec"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("other.com".to_owned(), false),
+            ("signed.com".to_owned(), true)
+        ]
+    );
+
+    // Many at once: signed zones are left out.
+    let other_zone: Uuid = sqlx::query_scalar("SELECT id FROM dns_zones WHERE name = 'other.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, bulk) = e
+        .call(
+            Some(&root),
+            "POST",
+            "/api/v1/admin/dns/dnssec",
+            Some(json!({"zone_ids": [other_zone, zone_id, Uuid::nil()], "algorithm": "14"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{bulk}");
+    assert_eq!(bulk["signed"], json!(["other.com"]));
+    let reasons: Vec<&str> = bulk["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["signed_already", "not_found"]);
+    assert_eq!(
+        e.dns.with(|s| s.keys["other.com"][0].0.algorithm.number()),
+        14
+    );
+
+    // The account: it reads; changing needs the plan's dnssec feature.
+    let (status, mine) = e.call(Some(&a), "GET", &client_path, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(mine["allowed"], true);
+    sqlx::query(
+        "UPDATE tenants SET plan_id = (SELECT id FROM plans WHERE name = 'basic') WHERE id = $1",
+    )
+    .bind(alice_tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, mine) = e.call(Some(&a), "GET", &client_path, None, false).await;
+    assert_eq!(mine["allowed"], false);
+    let (status, body) = e.call(Some(&a), "DELETE", &client_path, None, true).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "feature_disabled")
+    );
+    // Another account's domain is not there.
+    let (bobby, _) = client(&pool, "bobby", 10_001).await;
+    let b = e.sign_in(bobby).await;
+    let (status, _) = e.call(Some(&b), "GET", &client_path, None, false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Off: every key goes from the server and the panel; the DS left at the parent is said.
+    let (status, gone) = e.call(Some(&root), "DELETE", &admin_path, None, true).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(
+        (
+            gone["removed"].as_u64(),
+            gone["parent_ds_remains"].as_bool()
+        ),
+        (Some(2), Some(true))
+    );
+    assert_eq!(e.dns.with(|s| s.keys["signed.com"].len()), 0);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM dns_keys WHERE zone_id = $1")
+        .bind(zone_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    let _ = other;
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT action FROM audit_logs WHERE action LIKE 'dns.dnssec%' ORDER BY action",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        [
+            "dns.dnssec_bulk_signed",
+            "dns.dnssec_disabled",
+            "dns.dnssec_key_changed",
+            "dns.dnssec_key_created",
+            "dns.dnssec_key_deleted"
+        ]
+    );
+}

@@ -927,6 +927,8 @@ pub struct ZoneOverview {
     pub records: i64,
     /// The lowest time to live of its records (seconds); `None` for an empty zone.
     pub min_ttl: Option<i32>,
+    /// Whether it has DNSSEC keys (T21.08).
+    pub dnssec: bool,
     /// `pending`, `active` or `error`.
     pub status: String,
     /// Why the last push failed.
@@ -966,6 +968,7 @@ pub async fn zone_overview(
                   t.username, t.node_id,
                   (SELECT count(*) FROM dns_records r WHERE r.zone_id = z.id) AS "records!",
                   (SELECT min(r.ttl) FROM dns_records r WHERE r.zone_id = z.id) AS min_ttl,
+                  EXISTS (SELECT 1 FROM dns_keys k WHERE k.zone_id = z.id) AS "dnssec!",
                   z.status, z.last_error,
                   extract(epoch FROM z.updated_at)::bigint AS "updated_at!"
            FROM dns_zones z

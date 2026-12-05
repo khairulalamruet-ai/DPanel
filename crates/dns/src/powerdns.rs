@@ -12,7 +12,10 @@ use builtpanel_domain::{DnsRecord, DnsRecordType};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Value, json};
 
-use crate::{BoxFuture, DnsError, DnsProvider, ZoneSpec};
+use crate::{
+    BoxFuture, DnsError, DnsProvider, ZoneSpec,
+    dnssec::{Algorithm, DnsKey, KeyType, NewKey},
+};
 
 /// Time allowed for one call.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -152,6 +155,18 @@ impl PowerDns {
             .await
             .map_err(|_| DnsError::Unavailable("the call was cancelled".to_owned()))?
     }
+
+    /// Has the server forget the answers it keeps for a zone, so a signing change shows at once
+    /// instead of after its cache time. Best effort: a failure only delays it.
+    async fn flush_cache(&self, zone: &str) {
+        let _ = self
+            .call(
+                "PUT",
+                format!("/cache/flush?domain={zone}."),
+                Some(json!({})),
+            )
+            .await;
+    }
 }
 
 impl Inner {
@@ -182,6 +197,11 @@ impl Inner {
             ("PATCH", Some(b)) => self
                 .agent
                 .patch(&url)
+                .header("X-API-Key", self.key.expose_secret())
+                .send_json(b),
+            ("PUT", Some(b)) => self
+                .agent
+                .put(&url)
                 .header("X-API-Key", self.key.expose_secret())
                 .send_json(b),
             _ => return Err(DnsError::Rejected("unsupported call".to_owned())),
@@ -358,6 +378,44 @@ fn rrsets_to_send(zone: &str, records: &[DnsRecord], existing: &[Value]) -> Vec<
     out
 }
 
+/// A key as the server describes it.
+///
+/// The server's `keytype` follows what else the zone holds (a ZSK beside a CSK is called a CSK,
+/// with DS records), so the DNSKEY's own flags decide: without the SEP bit it is a ZSK, which
+/// has no DS.
+fn key_from_wire(v: &Value) -> Option<DnsKey> {
+    let dnskey = v.get("dnskey")?.as_str()?.to_owned();
+    let sep = dnskey.split_whitespace().next()?.parse::<u16>().ok()? & 1 == 1;
+    let reported = KeyType::parse(v.get("keytype")?.as_str()?)?;
+    let key_type = match (sep, reported) {
+        (false, _) => KeyType::Zsk,
+        (true, KeyType::Zsk) => KeyType::Ksk,
+        (true, other) => other,
+    };
+    let ds = if sep {
+        v.get("ds")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Some(DnsKey {
+        id: v.get("id")?.as_u64()?,
+        key_type,
+        algorithm: Algorithm::parse(v.get("algorithm")?.as_str()?)?,
+        active: v.get("active")?.as_bool()?,
+        key_tag: crate::dnssec::key_tag(&dnskey)?,
+        dnskey,
+        ds,
+    })
+}
+
 fn zone_path(zone: &str) -> String {
     format!("/zones/{zone}.")
 }
@@ -478,6 +536,123 @@ impl DnsProvider for PowerDns {
             names.sort();
             names.dedup();
             Ok(names)
+        })
+    }
+
+    fn list_keys<'a>(&'a self, zone: &'a str) -> BoxFuture<'a, Result<Vec<DnsKey>, DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self
+                .call("GET", format!("{}/cryptokeys", zone_path(zone)), None)
+                .await?;
+            if status != 200 {
+                return Err(failure(status, &body));
+            }
+            Ok(body
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(key_from_wire)
+                .collect())
+        })
+    }
+
+    fn add_key<'a>(
+        &'a self,
+        zone: &'a str,
+        key: &'a NewKey,
+    ) -> BoxFuture<'a, Result<(DnsKey, SecretString), DnsError>> {
+        Box::pin(async move {
+            let mut spec = json!({
+                "keytype": key.key_type.as_str(),
+                "active": key.active,
+                "published": true,
+            });
+            // A given private key carries its algorithm and size; the server takes nothing else.
+            if let Some(private) = &key.private_key {
+                spec["privatekey"] = json!(private.expose_secret());
+            } else {
+                spec["algorithm"] = json!(key.algorithm.as_str());
+                if let Some(bits) = key.algorithm.rsa_bits() {
+                    spec["bits"] = json!(bits);
+                }
+            }
+            let (status, body) = self
+                .call(
+                    "POST",
+                    format!("{}/cryptokeys", zone_path(zone)),
+                    Some(spec),
+                )
+                .await?;
+            if status != 201 {
+                return Err(failure(status, &body));
+            }
+            let id = body
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| DnsError::Rejected("the new key has no id".to_owned()))?;
+            // The private key is only given when one key is asked for.
+            let (status, full) = self
+                .call("GET", format!("{}/cryptokeys/{id}", zone_path(zone)), None)
+                .await?;
+            if status != 200 {
+                return Err(failure(status, &full));
+            }
+            let mut made = key_from_wire(&full)
+                .ok_or_else(|| DnsError::Rejected("the new key cannot be read".to_owned()))?;
+            // What was asked for: the server names a lone KSK a CSK until a ZSK comes.
+            if made.key_type != KeyType::Zsk && key.key_type != KeyType::Zsk {
+                made.key_type = key.key_type;
+            }
+            let private = full
+                .get("privatekey")
+                .and_then(Value::as_str)
+                .map(|p| SecretString::from(p.to_owned()))
+                .ok_or_else(|| DnsError::Rejected("the server gave no private key".to_owned()))?;
+            self.flush_cache(zone).await;
+            Ok((made, private))
+        })
+    }
+
+    fn set_key_active<'a>(
+        &'a self,
+        zone: &'a str,
+        id: u64,
+        active: bool,
+    ) -> BoxFuture<'a, Result<(), DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self
+                .call(
+                    "PUT",
+                    format!("{}/cryptokeys/{id}", zone_path(zone)),
+                    Some(json!({ "active": active })),
+                )
+                .await?;
+            match status {
+                200 | 204 => {
+                    self.flush_cache(zone).await;
+                    Ok(())
+                }
+                other => Err(failure(other, &body)),
+            }
+        })
+    }
+
+    fn delete_key<'a>(&'a self, zone: &'a str, id: u64) -> BoxFuture<'a, Result<(), DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self
+                .call(
+                    "DELETE",
+                    format!("{}/cryptokeys/{id}", zone_path(zone)),
+                    None,
+                )
+                .await?;
+            match status {
+                200 | 204 | 404 => {
+                    self.flush_cache(zone).await;
+                    Ok(())
+                }
+                other => Err(failure(other, &body)),
+            }
         })
     }
 }

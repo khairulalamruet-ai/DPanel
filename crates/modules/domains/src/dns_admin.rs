@@ -97,6 +97,8 @@ pub struct ZoneEntry {
     pub records: i64,
     /// The lowest time to live among its records, in seconds (`null` for an empty zone).
     pub min_ttl: Option<i32>,
+    /// Whether the zone is signed (has DNSSEC keys).
+    pub dnssec: bool,
     /// `pending` (not on the DNS server yet), `active` or `error`.
     pub status: String,
     /// Why the DNS server refused it last.
@@ -248,6 +250,7 @@ pub async fn list(
             node_id: r.node_id,
             records: r.records,
             min_ttl: r.min_ttl,
+            dnssec: r.dnssec,
             status: r.status,
             last_error: r.last_error,
             updated_at: r.updated_at,
