@@ -32,6 +32,7 @@
 pub mod dns;
 pub mod dns_admin;
 pub mod dns_blacklist;
+pub mod dns_ttl;
 pub mod error_pages;
 pub mod nameservers;
 pub mod pagecache;
@@ -142,6 +143,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(dns::admin_router())
         .merge(dns_admin::admin_router())
         .merge(dns_blacklist::admin_router())
+        .merge(dns_ttl::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -1219,7 +1221,8 @@ pub async fn client_delete(
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
         ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
         ssl_services::reset, dns_admin::list, dns_admin::create, dns_admin::delete,
-        dns_admin::resync, dns_blacklist::list, dns_blacklist::add, dns_blacklist::remove
+        dns_admin::resync, dns_blacklist::list, dns_blacklist::add, dns_blacklist::remove,
+        dns_ttl::preview, dns_ttl::apply
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1242,7 +1245,8 @@ pub async fn client_delete(
         dns_admin::ZoneEntry, dns_admin::ZoneList, dns_admin::ZoneIds, dns_admin::ZonesDone,
         dns_admin::NewZone, dns_admin::ZoneCreated, dns_blacklist::BlacklistRule,
         dns_blacklist::BlacklistList, dns_blacklist::AddBlacklist, dns_blacklist::HostedMatch,
-        dns_blacklist::BlacklistAdded, dns_blacklist::BlacklistIds, dns_blacklist::BlacklistRemoved
+        dns_blacklist::BlacklistAdded, dns_blacklist::BlacklistIds, dns_blacklist::BlacklistRemoved,
+        dns_ttl::TtlChange, dns_ttl::TtlPreview, dns_ttl::TtlApplied
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

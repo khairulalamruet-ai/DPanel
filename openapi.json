@@ -2204,6 +2204,172 @@
         ]
       }
     },
+    "/api/v1/admin/dns/blacklist": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Every rule of the blacklist.",
+        "operationId": "adminListDomainBlacklist",
+        "responses": {
+          "200": {
+            "description": "Every rule, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlacklistList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.domains.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Add names to the blacklist.",
+        "operationId": "adminAddDomainBlacklist",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddBlacklist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added; domains already on the panel that a rule closes are listed, not touched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlacklistAdded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_name`, no names or more than 200, an unknown `match`, a reason too long",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Delete rules from the blacklist.",
+        "operationId": "adminDeleteDomainBlacklist",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlacklistIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted; ids that are not rules are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlacklistRemoved"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No ids, or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/dns/nameservers": {
       "get": {
         "tags": [
@@ -2556,6 +2722,140 @@
           },
           "409": {
             "description": "`template_built_in` or `template_is_default` (make another one the default first)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/ttl": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Set the TTL of many zones' records.",
+        "operationId": "adminSetDnsTtl",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtlChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed; the sync pushes the zones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TtlApplied"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A TTL out of range, an unknown type, no zones or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/ttl/preview": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "How many zones and records a TTL change would touch.",
+        "operationId": "adminPreviewDnsTtl",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TtlChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What would change; nothing is changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TtlPreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A TTL out of range, an unknown type, no zones or more than 500",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32660,6 +32960,32 @@
         },
         "additionalProperties": false
       },
+      "AddBlacklist": {
+        "type": "object",
+        "description": "Rules to add.",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "match": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For names without `*.`: `exact` (default) or `suffix`."
+          },
+          "names": {
+            "type": "string",
+            "description": "1 to 200 names, separated by commas, spaces or line breaks. `*.example.org` is a\n`suffix` rule for `example.org`.",
+            "example": "bank.example, *.gov.example"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why (at most 500 characters)."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddDatabase": {
         "type": "object",
         "description": "A database to make.",
@@ -34536,6 +34862,122 @@
               "$ref": "#/components/schemas/BigDatabase"
             },
             "description": "Biggest first."
+          }
+        }
+      },
+      "BlacklistAdded": {
+        "type": "object",
+        "description": "What adding did.",
+        "required": [
+          "added",
+          "existing",
+          "hosted"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlacklistRule"
+            },
+            "description": "The rules added."
+          },
+          "existing": {
+            "type": "integer",
+            "description": "How many were on the list already.",
+            "minimum": 0
+          },
+          "hosted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostedMatch"
+            },
+            "description": "Rules that close domains already on the panel."
+          }
+        }
+      },
+      "BlacklistIds": {
+        "type": "object",
+        "description": "Rules to delete.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 500 rule ids."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BlacklistList": {
+        "type": "object",
+        "description": "Every rule.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlacklistRule"
+            },
+            "description": "By name."
+          }
+        }
+      },
+      "BlacklistRemoved": {
+        "type": "object",
+        "description": "What deleting did.",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the rules deleted."
+          }
+        }
+      },
+      "BlacklistRule": {
+        "type": "object",
+        "description": "One rule.",
+        "required": [
+          "id",
+          "name",
+          "match",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was added (Unix seconds)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "match": {
+            "type": "string",
+            "description": "`exact` (this name) or `suffix` (this name and every name below it)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name, lower-case ASCII.",
+            "example": "example.org"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, for administrators."
           }
         }
       },
@@ -38921,6 +39363,27 @@
             "format": "int32",
             "description": "The process.",
             "minimum": 0
+          }
+        }
+      },
+      "HostedMatch": {
+        "type": "object",
+        "description": "Domains on the panel a new rule closes.",
+        "required": [
+          "name",
+          "domains"
+        ],
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 20 domains it closes; they are not touched."
+          },
+          "name": {
+            "type": "string",
+            "description": "The rule's name."
           }
         }
       },
@@ -48091,6 +48554,102 @@
               "$ref": "#/components/schemas/TrashEntry"
             },
             "description": "Newest first."
+          }
+        }
+      },
+      "TtlApplied": {
+        "type": "object",
+        "description": "What a TTL change did.",
+        "required": [
+          "zones",
+          "records",
+          "template_updated"
+        ],
+        "properties": {
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many records changed."
+          },
+          "template_updated": {
+            "type": "boolean",
+            "description": "Whether the default template got the TTL as well."
+          },
+          "zones": {
+            "type": "integer",
+            "description": "How many zones changed.",
+            "minimum": 0
+          }
+        }
+      },
+      "TtlChange": {
+        "type": "object",
+        "description": "A TTL change.",
+        "required": [
+          "ttl"
+        ],
+        "properties": {
+          "only_ttl": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Only records whose TTL is this now.",
+            "minimum": 0
+          },
+          "ttl": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The new TTL in seconds, 60 to 86400.",
+            "example": 3600,
+            "minimum": 0
+          },
+          "types": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Only records of these types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA`, `NS`)."
+          },
+          "update_template": {
+            "type": "boolean",
+            "description": "Applying only: give every line of the default template this TTL too."
+          },
+          "zone_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Only these zones (1 to 500); left out, every zone."
+          }
+        },
+        "additionalProperties": false
+      },
+      "TtlPreview": {
+        "type": "object",
+        "description": "What a TTL change touches.",
+        "required": [
+          "zones",
+          "records"
+        ],
+        "properties": {
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Records to change."
+          },
+          "zones": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zones with at least one record to change."
           }
         }
       },

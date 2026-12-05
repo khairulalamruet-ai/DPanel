@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE dns_zone_templates\n           SET records = (SELECT coalesce(jsonb_agg(jsonb_set(e.line, '{ttl}', to_jsonb($1::int)) ORDER BY e.n), '[]'::jsonb)\n                          FROM jsonb_array_elements(records) WITH ORDINALITY AS e(line, n))\n           WHERE is_default",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01ce007b11bc481e429af5c6fb3772ebf29619c8d78217cde29be8fa7933086d"
+}

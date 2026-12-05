@@ -1037,3 +1037,96 @@ pub async fn domain_has_zone(
     .fetch_one(conn)
     .await
 }
+
+// ------------------------------------------------------- time to live in bulk (T21.02)
+
+/// Which records a TTL change is for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TtlFilter<'a> {
+    /// Only these zones (`None`: every zone).
+    pub zone_ids: Option<&'a [Uuid]>,
+    /// Only these record types (`None`: every type).
+    pub types: Option<&'a [String]>,
+    /// Only records whose TTL is this now.
+    pub only_ttl: Option<i32>,
+}
+
+/// How many zones and records a TTL change would touch (records that have `ttl` already are
+/// not counted).
+///
+/// # Errors
+/// Database errors.
+pub async fn ttl_change_counts(
+    pool: &PgPool,
+    filter: &TtlFilter<'_>,
+    ttl: i32,
+) -> Result<(i64, i64), sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT count(DISTINCT zone_id) AS "zones!", count(*) AS "records!"
+           FROM dns_records
+           WHERE ttl <> $1
+             AND ($2::uuid[] IS NULL OR zone_id = ANY($2))
+             AND ($3::text[] IS NULL OR rtype = ANY($3))
+             AND ($4::int IS NULL OR ttl = $4)"#,
+        ttl,
+        filter.zone_ids,
+        filter.types,
+        filter.only_ttl,
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok((row.zones, row.records))
+}
+
+/// Sets the TTL of the records the filter names and marks their zones changed. Returns the
+/// names of the zones changed and how many records were.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_ttl(
+    conn: &mut PgConnection,
+    filter: &TtlFilter<'_>,
+    ttl: i32,
+) -> Result<(Vec<String>, i64), sqlx::Error> {
+    let changed: Vec<Uuid> = sqlx::query_scalar!(
+        r#"UPDATE dns_records SET ttl = $1
+           WHERE ttl <> $1
+             AND ($2::uuid[] IS NULL OR zone_id = ANY($2))
+             AND ($3::text[] IS NULL OR rtype = ANY($3))
+             AND ($4::int IS NULL OR ttl = $4)
+           RETURNING zone_id"#,
+        ttl,
+        filter.zone_ids,
+        filter.types,
+        filter.only_ttl,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let records = i64::try_from(changed.len()).unwrap_or(i64::MAX);
+    let mut zones: Vec<Uuid> = changed;
+    zones.sort_unstable();
+    zones.dedup();
+    let names = mark_changed_many(conn, &zones).await?;
+    Ok((names, records))
+}
+
+/// Sets the TTL of every line of the default template, so new zones get it too. Returns
+/// whether there was a default template.
+///
+/// # Errors
+/// Database errors.
+pub async fn set_default_template_ttl(
+    conn: &mut PgConnection,
+    ttl: i32,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"UPDATE dns_zone_templates
+           SET records = (SELECT coalesce(jsonb_agg(jsonb_set(e.line, '{ttl}', to_jsonb($1::int)) ORDER BY e.n), '[]'::jsonb)
+                          FROM jsonb_array_elements(records) WITH ORDINALITY AS e(line, n))
+           WHERE is_default"#,
+        ttl,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}

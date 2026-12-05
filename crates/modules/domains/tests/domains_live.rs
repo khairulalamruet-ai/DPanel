@@ -6044,3 +6044,163 @@ async fn the_blacklist_closes_names_exactly_or_below_and_the_panels_own_names(po
     let (status, _) = e.call(Some(&a), "GET", LIST, None, false).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn administrators_set_the_ttl_of_many_zones_after_a_preview(pool: PgPool) {
+    const TTL: &str = "/api/v1/admin/dns/ttl";
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    sqlx::query("UPDATE nodes SET public_ip = '192.0.2.10'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for name in ["one.com", "two.com", "three.com"] {
+        e.call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+    }
+    // Each zone: A, MX, TXT, CNAME at 3600. One record of one.com is at 300 already.
+    sqlx::query("UPDATE dns_zones SET status = 'active'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE dns_records SET ttl = 300 WHERE rtype = 'TXT'
+         AND zone_id = (SELECT id FROM dns_zones WHERE name = 'one.com')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ttls = |zone: &str| {
+        let pool = pool.clone();
+        let zone = zone.to_owned();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT r.rtype || '=' || r.ttl FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
+                 WHERE z.name = $1 ORDER BY r.rtype",
+            )
+            .bind(zone)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // Preview of every zone's address records: nothing changes.
+    let only_a = json!({"ttl": 600, "types": ["a", "AAAA"]});
+    let (status, preview) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{TTL}/preview"),
+            Some(only_a.clone()),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        (preview["zones"].as_i64(), preview["records"].as_i64()),
+        (Some(3), Some(3))
+    );
+    assert_eq!(
+        ttls("two.com").await,
+        ["A=3600", "CNAME=3600", "MX=3600", "TXT=3600"]
+    );
+
+    // Applying matches the preview, and makes the zones pending for the sync.
+    let (status, done) = e.call(Some(&root), "POST", TTL, Some(only_a), true).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        (done["zones"].as_u64(), done["records"].as_i64()),
+        (Some(3), Some(3))
+    );
+    assert_eq!(done["template_updated"], false);
+    assert_eq!(
+        ttls("two.com").await,
+        ["A=600", "CNAME=3600", "MX=3600", "TXT=3600"]
+    );
+    let pending: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM dns_zones WHERE status = 'pending'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pending, 3);
+
+    // Only records at a given TTL, in one zone; the template too.
+    let one: Uuid = sqlx::query_scalar("SELECT id FROM dns_zones WHERE name = 'one.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (_, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            TTL,
+            Some(json!({"ttl": 900, "zone_ids": [one], "only_ttl": 3600, "update_template": true})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (done["zones"].as_u64(), done["records"].as_i64()),
+        (Some(1), Some(2))
+    );
+    assert_eq!(done["template_updated"], true);
+    assert_eq!(
+        ttls("one.com").await,
+        ["A=600", "CNAME=900", "MX=900", "TXT=300"]
+    );
+    assert_eq!(
+        ttls("three.com").await,
+        ["A=600", "CNAME=3600", "MX=3600", "TXT=3600"]
+    );
+    let template_ttls: Vec<i64> = sqlx::query_scalar(
+        "SELECT (line->>'ttl')::bigint FROM dns_zone_templates, jsonb_array_elements(records) line
+         WHERE is_default",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(!template_ttls.is_empty() && template_ttls.iter().all(|t| *t == 900));
+    let (_, made) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("four.com")), true)
+        .await;
+    assert_eq!(made["fqdn"], "four.com");
+    assert_eq!(
+        ttls("four.com").await,
+        ["A=900", "CNAME=900", "MX=900", "TXT=900"]
+    );
+
+    // Out of range, unknown types, no zones: refused, nothing changes.
+    for bad in [
+        json!({"ttl": 59}),
+        json!({"ttl": 86_401}),
+        json!({"ttl": 600, "types": ["PTR"]}),
+        json!({"ttl": 600, "types": []}),
+        json!({"ttl": 600, "zone_ids": []}),
+    ] {
+        let (status, body) = e
+            .call(Some(&root), "POST", TTL, Some(bad.clone()), true)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+    }
+    let (status, _) = e
+        .call(
+            Some(&a),
+            "POST",
+            &format!("{TTL}/preview"),
+            Some(json!({"ttl": 600})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'dns.ttl_changed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(audits, 2);
+}

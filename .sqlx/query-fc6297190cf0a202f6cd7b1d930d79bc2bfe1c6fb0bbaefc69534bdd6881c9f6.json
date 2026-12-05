@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT zone_id) AS \"zones!\", count(*) AS \"records!\"\n           FROM dns_records\n           WHERE ttl <> $1\n             AND ($2::uuid[] IS NULL OR zone_id = ANY($2))\n             AND ($3::text[] IS NULL OR rtype = ANY($3))\n             AND ($4::int IS NULL OR ttl = $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "zones!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "records!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "UuidArray",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "fc6297190cf0a202f6cd7b1d930d79bc2bfe1c6fb0bbaefc69534bdd6881c9f6"
+}

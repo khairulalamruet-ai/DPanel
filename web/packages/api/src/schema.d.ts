@@ -436,6 +436,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dns/blacklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every rule of the blacklist. */
+        get: operations["adminListDomainBlacklist"];
+        put?: never;
+        /** Add names to the blacklist. */
+        post: operations["adminAddDomainBlacklist"];
+        /** Delete rules from the blacklist. */
+        delete: operations["adminDeleteDomainBlacklist"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/dns/nameservers": {
         parameters: {
             query?: never;
@@ -485,6 +504,40 @@ export interface paths {
         post?: never;
         /** Delete a zone template. */
         delete: operations["deleteDnsTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/ttl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the TTL of many zones' records. */
+        post: operations["adminSetDnsTtl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/ttl/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** How many zones and records a TTL change would touch. */
+        post: operations["adminPreviewDnsTtl"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6941,6 +6994,19 @@ export interface components {
             /** @description What it is (1 to 200 characters). */
             title: string;
         };
+        /** @description Rules to add. */
+        AddBlacklist: {
+            /** @description For names without `*.`: `exact` (default) or `suffix`. */
+            match?: string | null;
+            /**
+             * @description 1 to 200 names, separated by commas, spaces or line breaks. `*.example.org` is a
+             *     `suffix` rule for `example.org`.
+             * @example bank.example, *.gov.example
+             */
+            names: string;
+            /** @description Why (at most 500 characters). */
+            reason?: string;
+        };
         /** @description A database to make. */
         AddDatabase: {
             /**
@@ -7831,6 +7897,52 @@ export interface components {
         BigDatabaseList: {
             /** @description Biggest first. */
             items: components["schemas"]["BigDatabase"][];
+        };
+        /** @description What adding did. */
+        BlacklistAdded: {
+            /** @description The rules added. */
+            added: components["schemas"]["BlacklistRule"][];
+            /** @description How many were on the list already. */
+            existing: number;
+            /** @description Rules that close domains already on the panel. */
+            hosted: components["schemas"]["HostedMatch"][];
+        };
+        /** @description Rules to delete. */
+        BlacklistIds: {
+            /** @description 1 to 500 rule ids. */
+            ids: string[];
+        };
+        /** @description Every rule. */
+        BlacklistList: {
+            /** @description By name. */
+            items: components["schemas"]["BlacklistRule"][];
+        };
+        /** @description What deleting did. */
+        BlacklistRemoved: {
+            /** @description The names of the rules deleted. */
+            names: string[];
+        };
+        /** @description One rule. */
+        BlacklistRule: {
+            /**
+             * Format: int64
+             * @description When it was added (Unix seconds).
+             */
+            created_at: number;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /** @description `exact` (this name) or `suffix` (this name and every name below it). */
+            match: string;
+            /**
+             * @description The name, lower-case ASCII.
+             * @example example.org
+             */
+            name: string;
+            /** @description Why, for administrators. */
+            reason: string;
         };
         /** @description A disk, a partition or an optical drive. */
         BlockDeviceView: {
@@ -10015,6 +10127,13 @@ export interface components {
              * @description The process.
              */
             pid: number;
+        };
+        /** @description Domains on the panel a new rule closes. */
+        HostedMatch: {
+            /** @description Up to 20 domains it closes; they are not touched. */
+            domains: string[];
+            /** @description The rule's name. */
+            name: string;
         };
         /** @description The server's new name and what followed it. */
         HostnameChanged: {
@@ -14474,6 +14593,51 @@ export interface components {
             /** @description Newest first. */
             items: components["schemas"]["TrashEntry"][];
         };
+        /** @description What a TTL change did. */
+        TtlApplied: {
+            /**
+             * Format: int64
+             * @description How many records changed.
+             */
+            records: number;
+            /** @description Whether the default template got the TTL as well. */
+            template_updated: boolean;
+            /** @description How many zones changed. */
+            zones: number;
+        };
+        /** @description A TTL change. */
+        TtlChange: {
+            /**
+             * Format: int32
+             * @description Only records whose TTL is this now.
+             */
+            only_ttl?: number | null;
+            /**
+             * Format: int32
+             * @description The new TTL in seconds, 60 to 86400.
+             * @example 3600
+             */
+            ttl: number;
+            /** @description Only records of these types (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `CAA`, `NS`). */
+            types?: string[] | null;
+            /** @description Applying only: give every line of the default template this TTL too. */
+            update_template?: boolean;
+            /** @description Only these zones (1 to 500); left out, every zone. */
+            zone_ids?: string[] | null;
+        };
+        /** @description What a TTL change touches. */
+        TtlPreview: {
+            /**
+             * Format: int64
+             * @description Records to change.
+             */
+            records: number;
+            /**
+             * Format: int64
+             * @description Zones with at least one record to change.
+             */
+            zones: number;
+        };
         /** @description What to unpack. */
         UnpackRequest: {
             /** @description The folder to unpack into (made when missing). */
@@ -16722,6 +16886,125 @@ export interface operations {
             };
         };
     };
+    adminListDomainBlacklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every rule, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlacklistList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddDomainBlacklist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddBlacklist"];
+            };
+        };
+        responses: {
+            /** @description Added; domains already on the panel that a rule closes are listed, not touched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlacklistAdded"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `invalid_name`, no names or more than 200, an unknown `match`, a reason too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteDomainBlacklist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlacklistIds"];
+            };
+        };
+        responses: {
+            /** @description Deleted; ids that are not rules are left out */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlacklistRemoved"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No ids, or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminNameservers: {
         parameters: {
             query?: never;
@@ -16983,6 +17266,96 @@ export interface operations {
             };
             /** @description `template_built_in` or `template_is_default` (make another one the default first) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminSetDnsTtl: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtlChange"];
+            };
+        };
+        responses: {
+            /** @description Changed; the sync pushes the zones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtlApplied"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A TTL out of range, an unknown type, no zones or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminPreviewDnsTtl: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtlChange"];
+            };
+        };
+        responses: {
+            /** @description What would change; nothing is changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtlPreview"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A TTL out of range, an unknown type, no zones or more than 500 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
