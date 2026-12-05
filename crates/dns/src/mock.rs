@@ -29,6 +29,8 @@ pub struct State {
     pub keys: BTreeMap<String, Vec<(DnsKey, String)>>,
     /// The last key id handed out.
     pub last_key_id: u64,
+    /// SOA serials by zone: 1 when made, one more at every change of its records.
+    pub serials: BTreeMap<String, u32>,
 }
 
 /// An in-memory [`DnsProvider`]; clones share the same state.
@@ -99,6 +101,7 @@ impl DnsProvider for MockProvider {
                 Some(held) => {
                     held.clear();
                     held.extend_from_slice(records);
+                    *s.serials.entry(zone.to_owned()).or_insert(1) += 1;
                     Ok(())
                 }
                 None => Err(DnsError::Rejected(format!("no zone {zone}"))),
@@ -123,8 +126,28 @@ impl DnsProvider for MockProvider {
                 s.zones.remove(zone);
                 s.nameservers.remove(zone);
                 s.keys.remove(zone);
+                s.serials.remove(zone);
             });
             Ok(())
+        })
+    }
+
+    fn version(&self) -> BoxFuture<'_, Result<String, DnsError>> {
+        Box::pin(async move {
+            self.call("version", "")?;
+            Ok("Mock DNS 1".to_owned())
+        })
+    }
+
+    fn zone_serials(&self) -> BoxFuture<'_, Result<Vec<(String, u32)>, DnsError>> {
+        Box::pin(async move {
+            self.call("zone_serials", "")?;
+            Ok(self.with(|s| {
+                s.zones
+                    .keys()
+                    .map(|z| (z.clone(), s.serials.get(z).copied().unwrap_or(1)))
+                    .collect()
+            }))
         })
     }
 

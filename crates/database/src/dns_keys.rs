@@ -119,3 +119,15 @@ pub async fn delete(conn: &mut PgConnection, ids: &[Uuid]) -> Result<u64, sqlx::
         .await?;
     Ok(done.rows_affected())
 }
+
+/// A key's sealed private key (opened with [`key_context`]), to put the same key on another
+/// server (T21.06).
+///
+/// # Errors
+/// Database errors.
+pub async fn sealed_private(pool: &PgPool, id: Uuid) -> Result<Option<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar::<_, Vec<u8>>("SELECT private_key_enc FROM dns_keys WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}

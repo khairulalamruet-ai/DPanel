@@ -48,6 +48,7 @@ pub const ADMIN_EVENTS: &[&str] = &[
     "node_service_down",
     "node_service_recovered",
     "node_bandwidth_alert",
+    "dns_server_down",
     "panel_update",
 ];
 
@@ -130,6 +131,49 @@ pub fn render(event: &Event, ctx: &Context<'_>) -> Option<(Audience, String, Ren
                     subject,
                     body,
                     data: json!({"backup_id": backup_id, "tenant_id": tenant_id}),
+                },
+            ))
+        }
+        Event::DnsServerDown {
+            server_id,
+            name,
+            error,
+            disabled,
+        } => {
+            let (subject, body) = match (bn, *disabled) {
+                (true, true) => (
+                    format!("[{panel}] DNS সার্ভার {name} বন্ধ করা হয়েছে"),
+                    format!(
+                        "DNS সার্ভার {name} পরপর অনেকবার সাড়া দেয়নি, তাই প্যানেল এটি বন্ধ করেছে; এতে আর zone পাঠানো হবে না। শেষ ত্রুটি: {error}\nসার্ভারটি ঠিক করে DNS Functions > Cluster পাতায় আবার চালু করুন; না-পাওয়া zone-গুলো তখন পাঠানো হবে।"
+                    ),
+                ),
+                (true, false) => (
+                    format!("[{panel}] DNS সার্ভার {name} সাড়া দিচ্ছে না"),
+                    format!(
+                        "DNS সার্ভার {name} সাড়া দিচ্ছে না: {error}\nএটি ফিরে এলে বাকি zone-গুলো নিজে থেকেই পাঠানো হবে।"
+                    ),
+                ),
+                (false, true) => (
+                    format!("[{panel}] DNS server {name} was turned off"),
+                    format!(
+                        "DNS server {name} failed too many times in a row, so the panel turned it off; zones no longer go to it. Last error: {error}\nFix the server and turn it on again under DNS Functions > Cluster; the zones it missed are pushed then."
+                    ),
+                ),
+                (false, false) => (
+                    format!("[{panel}] DNS server {name} does not answer"),
+                    format!(
+                        "DNS server {name} does not answer: {error}\nThe zones it misses are pushed when it is back."
+                    ),
+                ),
+            };
+            Some((
+                Audience::Admins,
+                format!("dns_server_down:{server_id}:{disabled}:{}", ctx.now / 300),
+                Rendered {
+                    severity: "critical",
+                    subject,
+                    body,
+                    data: json!({"server_id": server_id, "name": name, "disabled": disabled}),
                 },
             ))
         }
@@ -388,6 +432,12 @@ mod tests {
                 backup_id: Uuid::from_u128(3),
                 tenant_id: None,
                 error: "no space".into(),
+            },
+            Event::DnsServerDown {
+                server_id: Uuid::from_u128(5),
+                name: "ns2".into(),
+                error: "connection refused".into(),
+                disabled: true,
             },
             Event::NodeOffline {
                 node_id: Uuid::from_u128(4),

@@ -57,6 +57,70 @@ struct Env {
     resolver: MockResolver,
     /// The DNS server the panel compares with (T21.03).
     dns: builtpanel_dns::mock::MockProvider,
+    /// The servers of the DNS cluster (T21.06).
+    cluster: Cluster,
+}
+
+/// The servers of the DNS cluster: one mock per API address (T21.06). Any key but `good-key` is
+/// refused, as PowerDNS refuses a wrong key; an address with `down` does not answer.
+#[derive(Clone, Default)]
+struct Cluster {
+    servers: Arc<
+        std::sync::Mutex<std::collections::BTreeMap<String, builtpanel_dns::mock::MockProvider>>,
+    >,
+}
+
+impl Cluster {
+    fn server(&self, url: &str) -> builtpanel_dns::mock::MockProvider {
+        self.servers
+            .lock()
+            .unwrap()
+            .entry(url.to_owned())
+            .or_default()
+            .clone()
+    }
+}
+
+impl builtpanel_dns::cluster::ProviderFactory for Cluster {
+    fn provider(
+        &self,
+        api_url: &str,
+        _server_id: &str,
+        api_key: SecretString,
+    ) -> Arc<dyn builtpanel_dns::DnsProvider> {
+        use secrecy::ExposeSecret as _;
+        let refused = builtpanel_dns::mock::MockProvider::new();
+        if api_url.contains("down") {
+            refused.fail_next(builtpanel_dns::DnsError::Unavailable(
+                "connection refused".into(),
+            ));
+            return Arc::new(refused);
+        }
+        if api_key.expose_secret() != "good-key" {
+            refused.fail_next(builtpanel_dns::DnsError::Rejected(
+                "401 Unauthorized".into(),
+            ));
+            return Arc::new(refused);
+        }
+        Arc::new(self.server(api_url))
+    }
+}
+
+/// The master key of the tests.
+fn master_key() -> builtpanel_auth_core::secretbox::MasterKey {
+    builtpanel_auth_core::secretbox::MasterKey::from_bytes(&[7u8; 32])
+}
+
+impl Env {
+    /// The cluster's sync, as the control plane runs it.
+    fn cluster_sync(&self, pool: &PgPool) -> builtpanel_dns::cluster::ClusterSync {
+        builtpanel_dns::cluster::ClusterSync::new(
+            pool.clone(),
+            master_key(),
+            Arc::new(self.cluster.clone()),
+            Arc::new(vec!["ns1.example.net.".to_owned()]),
+        )
+    }
 }
 
 struct Browser {
@@ -82,6 +146,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
     );
     let resolver = MockResolver::new();
     let dns = builtpanel_dns::mock::MockProvider::new();
+    let cluster = Cluster::default();
     let ask_limiter = builtpanel_cache::ratelimit::RateLimiter::new(
         redis.clone(),
         format!("test-{}", Uuid::now_v7().simple()),
@@ -97,7 +162,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
     let domains = Arc::new(Fake {
         manifest: manifest("domains"),
         routes: Box::new({
-            let (pool, sessions, settings, resolver, ask_limiter, restart_limiter, dns) = (
+            let (pool, sessions, settings, resolver, ask_limiter, restart_limiter, dns, cluster) = (
                 pool.clone(),
                 sessions.clone(),
                 settings.clone(),
@@ -105,6 +170,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
                 ask_limiter.clone(),
                 restart_limiter.clone(),
                 dns.clone(),
+                cluster.clone(),
             );
             move || {
                 let state = DomainsState {
@@ -114,8 +180,9 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
                     resolver: Arc::new(resolver.clone()),
                     ask_limiter: ask_limiter.clone(),
                     restart_limiter: restart_limiter.clone(),
-                    master_key: builtpanel_auth_core::secretbox::MasterKey::from_bytes(&[7u8; 32]),
+                    master_key: master_key(),
                     dns: Some(Arc::new(dns.clone())),
+                    dns_factory: Arc::new(cluster.clone()),
                 };
                 ModuleRoutes {
                     admin: Some(admin_router().with_state(state.clone())),
@@ -153,6 +220,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
         settings,
         resolver,
         dns,
+        cluster,
     }
 }
 
@@ -6602,4 +6670,332 @@ async fn dnssec_keys_are_made_on_the_dns_server_kept_sealed_and_checked_at_the_p
             "dns.dnssec_key_deleted"
         ]
     );
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn dns_cluster_servers_get_every_zone_and_are_turned_off_after_failures(pool: PgPool) {
+    use builtpanel_dns::{DnsError, cluster::ClusterStats};
+    const SERVERS: &str = "/api/v1/admin/dns/servers";
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let mut domain_ids = Vec::new();
+    for name in ["one.com", "two.com"] {
+        let (status, body) = e
+            .call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        domain_ids.push(body["id"].as_str().unwrap().to_owned());
+    }
+
+    // A wrong key, or an address that does not answer: refused with the reason.
+    for (url, key, why) in [
+        ("http://ns2.test:8081", "bad-key", "401"),
+        ("http://down.test:8081", "good-key", "connection refused"),
+    ] {
+        let (status, body) = e
+            .call(
+                Some(&root),
+                "POST",
+                SERVERS,
+                Some(json!({"name": "ns2", "api_url": url, "api_key": key})),
+                true,
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["errors"][0]["code"], "unreachable");
+        assert!(body.to_string().contains(why), "{body}");
+    }
+    for bad in [
+        json!({"name": "x", "api_url": "ftp://ns2.test", "api_key": "good-key"}),
+        json!({"name": "x", "api_url": "http://ns2.test/api", "api_key": "good-key"}),
+        json!({"name": "x", "api_url": "http://ns2.test", "api_key": "good-key", "role": "replica"}),
+        json!({"name": "x", "api_url": "http://ns2.test", "api_key": "good-key", "failure_limit": 10_001}),
+    ] {
+        let (status, body) = e
+            .call(Some(&root), "POST", SERVERS, Some(bad.clone()), true)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+    }
+
+    // Added once it answers; the key is kept sealed and never shown.
+    let (status, ns2) = e
+        .call(
+            Some(&root),
+            "POST",
+            SERVERS,
+            Some(
+                json!({"name": "ns2 Frankfurt", "hostname": "NS2.example.net.",
+                        "api_url": "http://ns2.test:8081/", "api_key": "good-key"}),
+            ),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ns2}");
+    assert_eq!(ns2["api_url"], "http://ns2.test:8081");
+    assert_eq!(ns2["hostname"], "ns2.example.net");
+    assert_eq!(ns2["role"], "secondary");
+    assert_eq!(ns2["status"], "online");
+    assert_eq!(ns2["version"], "Mock DNS 1");
+    assert_eq!(ns2["failure_limit"], 10);
+    assert!(!ns2.to_string().contains("good-key"));
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT api_key_enc FROM dns_servers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!sealed.windows(8).any(|w| w == b"good-key"));
+    let (status, ns3) = e
+        .call(
+            Some(&root),
+            "POST",
+            SERVERS,
+            Some(
+                json!({"name": "ns3", "api_url": "http://ns3.test:8081", "api_key": "good-key",
+                        "role": "primary", "failure_limit": 2}),
+            ),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{ns3}");
+    let ns3_id = ns3["id"].as_str().unwrap().to_owned();
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "POST",
+            SERVERS,
+            Some(json!({"name": "NS3", "api_url": "http://ns4.test", "api_key": "good-key"})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, body["errors"][0]["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("taken"))
+    );
+    let (srv2, srv3) = (
+        e.cluster.server("http://ns2.test:8081"),
+        e.cluster.server("http://ns3.test:8081"),
+    );
+
+    // The cluster off: nothing goes to them.
+    let sync = e.cluster_sync(&pool);
+    assert_eq!(sync.run_once().await, ClusterStats::default());
+    let (status, overview) = e
+        .call(
+            Some(&root),
+            "PUT",
+            "/api/v1/admin/dns/cluster",
+            Some(json!({"enabled": true})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(
+        (
+            overview["enabled"].as_bool(),
+            overview["total_servers"].as_u64(),
+            overview["total_zones"].as_i64()
+        ),
+        (Some(true), Some(2), Some(2))
+    );
+
+    // On: every zone reaches every server, with the name servers; then nothing is left to do.
+    assert_eq!(sync.run_once().await.pushed, 4);
+    for srv in [&srv2, &srv3] {
+        srv.with(|s| {
+            assert_eq!(s.zones.keys().collect::<Vec<_>>(), ["one.com", "two.com"]);
+            assert_eq!(s.nameservers["one.com"], ["ns1.example.net."]);
+            assert!(!s.zones["one.com"].is_empty(), "the template's records");
+        });
+    }
+    assert_eq!(sync.run_once().await, ClusterStats::default());
+    let (_, list) = e.call(Some(&root), "GET", SERVERS, None, false).await;
+    for item in list["items"].as_array().unwrap() {
+        assert_eq!(
+            (item["zones_synced"].as_i64(), item["zones_behind"].as_i64()),
+            (Some(2), Some(0)),
+            "{item}"
+        );
+    }
+
+    // A change reaches every server; so do DNSSEC keys, as the same keys.
+    let one_zone: Uuid = sqlx::query_scalar("SELECT id FROM dns_zones WHERE name = 'one.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO dns_records (zone_id, name, rtype, content) VALUES ($1, 'cluster', 'A', '192.0.2.50')")
+        .bind(one_zone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    e.dns.with(|s| {
+        s.zones.insert("one.com".to_owned(), Vec::new());
+    });
+    sqlx::query("UPDATE dns_zones SET status = 'active'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, signed) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("/api/v1/admin/domains/{}/dns/dnssec", domain_ids[0]),
+            Some(json!({})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{signed}");
+    let dnskey = signed["keys"][0]["dnskey"].as_str().unwrap().to_owned();
+    assert_eq!(sync.run_once().await.pushed, 2);
+    for srv in [&srv2, &srv3] {
+        srv.with(|s| {
+            assert!(s.zones["one.com"].iter().any(|r| r.content == "192.0.2.50"));
+            assert_eq!(s.keys["one.com"].len(), 1);
+            assert_eq!(s.keys["one.com"][0].0.dnskey, dnskey, "the same key");
+        });
+    }
+
+    // One server down: the other still gets changes; the down one is told about, and turned off
+    // after its limit of failures in a row (2).
+    srv3.with(|s| {
+        for _ in 0..20 {
+            s.failures
+                .push(DnsError::Unavailable("connection refused".into()));
+        }
+    });
+    let two_zone: Uuid = sqlx::query_scalar("SELECT id FROM dns_zones WHERE name = 'two.com'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO dns_records (zone_id, name, rtype, content) VALUES ($1, 'late', 'A', '192.0.2.60')")
+        .bind(two_zone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stats = sync.run_once().await;
+    assert_eq!((stats.pushed, stats.failed), (1, 1));
+    assert!(srv2.with(|s| s.zones["two.com"].iter().any(|r| r.content == "192.0.2.60")));
+    sync.check_health().await;
+    let (_, list) = e.call(Some(&root), "GET", SERVERS, None, false).await;
+    let down = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "ns3")
+        .unwrap()
+        .clone();
+    assert_eq!(down["status"], "disabled", "{down}");
+    assert_eq!(down["disabled_reason"], "failures");
+    assert_eq!(down["zones_behind"], 1);
+    assert!(
+        down["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("connection refused")
+    );
+    let told: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM outbox WHERE event_type = 'dns_server_down' ORDER BY created_at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(told.len(), 2, "down, then turned off: {told:?}");
+    assert_eq!(
+        (told[0]["disabled"].as_bool(), told[1]["disabled"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert_eq!(told[1]["name"], "ns3");
+    srv3.with(|s| s.failures.clear());
+    assert_eq!(
+        sync.run_once().await,
+        ClusterStats::default(),
+        "off: left alone"
+    );
+
+    // Turned on again: what it missed arrives.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "PATCH",
+            &format!("{SERVERS}/{ns3_id}"),
+            Some(json!({"enabled": true, "failure_limit": 0})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (
+            body["enabled"].as_bool(),
+            body["failures"].as_i64(),
+            body["failure_limit"].as_u64()
+        ),
+        (Some(true), Some(0), Some(0))
+    );
+    assert_eq!(sync.run_once().await.pushed, 1);
+    assert!(srv3.with(|s| s.zones["two.com"].iter().any(|r| r.content == "192.0.2.60")));
+
+    // A wrong new key is not taken.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "PATCH",
+            &format!("{SERVERS}/{ns3_id}"),
+            Some(json!({"api_key": "other-key"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A zone deleted in the panel leaves every server.
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            "/api/v1/admin/dns/zones",
+            Some(json!({"zone_ids": [two_zone]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(sync.run_once().await.removed, 2);
+    for srv in [&srv2, &srv3] {
+        srv.with(|s| assert_eq!(s.zones.keys().collect::<Vec<_>>(), ["one.com"]));
+    }
+
+    // A test with the kept key; removing a server leaves its zones on it.
+    let ns2_id = ns2["id"].as_str().unwrap();
+    let (status, test) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{SERVERS}/{ns2_id}/test"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{test}");
+    assert_eq!(
+        (test["ok"].as_bool(), test["version"].as_str()),
+        (Some(true), Some("Mock DNS 1"))
+    );
+    let (status, body) = e
+        .call(
+            Some(&root),
+            "DELETE",
+            &format!("{SERVERS}/{ns2_id}"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, body["name"].as_str()),
+        (StatusCode::OK, Some("ns2 Frankfurt"))
+    );
+    assert!(srv2.with(|s| s.zones.contains_key("one.com")));
+    let (_, list) = e.call(Some(&root), "GET", SERVERS, None, false).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert!(!list.to_string().contains("good-key"));
 }

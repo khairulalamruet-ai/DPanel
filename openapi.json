@@ -2511,6 +2511,63 @@
         ]
       }
     },
+    "/api/v1/admin/dns/cluster": {
+      "put": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Turns the cluster on or off.",
+        "operationId": "adminSetDnsCluster",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCluster"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The cluster now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterOverview"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/dns/dnssec": {
       "post": {
         "tags": [
@@ -2608,6 +2665,326 @@
           },
           "403": {
             "description": "`permission_denied`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/servers": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Every server of the cluster, and the cluster.",
+        "operationId": "adminListDnsServers",
+        "responses": {
+          "200": {
+            "description": "The servers, by name; API keys are never shown",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsServerList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.domains.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Adds a server to the cluster once it answers with its key.",
+        "operationId": "adminAddDnsServer",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDnsServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added; with the cluster on, the zones are pushed to it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsServerView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is wrong or taken, or the server did not answer (`unreachable` on api_url, with the reason)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/servers/{id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Removes a server from the cluster. Its zones stay on it.",
+        "operationId": "adminDeleteDnsServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The DNS server",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsServerDeleted"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such server",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Changes a server. A new address, server id or key is used only when the server answers with\nit.",
+        "operationId": "adminUpdateDnsServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The DNS server",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDnsServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsServerView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such server",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is wrong or taken, or the server did not answer with the new address or key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/servers/{id}/test": {
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Asks a server for its version with its kept key, and records it when it answers.",
+        "operationId": "adminTestDnsServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The DNS server",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the test found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsServerTest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such server",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -34348,6 +34725,68 @@
         },
         "additionalProperties": false
       },
+      "AddDnsServer": {
+        "type": "object",
+        "description": "A server to add. The API key is kept sealed and never shown again.",
+        "required": [
+          "name",
+          "api_url",
+          "api_key"
+        ],
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "description": "The API key (`api-key` of its configuration)."
+          },
+          "api_url": {
+            "type": "string",
+            "description": "Where its PowerDNS API is: `http(s)://host[:port]`, no path.",
+            "example": "http://192.0.2.10:8081"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether zones are pushed to it (default true)."
+          },
+          "failure_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Failures in a row that turn it off (default 10; 0: never; at most 10000).",
+            "minimum": 0
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name server's own name, shown only."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the panel (1 to 100 characters)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`primary` or `secondary` (default)."
+          },
+          "server_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PowerDNS's server id (default `localhost`)."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddDnssecKey": {
         "type": "object",
         "description": "A key (or a pair) to make.",
@@ -37484,6 +37923,43 @@
           }
         }
       },
+      "ClusterOverview": {
+        "type": "object",
+        "description": "The cluster as a whole.",
+        "required": [
+          "enabled",
+          "total_servers",
+          "enabled_servers",
+          "online_servers",
+          "total_zones"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether zones go to the cluster's servers (off: only to the DNS server of the settings)."
+          },
+          "enabled_servers": {
+            "type": "integer",
+            "description": "Servers that are on.",
+            "minimum": 0
+          },
+          "online_servers": {
+            "type": "integer",
+            "description": "Servers that are on and answered the last check.",
+            "minimum": 0
+          },
+          "total_servers": {
+            "type": "integer",
+            "description": "Servers.",
+            "minimum": 0
+          },
+          "total_zones": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zones of the panel."
+          }
+        }
+      },
       "CodeRequest": {
         "type": "object",
         "description": "A 6-digit authenticator code.",
@@ -38983,6 +39459,212 @@
           "key": {
             "type": "string",
             "description": "The notice's key."
+          }
+        }
+      },
+      "DnsServerDeleted": {
+        "type": "object",
+        "description": "A deleted server.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name. Its zones stay on it."
+          }
+        }
+      },
+      "DnsServerList": {
+        "type": "object",
+        "description": "Every server and the cluster.",
+        "required": [
+          "items",
+          "overview"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DnsServerView"
+            },
+            "description": "By name."
+          },
+          "overview": {
+            "$ref": "#/components/schemas/ClusterOverview",
+            "description": "The cluster."
+          }
+        }
+      },
+      "DnsServerTest": {
+        "type": "object",
+        "description": "What a connection test found.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not."
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long it took, in milliseconds."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "It answered with its key."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its software and version."
+          }
+        }
+      },
+      "DnsServerView": {
+        "type": "object",
+        "description": "A DNS server of the cluster. Its API key is never shown.",
+        "required": [
+          "id",
+          "name",
+          "api_url",
+          "server_id",
+          "role",
+          "enabled",
+          "status",
+          "failures",
+          "failure_limit",
+          "zones_synced",
+          "zones_behind",
+          "zones_failed",
+          "created_at"
+        ],
+        "properties": {
+          "api_url": {
+            "type": "string",
+            "description": "Where its PowerDNS API is.",
+            "example": "http://192.0.2.10:8081"
+          },
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it was last checked (Unix seconds)."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was added (Unix seconds)."
+          },
+          "disabled_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is off: `admin` or `failures`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether zones are pushed to it."
+          },
+          "failure_limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures in a row that turn it off; 0: never.",
+            "minimum": 0
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures in a row now."
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name server's own name, shown only.",
+            "example": "ns2.example.net"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last failure."
+          },
+          "last_sync_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When a zone was last pushed to it (Unix seconds)."
+          },
+          "latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the last check took, in milliseconds."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the panel.",
+            "example": "ns2 Frankfurt"
+          },
+          "role": {
+            "type": "string",
+            "description": "`primary` or `secondary`, shown only: every server gets every zone the same way."
+          },
+          "server_id": {
+            "type": "string",
+            "description": "PowerDNS's server id.",
+            "example": "localhost"
+          },
+          "status": {
+            "type": "string",
+            "description": "`online`, `offline` (the last check or push failed), `disabled` or `unknown` (not checked\nyet)."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its software and version, from the last check."
+          },
+          "zones_behind": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zones it does not have the latest of yet."
+          },
+          "zones_failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zones it refused (tried again after a while)."
+          },
+          "zones_synced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Zones it has the latest of."
           }
         }
       },
@@ -47838,6 +48520,20 @@
         },
         "additionalProperties": false
       },
+      "SetCluster": {
+        "type": "object",
+        "description": "Turn the cluster on or off.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "On: every zone goes to every enabled server as well."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetDnssecKey": {
         "type": "object",
         "description": "A key turned on or off.",
@@ -50531,6 +51227,71 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateDnsServer": {
+        "type": "object",
+        "description": "What to change of a server; what is left out stays.",
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new API key."
+          },
+          "api_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where its PowerDNS API is."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "On or off; turning it on clears its failures and pushes what it missed."
+          },
+          "failure_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Failures in a row that turn it off (0: never).",
+            "minimum": 0
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name server's own name; an empty text clears it."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name in the panel."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`primary` or `secondary`."
+          },
+          "server_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PowerDNS's server id."
           }
         },
         "additionalProperties": false

@@ -34,6 +34,7 @@ pub mod dns_admin;
 pub mod dns_blacklist;
 pub mod dns_cleanup;
 pub mod dns_dnssec;
+pub mod dns_servers;
 pub mod dns_ttl;
 pub mod error_pages;
 pub mod nameservers;
@@ -115,6 +116,8 @@ pub struct DomainsState {
     pub master_key: builtpanel_auth_core::secretbox::MasterKey,
     /// The DNS server the zones are pushed to, when one is set up (T21.03 compares with it).
     pub dns: Option<Arc<dyn builtpanel_dns::DnsProvider>>,
+    /// Makes clients for the servers of the DNS cluster (T21.06).
+    pub dns_factory: Arc<dyn builtpanel_dns::cluster::ProviderFactory>,
 }
 
 impl FromRef<DomainsState> for PgPool {
@@ -150,6 +153,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(dns_ttl::admin_router())
         .merge(dns_cleanup::admin_router())
         .merge(dns_dnssec::admin_router())
+        .merge(dns_servers::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -1233,7 +1237,9 @@ pub async fn client_delete(
         dns_dnssec::admin_get, dns_dnssec::admin_add, dns_dnssec::admin_disable,
         dns_dnssec::admin_set_key, dns_dnssec::admin_delete_key, dns_dnssec::admin_bulk,
         dns_dnssec::client_get, dns_dnssec::client_add, dns_dnssec::client_disable,
-        dns_dnssec::client_set_key, dns_dnssec::client_delete_key
+        dns_dnssec::client_set_key, dns_dnssec::client_delete_key,
+        dns_servers::list, dns_servers::add, dns_servers::update, dns_servers::remove,
+        dns_servers::test, dns_servers::set_cluster
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1262,7 +1268,9 @@ pub async fn client_delete(
         dns_cleanup::CleanupRequest, dns_cleanup::CleanupDone, dns_dnssec::DnssecKeyView,
         dns_dnssec::DnssecView, dns_dnssec::AddDnssecKey, dns_dnssec::SetDnssecKey,
         dns_dnssec::BulkDnssec, dns_dnssec::BulkDnssecDone, dns_dnssec::BulkSkipped,
-        dns_dnssec::DnssecDisabled
+        dns_dnssec::DnssecDisabled, dns_servers::DnsServerView, dns_servers::ClusterOverview,
+        dns_servers::DnsServerList, dns_servers::AddDnsServer, dns_servers::UpdateDnsServer,
+        dns_servers::DnsServerTest, dns_servers::DnsServerDeleted, dns_servers::SetCluster
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

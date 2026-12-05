@@ -791,6 +791,7 @@ dependencies = [
 name = "builtpanel-dns"
 version = "0.1.40"
 dependencies = [
+ "builtpanel-auth-core",
  "builtpanel-database",
  "builtpanel-domain",
  "hickory-resolver",

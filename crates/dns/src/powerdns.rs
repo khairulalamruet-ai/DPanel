@@ -539,6 +539,54 @@ impl DnsProvider for PowerDns {
         })
     }
 
+    fn version(&self) -> BoxFuture<'_, Result<String, DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self.call("GET", String::new(), None).await?;
+            if status != 200 {
+                return Err(failure(status, &body));
+            }
+            let version = body
+                .get("version")
+                .and_then(Value::as_str)
+                .ok_or_else(|| DnsError::Rejected("the answer has no version".to_owned()))?;
+            let kind = match body.get("daemon_type").and_then(Value::as_str) {
+                Some("authoritative") => "PowerDNS Authoritative",
+                Some(other) => {
+                    return Err(DnsError::Rejected(format!(
+                        "a PowerDNS {other} server, not an authoritative one"
+                    )));
+                }
+                None => "PowerDNS",
+            };
+            Ok(format!("{kind} {version}"))
+        })
+    }
+
+    fn zone_serials(&self) -> BoxFuture<'_, Result<Vec<(String, u32)>, DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self.call("GET", "/zones".to_owned(), None).await?;
+            if status != 200 {
+                return Err(failure(status, &body));
+            }
+            let mut zones: Vec<(String, u32)> = body
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|z| {
+                    let name = z.get("name").and_then(Value::as_str)?;
+                    let serial = z.get("serial").and_then(Value::as_u64)?;
+                    Some((
+                        name.trim_end_matches('.').to_ascii_lowercase(),
+                        u32::try_from(serial).ok()?,
+                    ))
+                })
+                .collect();
+            zones.sort();
+            zones.dedup_by(|a, b| a.0 == b.0);
+            Ok(zones)
+        })
+    }
+
     fn list_keys<'a>(&'a self, zone: &'a str) -> BoxFuture<'a, Result<Vec<DnsKey>, DnsError>> {
         Box::pin(async move {
             let (status, body) = self

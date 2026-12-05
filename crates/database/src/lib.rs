@@ -20,6 +20,7 @@ pub mod cron_jobs;
 pub mod databases;
 pub mod dns;
 pub mod dns_keys;
+pub mod dns_servers;
 pub mod domain_blacklist;
 pub mod domain_ips;
 pub mod domain_policies;

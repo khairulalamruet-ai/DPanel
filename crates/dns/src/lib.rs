@@ -11,6 +11,7 @@
 //! to the zone); the SOA and the apex name servers are the server's own and are
 //! neither listed nor changed.
 
+pub mod cluster;
 pub mod dnssec;
 pub mod mock;
 pub mod powerdns;
@@ -108,4 +109,10 @@ pub trait DnsProvider: Send + Sync + 'static {
 
     /// Removes a key. Not having it is success.
     fn delete_key<'a>(&'a self, zone: &'a str, id: u64) -> BoxFuture<'a, Result<(), DnsError>>;
+
+    /// The server's software and version, which also proves it answers to the key (T21.06).
+    fn version(&self) -> BoxFuture<'_, Result<String, DnsError>>;
+
+    /// Every zone the server has with its SOA serial, sorted by name (T21.07).
+    fn zone_serials(&self) -> BoxFuture<'_, Result<Vec<(String, u32)>, DnsError>>;
 }

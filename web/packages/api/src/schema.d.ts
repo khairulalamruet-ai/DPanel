@@ -473,6 +473,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dns/cluster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turns the cluster on or off. */
+        put: operations["adminSetDnsCluster"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/dns/dnssec": {
         parameters: {
             query?: never;
@@ -501,6 +518,62 @@ export interface paths {
         get: operations["adminNameservers"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every server of the cluster, and the cluster. */
+        get: operations["adminListDnsServers"];
+        put?: never;
+        /** Adds a server to the cluster once it answers with its key. */
+        post: operations["adminAddDnsServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/servers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a server from the cluster. Its zones stay on it. */
+        delete: operations["adminDeleteDnsServer"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes a server. A new address, server id or key is used only when the server answers with
+         *     it.
+         */
+        patch: operations["adminUpdateDnsServer"];
+        trace?: never;
+    };
+    "/api/v1/admin/dns/servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks a server for its version with its kept key, and records it when it answers. */
+        post: operations["adminTestDnsServer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7188,6 +7261,31 @@ export interface components {
              */
             settings: unknown;
         };
+        /** @description A server to add. The API key is kept sealed and never shown again. */
+        AddDnsServer: {
+            /** @description The API key (`api-key` of its configuration). */
+            api_key: string;
+            /**
+             * @description Where its PowerDNS API is: `http(s)://host[:port]`, no path.
+             * @example http://192.0.2.10:8081
+             */
+            api_url: string;
+            /** @description Whether zones are pushed to it (default true). */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Failures in a row that turn it off (default 10; 0: never; at most 10000).
+             */
+            failure_limit?: number | null;
+            /** @description The name server's own name, shown only. */
+            hostname?: string | null;
+            /** @description Its name in the panel (1 to 100 characters). */
+            name: string;
+            /** @description `primary` or `secondary` (default). */
+            role?: string | null;
+            /** @description PowerDNS's server id (default `localhost`). */
+            server_id?: string | null;
+        };
         /** @description A key (or a pair) to make. */
         AddDnssecKey: {
             /** @description Whether it signs at once (default true). */
@@ -8613,6 +8711,22 @@ export interface components {
             /** @description Login name. */
             username: string;
         };
+        /** @description The cluster as a whole. */
+        ClusterOverview: {
+            /** @description Whether zones go to the cluster's servers (off: only to the DNS server of the settings). */
+            enabled: boolean;
+            /** @description Servers that are on. */
+            enabled_servers: number;
+            /** @description Servers that are on and answered the last check. */
+            online_servers: number;
+            /** @description Servers. */
+            total_servers: number;
+            /**
+             * Format: int64
+             * @description Zones of the panel.
+             */
+            total_zones: number;
+        };
         /** @description A 6-digit authenticator code. */
         CodeRequest: {
             /**
@@ -9387,6 +9501,120 @@ export interface components {
             days?: number | null;
             /** @description The notice's key. */
             key: string;
+        };
+        /** @description A deleted server. */
+        DnsServerDeleted: {
+            /** @description Its name. Its zones stay on it. */
+            name: string;
+        };
+        /** @description Every server and the cluster. */
+        DnsServerList: {
+            /** @description By name. */
+            items: components["schemas"]["DnsServerView"][];
+            /** @description The cluster. */
+            overview: components["schemas"]["ClusterOverview"];
+        };
+        /** @description What a connection test found. */
+        DnsServerTest: {
+            /** @description Why not. */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description How long it took, in milliseconds.
+             */
+            latency_ms?: number | null;
+            /** @description It answered with its key. */
+            ok: boolean;
+            /** @description Its software and version. */
+            version?: string | null;
+        };
+        /** @description A DNS server of the cluster. Its API key is never shown. */
+        DnsServerView: {
+            /**
+             * @description Where its PowerDNS API is.
+             * @example http://192.0.2.10:8081
+             */
+            api_url: string;
+            /**
+             * Format: int64
+             * @description When it was last checked (Unix seconds).
+             */
+            checked_at?: number | null;
+            /**
+             * Format: int64
+             * @description When it was added (Unix seconds).
+             */
+            created_at: number;
+            /** @description Why it is off: `admin` or `failures`. */
+            disabled_reason?: string | null;
+            /** @description Whether zones are pushed to it. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Failures in a row that turn it off; 0: never.
+             */
+            failure_limit: number;
+            /**
+             * Format: int32
+             * @description Failures in a row now.
+             */
+            failures: number;
+            /**
+             * @description The name server's own name, shown only.
+             * @example ns2.example.net
+             */
+            hostname?: string | null;
+            /**
+             * Format: uuid
+             * @description Id.
+             */
+            id: string;
+            /** @description The last failure. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description When a zone was last pushed to it (Unix seconds).
+             */
+            last_sync_at?: number | null;
+            /**
+             * Format: int32
+             * @description How long the last check took, in milliseconds.
+             */
+            latency_ms?: number | null;
+            /**
+             * @description Its name in the panel.
+             * @example ns2 Frankfurt
+             */
+            name: string;
+            /** @description `primary` or `secondary`, shown only: every server gets every zone the same way. */
+            role: string;
+            /**
+             * @description PowerDNS's server id.
+             * @example localhost
+             */
+            server_id: string;
+            /**
+             * @description `online`, `offline` (the last check or push failed), `disabled` or `unknown` (not checked
+             *     yet).
+             */
+            status: string;
+            /** @description Its software and version, from the last check. */
+            version?: string | null;
+            /**
+             * Format: int64
+             * @description Zones it does not have the latest of yet.
+             */
+            zones_behind: number;
+            /**
+             * Format: int64
+             * @description Zones it refused (tried again after a while).
+             */
+            zones_failed: number;
+            /**
+             * Format: int64
+             * @description Zones it has the latest of.
+             */
+            zones_synced: number;
         };
         /** @description A template to write. */
         DnsTemplateInput: {
@@ -13780,6 +14008,11 @@ export interface components {
              */
             memory_mb?: number | null;
         };
+        /** @description Turn the cluster on or off. */
+        SetCluster: {
+            /** @description On: every zone goes to every enabled server as well. */
+            enabled: boolean;
+        };
         /** @description A key turned on or off. */
         SetDnssecKey: {
             /** @description Whether it signs. */
@@ -15012,6 +15245,28 @@ export interface components {
             /** @description Make two-factor authentication mandatory (or not). */
             require_mfa?: boolean | null;
             status?: components["schemas"]["StatusInput"] | null;
+        };
+        /** @description What to change of a server; what is left out stays. */
+        UpdateDnsServer: {
+            /** @description A new API key. */
+            api_key?: string | null;
+            /** @description Where its PowerDNS API is. */
+            api_url?: string | null;
+            /** @description On or off; turning it on clears its failures and pushes what it missed. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Failures in a row that turn it off (0: never).
+             */
+            failure_limit?: number | null;
+            /** @description The name server's own name; an empty text clears it. */
+            hostname?: string | null;
+            /** @description Its name in the panel. */
+            name?: string | null;
+            /** @description `primary` or `secondary`. */
+            role?: string | null;
+            /** @description PowerDNS's server id. */
+            server_id?: string | null;
         };
         /** @description Changes to a domain. */
         UpdateDomain: {
@@ -17489,6 +17744,42 @@ export interface operations {
             };
         };
     };
+    adminSetDnsCluster: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCluster"];
+            };
+        };
+        responses: {
+            /** @description The cluster now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOverview"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     adminBulkDnssec: {
         parameters: {
             query?: never;
@@ -17563,6 +17854,225 @@ export interface operations {
             };
             /** @description `permission_denied` */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListDnsServers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The servers, by name; API keys are never shown */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsServerList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddDnsServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddDnsServer"];
+            };
+        };
+        responses: {
+            /** @description Added; with the cluster on, the zones are pushed to it */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsServerView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A field is wrong or taken, or the server did not answer (`unreachable` on api_url, with the reason) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteDnsServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The DNS server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsServerDeleted"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminUpdateDnsServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The DNS server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDnsServer"];
+            };
+        };
+        responses: {
+            /** @description Changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsServerView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A field is wrong or taken, or the server did not answer with the new address or key */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminTestDnsServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The DNS server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the test found */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsServerTest"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such server */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

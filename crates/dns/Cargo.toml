@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+builtpanel-auth-core.workspace = true
 builtpanel-database.workspace = true
 builtpanel-domain.workspace = true
 secrecy = "0.10"

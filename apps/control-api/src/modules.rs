@@ -356,6 +356,7 @@ pub fn mount(
                                 restart_limiter: restart_limiter.clone(),
                                 master_key: master_key.clone(),
                                 dns: dns.clone(),
+                                dns_factory: Arc::new(builtpanel_dns::cluster::PowerDnsFactory),
                             };
                             ModuleRoutes {
                                 admin: Some(

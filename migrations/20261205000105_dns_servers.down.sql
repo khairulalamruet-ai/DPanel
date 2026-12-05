@@ -1,0 +1,14 @@
+DROP TRIGGER IF EXISTS dns_keys_bump_revision_delete ON dns_keys;
+DROP TRIGGER IF EXISTS dns_keys_bump_revision_update ON dns_keys;
+DROP TRIGGER IF EXISTS dns_keys_bump_revision_insert ON dns_keys;
+DROP TRIGGER IF EXISTS dns_records_bump_revision_delete ON dns_records;
+DROP TRIGGER IF EXISTS dns_records_bump_revision_update ON dns_records;
+DROP TRIGGER IF EXISTS dns_records_bump_revision_insert ON dns_records;
+DROP FUNCTION IF EXISTS dns_zones_bump_revision();
+ALTER TABLE dns_zones DROP COLUMN IF EXISTS revision;
+DROP TRIGGER IF EXISTS dns_zones_queue_server_removal ON dns_zones;
+DROP FUNCTION IF EXISTS dns_zones_queue_server_removal();
+DROP TABLE IF EXISTS dns_server_removals;
+DROP TABLE IF EXISTS dns_server_zones;
+DROP TABLE IF EXISTS dns_servers;
+DROP TABLE IF EXISTS dns_cluster;

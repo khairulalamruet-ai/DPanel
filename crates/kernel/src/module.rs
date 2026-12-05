@@ -156,6 +156,18 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// A server of the DNS cluster stopped answering, or was turned off after too many failures
+    /// in a row (T21.06). For the administrators.
+    DnsServerDown {
+        /// The DNS server.
+        server_id: Uuid,
+        /// Its name.
+        name: String,
+        /// What went wrong.
+        error: String,
+        /// It was turned off: zones no longer go to it until it is turned on again.
+        disabled: bool,
+    },
     /// The traffic of a node's accounts this month (UTC) reached the alert level an administrator
     /// set (Server utilities, Bandwidth). Sent once a month per node.
     NodeBandwidthAlert {
@@ -207,6 +219,7 @@ impl Event {
             Self::NodeServiceRecovered { .. } => "node_service_recovered",
             Self::NodeOffline { .. } => "node_offline",
             Self::NodeBandwidthAlert { .. } => "node_bandwidth_alert",
+            Self::DnsServerDown { .. } => "dns_server_down",
             Self::PanelUpdate { .. } => "panel_update",
             Self::BackupFailed { .. } => "backup_failed",
         }

@@ -181,6 +181,7 @@ async fn main() -> ExitCode {
     let runner_key = master_key.clone();
     let system_key = master_key.clone();
     let notify_key = master_key.clone();
+    let cluster_key = master_key.clone();
     let notify_sessions = sessions.clone();
     let minutes = |m: u32| std::time::Duration::from_secs(u64::from(m) * 60);
     let lockout = |threshold, lock_minutes| builtpanel_cache::lockout::LockoutPolicy {
@@ -689,6 +690,23 @@ async fn main() -> ExitCode {
             )))
         }
     };
+    // The DNS cluster (T21.06): every zone to each enabled server as well, while it is on.
+    let cluster_task = {
+        let cluster = builtpanel_dns::cluster::ClusterSync::new(
+            db.clone(),
+            cluster_key,
+            Arc::new(builtpanel_dns::cluster::PowerDnsFactory),
+            Arc::new(SettingsNameservers {
+                registry: settings.clone(),
+                db: db.clone(),
+            }),
+        );
+        tokio::spawn(cluster.run(
+            std::time::Duration::from_secs(u64::from(config.dns.sync_seconds)),
+            std::time::Duration::from_secs(60),
+            stopped.clone(),
+        ))
+    };
     let gateway_task =
         gateway.map(|(gateway, listener)| tokio::spawn(gateway.serve(listener, stopped.clone())));
 
@@ -725,6 +743,7 @@ async fn main() -> ExitCode {
     if let Some(task) = dns_task {
         let _ = task.await;
     }
+    let _ = cluster_task.await;
 
     db.close().await;
     telemetry.shutdown();
