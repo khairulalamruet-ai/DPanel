@@ -99,6 +99,30 @@ async fn zone(pool: &PgPool, name: &str, records: &[DnsRecord]) -> Uuid {
         .id
 }
 
+/// Sets a zone's SOA serial through the API, as someone could by hand.
+fn set_serial_by_hand(p: &Pdns, zone: &str, serial: u32) {
+    let url = format!("{}/api/v1/servers/localhost/zones/{zone}.", p.url);
+    let mut got = ureq::get(&url).header("X-API-Key", &p.key).call().unwrap();
+    let body: serde_json::Value = got.body_mut().read_json().unwrap();
+    let soa = body["rrsets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["type"] == "SOA")
+        .unwrap();
+    let content = soa["records"][0]["content"].as_str().unwrap();
+    let mut fields: Vec<String> = content.split(' ').map(str::to_owned).collect();
+    fields[2] = serial.to_string();
+    let patch = serde_json::json!({"rrsets": [{
+        "name": format!("{zone}."), "type": "SOA", "ttl": soa["ttl"], "changetype": "REPLACE",
+        "records": [{"content": fields.join(" "), "disabled": false}],
+    }]});
+    ureq::patch(&url)
+        .header("X-API-Key", &p.key)
+        .send_json(&patch)
+        .unwrap();
+}
+
 async fn add_server(pool: &PgPool, master: &MasterKey, name: &str, p: &Pdns) -> Uuid {
     let id = Uuid::now_v7();
     let sealed = master
@@ -192,6 +216,54 @@ async fn every_zone_reaches_both_servers_and_one_that_was_off_catches_up(pool: P
             "{version:?}"
         );
     }
+
+    // T21.07: each server's serial is kept after a push; a serial changed by hand on a server
+    // differs from it, and a resync to that server makes them agree again.
+    let recorded = |server: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT sz.serial FROM dns_server_zones sz JOIN dns_servers s ON s.id = sz.server_id
+                 WHERE s.name = $1",
+            )
+            .bind(server)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+    let serial_on = |p: &Pdns| {
+        let name = name.clone();
+        let p = PowerDns::new(&Config {
+            url: p.url.clone(),
+            api_key: SecretString::from(p.key.clone()),
+            server_id: "localhost".into(),
+        });
+        async move {
+            let all = p.zone_serials().await.unwrap();
+            i64::from(all.iter().find(|(n, _)| *n == name).unwrap().1)
+        }
+    };
+    assert_eq!(serial_on(&one).await, recorded("one").await);
+    assert_eq!(serial_on(&two).await, recorded("two").await);
+    set_serial_by_hand(&two, &name, 1_234_567_890);
+    assert_ne!(
+        serial_on(&two).await,
+        recorded("two").await,
+        "the change shows"
+    );
+    let b: Uuid = sqlx::query_scalar("SELECT id FROM dns_servers WHERE name = 'two'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    dns_servers::mark_behind(&mut conn, Some(b), &[zone_id])
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(sync.sync_one(b).await.pushed, 1);
+    assert_eq!(serial_on(&two).await, recorded("two").await, "agreed again");
 
     // A wrong key is refused, and the refusal does not repeat the key.
     let wrong = PowerDns::new(&Config {

@@ -154,7 +154,7 @@ pub struct ZoneCreated {
     pub template_error: Option<String>,
 }
 
-fn number(
+pub(crate) fn number(
     errors: &mut Vec<FieldError>,
     name: &'static str,
     text: Option<&str>,

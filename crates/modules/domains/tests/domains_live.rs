@@ -6999,3 +6999,156 @@ async fn dns_cluster_servers_get_every_zone_and_are_turned_off_after_failures(po
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert!(!list.to_string().contains("good-key"));
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn each_zone_on_each_cluster_server_is_checked_and_a_resync_puts_it_right(pool: PgPool) {
+    const ZONES: &str = "/api/v1/admin/dns/cluster/zones";
+    let e = env(&pool).await;
+    // The name servers the sync and a resync both take from the settings.
+    set_nameservers(&e, &pool, json!({"nameserver_1": "ns1.example.net"})).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let a = e.sign_in(alice).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    for name in ["one.com", "two.com"] {
+        e.call(Some(&a), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+    }
+    let mut ids = Vec::new();
+    for name in ["ns2", "ns3"] {
+        let (status, body) = e
+            .call(
+                Some(&root),
+                "POST",
+                "/api/v1/admin/dns/servers",
+                Some(json!({"name": name, "api_url": format!("http://{name}.test"), "api_key": "good-key"})),
+                true,
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        ids.push(body["id"].as_str().unwrap().to_owned());
+    }
+    let (srv2, srv3) = (
+        e.cluster.server("http://ns2.test"),
+        e.cluster.server("http://ns3.test"),
+    );
+
+    // Nothing pushed yet: every zone is missing everywhere.
+    let (status, list) = e.call(Some(&root), "GET", ZONES, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        (list["total"].as_u64(), list["mismatched"].as_u64()),
+        (Some(2), Some(2))
+    );
+    assert_eq!(list["servers"].as_array().unwrap().len(), 2);
+    assert_eq!(list["items"][0]["servers"][0]["state"], "missing");
+
+    // Pushed: all right, with the serial each server reported.
+    sqlx::query("UPDATE dns_cluster SET enabled = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(e.cluster_sync(&pool).run_once().await.pushed, 4);
+    let (_, list) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?mismatch_only=true"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(
+        (list["total"].as_u64(), list["mismatched"].as_u64()),
+        (Some(0), Some(0)),
+        "{list}"
+    );
+    let (_, list) = e.call(Some(&root), "GET", ZONES, None, false).await;
+    let first = &list["items"][0]["servers"][0];
+    assert_eq!(first["state"], "ok");
+    assert_eq!(first["serial"].as_i64(), first["pushed_serial"].as_i64());
+
+    // A serial changed by hand on one server, a zone lost on the other: both show.
+    srv3.with(|s| {
+        s.serials.insert("one.com".to_owned(), 999);
+    });
+    srv2.with(|s| {
+        s.zones.remove("two.com");
+    });
+    let (_, list) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?mismatch_only=true"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(list["total"], 2, "{list}");
+    let state = |zone: usize, server: usize| {
+        list["items"][zone]["servers"][server]["state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        (state(0, 0), state(0, 1)),
+        ("ok".to_owned(), "changed".to_owned())
+    );
+    assert_eq!(
+        (state(1, 0), state(1, 1)),
+        ("missing".to_owned(), "ok".to_owned())
+    );
+    let one = list["items"][0]["zone_id"].as_str().unwrap().to_owned();
+    let two = list["items"][1]["zone_id"].as_str().unwrap().to_owned();
+
+    // A server that does not answer: its zones are unknown, not wrong.
+    srv2.fail_next(builtpanel_dns::DnsError::Unavailable("timed out".into()));
+    let (_, list) = e
+        .call(Some(&root), "GET", &format!("{ZONES}?q=one"), None, false)
+        .await;
+    assert_eq!(list["servers"][0]["reachable"], false);
+    assert_eq!(list["items"][0]["servers"][0]["state"], "unknown");
+
+    // Resync to one server, then to every server: everything is right again.
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{ZONES}/resync"),
+            Some(json!({"zone_ids": [one], "server_id": ids[1]})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["pushed"], 1);
+    let (_, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{ZONES}/resync"),
+            Some(json!({"zone_ids": [two]})),
+            true,
+        )
+        .await;
+    assert_eq!(done["pushed"], 2, "{done}");
+    assert!(srv2.with(|s| s.zones.contains_key("two.com")));
+    let (_, list) = e.call(Some(&root), "GET", ZONES, None, false).await;
+    assert_eq!(list["mismatched"], 0, "{list}");
+
+    // Checks.
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "POST",
+            &format!("{ZONES}/resync"),
+            Some(json!({"zone_ids": []})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = e.call(Some(&a), "GET", ZONES, None, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

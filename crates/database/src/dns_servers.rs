@@ -561,3 +561,78 @@ pub async fn announce_down(
     .await?;
     Ok(())
 }
+
+/// Records the serial a server reported for a zone right after a push.
+///
+/// # Errors
+/// Database errors.
+pub async fn record_serial(
+    pool: &PgPool,
+    server_id: Uuid,
+    zone_id: Uuid,
+    serial: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE dns_server_zones SET serial = $3 WHERE server_id = $1 AND zone_id = $2")
+        .bind(server_id)
+        .bind(zone_id)
+        .bind(serial)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// What the panel knows of one zone on one server.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ZoneOnServer {
+    /// The zone.
+    pub zone_id: Uuid,
+    /// The server.
+    pub server_id: Uuid,
+    /// `pending`, `active` or `error`.
+    pub status: String,
+    /// The server has the zone's latest revision.
+    pub current: bool,
+    /// The serial it reported after the last push.
+    pub serial: Option<i64>,
+    /// The last failure there.
+    pub last_error: Option<String>,
+}
+
+/// What the panel knows of every zone on every server.
+///
+/// # Errors
+/// Database errors.
+pub async fn zones_on_servers(pool: &PgPool) -> Result<Vec<ZoneOnServer>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT sz.zone_id, sz.server_id, sz.status,
+                (sz.status = 'active' AND sz.revision IS NOT DISTINCT FROM z.revision) AS current,
+                sz.serial, sz.last_error
+         FROM dns_server_zones sz JOIN dns_zones z ON z.id = sz.zone_id",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// A zone of the panel, for the cluster's view.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PanelZone {
+    /// Id.
+    pub id: Uuid,
+    /// Name.
+    pub name: String,
+}
+
+/// The panel's zones whose name contains `q` (every zone without), by name.
+///
+/// # Errors
+/// Database errors.
+pub async fn panel_zones(pool: &PgPool, q: Option<&str>) -> Result<Vec<PanelZone>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, name FROM dns_zones
+         WHERE $1::text IS NULL OR strpos(name, lower($1)) > 0
+         ORDER BY name",
+    )
+    .bind(q)
+    .fetch_all(pool)
+    .await
+}

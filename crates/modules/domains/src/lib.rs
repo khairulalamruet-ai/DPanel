@@ -33,6 +33,7 @@ pub mod dns;
 pub mod dns_admin;
 pub mod dns_blacklist;
 pub mod dns_cleanup;
+pub mod dns_cluster_zones;
 pub mod dns_dnssec;
 pub mod dns_servers;
 pub mod dns_ttl;
@@ -154,6 +155,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(dns_cleanup::admin_router())
         .merge(dns_dnssec::admin_router())
         .merge(dns_servers::admin_router())
+        .merge(dns_cluster_zones::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -1239,7 +1241,8 @@ pub async fn client_delete(
         dns_dnssec::client_get, dns_dnssec::client_add, dns_dnssec::client_disable,
         dns_dnssec::client_set_key, dns_dnssec::client_delete_key,
         dns_servers::list, dns_servers::add, dns_servers::update, dns_servers::remove,
-        dns_servers::test, dns_servers::set_cluster
+        dns_servers::test, dns_servers::set_cluster, dns_cluster_zones::list,
+        dns_cluster_zones::resync
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1270,7 +1273,10 @@ pub async fn client_delete(
         dns_dnssec::BulkDnssec, dns_dnssec::BulkDnssecDone, dns_dnssec::BulkSkipped,
         dns_dnssec::DnssecDisabled, dns_servers::DnsServerView, dns_servers::ClusterOverview,
         dns_servers::DnsServerList, dns_servers::AddDnsServer, dns_servers::UpdateDnsServer,
-        dns_servers::DnsServerTest, dns_servers::DnsServerDeleted, dns_servers::SetCluster
+        dns_servers::DnsServerTest, dns_servers::DnsServerDeleted, dns_servers::SetCluster,
+        dns_cluster_zones::ClusterZoneServer, dns_cluster_zones::ZoneServerState,
+        dns_cluster_zones::ClusterZone, dns_cluster_zones::ClusterZoneList,
+        dns_cluster_zones::ResyncClusterZones, dns_cluster_zones::ClusterResyncDone
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

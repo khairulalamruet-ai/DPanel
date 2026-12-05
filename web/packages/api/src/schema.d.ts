@@ -490,6 +490,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dns/cluster/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Each zone on each enabled server of the cluster. */
+        get: operations["adminListClusterZones"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/cluster/zones/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pushes zones again now, to one server or to every enabled server. */
+        post: operations["adminResyncClusterZones"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/dns/dnssec": {
         parameters: {
             query?: never;
@@ -8727,6 +8761,52 @@ export interface components {
              */
             total_zones: number;
         };
+        /** @description What a resync did. */
+        ClusterResyncDone: {
+            /** @description Pushes that failed (the sync tries again). */
+            failed: number;
+            /** @description Zones pushed. */
+            pushed: number;
+        };
+        /** @description One zone on every server. */
+        ClusterZone: {
+            /** @description It is not `ok` on some server. */
+            mismatch: boolean;
+            /** @description Its name. */
+            name: string;
+            /** @description By server, in the order of `servers`. */
+            servers: components["schemas"]["ZoneServerState"][];
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            zone_id: string;
+        };
+        /** @description A page of zones on the cluster's servers. */
+        ClusterZoneList: {
+            /** @description The zones, by name. */
+            items: components["schemas"]["ClusterZone"][];
+            /** @description Zones that are not `ok` on some server (whatever the filters). */
+            mismatched: number;
+            /** @description The enabled servers. */
+            servers: components["schemas"]["ClusterZoneServer"][];
+            /** @description Zones that match the filters. */
+            total: number;
+        };
+        /** @description A server, and whether it answered. */
+        ClusterZoneServer: {
+            /** @description Why not. */
+            error?: string | null;
+            /**
+             * Format: uuid
+             * @description The server's id.
+             */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description It answered with its zones. */
+            reachable: boolean;
+        };
         /** @description A 6-digit authenticator code. */
         CodeRequest: {
             /**
@@ -13319,6 +13399,16 @@ export interface components {
             /** @description Whether it was only a check. */
             verify_only: boolean;
         };
+        /** @description Zones to push again. */
+        ResyncClusterZones: {
+            /**
+             * Format: uuid
+             * @description Only to this server; left out, to every enabled server.
+             */
+            server_id?: string | null;
+            /** @description 1 to 500 zones. */
+            zone_ids: string[];
+        };
         /** @description What a server's main address points back to. */
         ReverseName: {
             /** @description The address. */
@@ -15990,6 +16080,28 @@ export interface components {
              */
             total: number;
         };
+        /** @description One zone on one server. */
+        ZoneServerState: {
+            /** @description Why the server refused it. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description The serial the server reported after the panel's last push.
+             */
+            pushed_serial?: number | null;
+            /**
+             * Format: int32
+             * @description Its serial on the server now.
+             */
+            serial?: number | null;
+            /**
+             * Format: uuid
+             * @description The server.
+             */
+            server_id: string;
+            /** @description `ok`, `missing`, `behind`, `error`, `changed` or `unknown`. */
+            state: string;
+        };
         /** @description How far the zone has got on the DNS server. */
         ZoneView: {
             /** @description Why the last push was refused. */
@@ -17771,6 +17883,107 @@ export interface operations {
             };
             /** @description `permission_denied`, `reauth_required` or `csrf_failed` */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListClusterZones: {
+        parameters: {
+            query?: {
+                /** @description Entries per page, 1..=200 (default 50). */
+                limit?: string;
+                /** @description Entries to skip (default 0). */
+                offset?: string;
+                /** @description Text to find in the zone's name. */
+                q?: string;
+                /** @description `true`: only zones that are not `ok` on every server. */
+                mismatch_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of zones with their state on every enabled server */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterZoneList"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.domains.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid paging or filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminResyncClusterZones: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResyncClusterZones"];
+            };
+        };
+        responses: {
+            /** @description Pushed; failures are tried again by the sync */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterResyncDone"];
+                };
+            };
+            /** @description `permission_denied` or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No zones, or more than 500 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

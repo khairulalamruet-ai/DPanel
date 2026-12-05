@@ -236,10 +236,13 @@ impl ClusterSync {
                 return;
             }
         };
+        let mut pushed = Vec::new();
+        let mut down = false;
         for zone in behind {
             match self.push(provider, &zone, nameservers).await {
                 Ok(()) => {
                     stats.pushed += 1;
+                    pushed.push((zone.id, zone.name.clone()));
                     if let Err(error) =
                         store::zone_pushed(&self.db, server.id, zone.id, zone.revision, digest)
                             .await
@@ -263,14 +266,20 @@ impl ClusterSync {
                     // Not reachable: the server is down for every zone; wait for the next pass.
                     if error.is_retryable() {
                         self.count_failure(server, &text).await;
-                        return;
+                        down = true;
+                        break;
                     }
                 }
                 Err(PushError::Database(error)) => {
                     tracing::warn!(%error, "could not read a zone to push");
-                    return;
+                    down = true;
+                    break;
                 }
             }
+        }
+        self.record_serials(server, provider, &pushed).await;
+        if down {
+            return;
         }
         let names = match store::removals(&self.db, server.id, BATCH).await {
             Ok(names) => names,
@@ -300,6 +309,32 @@ impl ClusterSync {
                     }
                     return;
                 }
+            }
+        }
+    }
+
+    /// Keeps the serial the server reports now for each zone just pushed, so a later change made
+    /// on the server itself shows (T21.07).
+    async fn record_serials(
+        &self,
+        server: &store::Server,
+        provider: &dyn DnsProvider,
+        pushed: &[(Uuid, String)],
+    ) {
+        if pushed.is_empty() {
+            return;
+        }
+        let serials = match provider.zone_serials().await {
+            Ok(serials) => serials,
+            Err(error) => {
+                tracing::warn!(server = %server.name, %error, "could not read the serials just pushed");
+                return;
+            }
+        };
+        for (id, name) in pushed {
+            if let Ok(i) = serials.binary_search_by(|(n, _)| n.as_str().cmp(name)) {
+                let _ =
+                    store::record_serial(&self.db, server.id, *id, i64::from(serials[i].1)).await;
             }
         }
     }
