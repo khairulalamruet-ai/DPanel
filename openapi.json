@@ -3725,7 +3725,7 @@
         "tags": [
           "domains"
         ],
-        "summary": "Make the zone of a domain that has none.",
+        "summary": "Make the zone of a domain that has none, or a DNS-only zone.",
         "operationId": "adminCreateDnsZone",
         "parameters": [
           {
@@ -3770,7 +3770,7 @@
             }
           },
           "404": {
-            "description": "No such domain or template",
+            "description": "No such domain, user or template",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3780,7 +3780,7 @@
             }
           },
           "409": {
-            "description": "`zone_exists`",
+            "description": "`zone_exists`; for a DNS-only zone also `domain_taken`, `domain_owned_by_other` or `tenant_unavailable`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3790,7 +3790,7 @@
             }
           },
           "422": {
-            "description": "`no_zone_for_kind`: a subdomain's records live in its parent's zone",
+            "description": "`no_zone_for_kind` (a subdomain's records live in its parent's zone), a missing or invalid field, or `domain_blocked`",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3923,6 +3923,334 @@
           },
           "422": {
             "description": "No zones, or more than 500",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/zones/{id}/records": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "List the records of a zone, by the zone's id.",
+        "operationId": "adminListDnsZoneRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zone and its records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Add a record to a zone, by the zone's id.",
+        "operationId": "adminAddDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`cname_conflict`, `duplicate_record` or `limit_reached`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The record is not valid: one error with the field and what is wrong",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/dns/zones/{id}/records/{record_id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Remove a record of a zone, by the zone's id.",
+        "operationId": "adminDeleteDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "path",
+            "description": "Record id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone or record",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Change a record of a zone, by the zone's id.",
+        "operationId": "adminUpdateDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "path",
+            "description": "Record id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone or record",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`cname_conflict` or `duplicate_record`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing to change, or the record would not be valid",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24979,6 +25307,380 @@
         ]
       }
     },
+    "/api/v1/client/dns/zones": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Your DNS-only zones: zones without a domain, made by an administrator.",
+        "operationId": "clientListDnsOnlyZones",
+        "responses": {
+          "200": {
+            "description": "The zones, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsOnlyZoneList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_hosting`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/client/dns/zones/{id}/records": {
+      "get": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "List the records of one of your zones, by the zone's id.",
+        "operationId": "clientListDnsZoneRecords",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zone and its records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Add a record to one of your zones, by the zone's id.",
+        "operationId": "clientAddDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`cname_conflict`, `duplicate_record` or `limit_reached`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The record is not valid: one error with the field and what is wrong",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/v1/client/dns/zones/{id}/records/{record_id}": {
+      "delete": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Remove a record of one of your zones, by the zone's id.",
+        "operationId": "clientDeleteDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "path",
+            "description": "Record id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone or record (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "domains"
+        ],
+        "summary": "Change a record of one of your zones, by the zone's id.",
+        "operationId": "clientUpdateDnsZoneRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Zone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "record_id",
+            "in": "path",
+            "description": "Record id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`client_only`, `csrf_failed` or `feature_disabled`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone or record (or it is not yours)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`cname_conflict` or `duplicate_record`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing to change, or the record would not be valid",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/client/domains": {
       "get": {
         "tags": [
@@ -39742,6 +40444,44 @@
           }
         }
       },
+      "DnsOnlyZone": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ZoneView",
+            "description": "The zone."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The zone's id (its records are under `/api/v1/client/dns/zones/{id}/records`)."
+              }
+            }
+          }
+        ],
+        "description": "A zone the account has without a domain."
+      },
+      "DnsOnlyZoneList": {
+        "type": "object",
+        "description": "The account's DNS-only zones.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DnsOnlyZone"
+            },
+            "description": "By name."
+          }
+        }
+      },
       "DnsServerDeleted": {
         "type": "object",
         "description": "A deleted server.",
@@ -44376,15 +45116,38 @@
       },
       "NewZone": {
         "type": "object",
-        "description": "A zone to make.",
-        "required": [
-          "domain_id"
-        ],
+        "description": "A zone to make: either `domain_id`, or `name`, `tenant_id` and `ipv4` for a DNS-only zone.",
         "properties": {
           "domain_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
             "description": "A main, addon or alias domain that has no zone."
+          },
+          "ipv4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A DNS-only zone: the IPv4 address the template's records point at.",
+            "example": "192.0.2.10"
+          },
+          "ipv6": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A DNS-only zone: an IPv6 address for them too."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A DNS-only zone: its name, which is not a domain of the panel.",
+            "example": "example.org"
           },
           "template_id": {
             "type": [
@@ -44393,6 +45156,14 @@
             ],
             "format": "uuid",
             "description": "The template to start from (default: the default template)."
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A DNS-only zone: the hosting account it belongs to."
           }
         },
         "additionalProperties": false
@@ -53074,8 +53845,7 @@
         "required": [
           "id",
           "name",
-          "domain_id",
-          "domain_kind",
+          "dns_only",
           "tenant_id",
           "username",
           "node_id",
@@ -53085,18 +53855,28 @@
           "updated_at"
         ],
         "properties": {
+          "dns_only": {
+            "type": "boolean",
+            "description": "A zone without a domain: only DNS, no site or mail."
+          },
           "dnssec": {
             "type": "boolean",
             "description": "Whether the zone is signed (has DNSSEC keys)."
           },
           "domain_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
-            "description": "The domain it belongs to (its records are edited through it)."
+            "description": "The domain it belongs to (its records are edited through it); `null` for a DNS-only zone."
           },
           "domain_kind": {
-            "type": "string",
-            "description": "`primary`, `addon` or `alias`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`primary`, `addon` or `alias`; `null` for a DNS-only zone."
           },
           "id": {
             "type": "string",

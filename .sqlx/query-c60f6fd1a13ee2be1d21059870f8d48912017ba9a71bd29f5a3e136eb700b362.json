@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT z.id FROM dns_zones z JOIN domains d ON d.id = z.domain_id\n             WHERE z.name = $1 AND d.tenant_id = $2",
+  "query": "SELECT z.id FROM dns_zones z WHERE z.name = $1 AND z.tenant_id = $2",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "2d6857a19e4cfeb6b957b2007df2e29b8057ce9266fea70f32058178f812b386"
+  "hash": "c60f6fd1a13ee2be1d21059870f8d48912017ba9a71bd29f5a3e136eb700b362"
 }

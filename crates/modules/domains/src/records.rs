@@ -6,6 +6,15 @@
 //! | PATCH, DELETE | `/api/v1/admin/domains/{id}/dns/records/{record_id}` | `admin.domains.manage`, sudo mode |
 //! | GET, POST | `/api/v1/client/domains/{id}/dns/records` | the owner of the domain |
 //! | PATCH, DELETE | `/api/v1/client/domains/{id}/dns/records/{record_id}` | the owner of the domain |
+//! | GET, POST | `/api/v1/admin/dns/zones/{id}/records` | `admin.domains.read` / `.manage`, sudo mode |
+//! | PATCH, DELETE | `/api/v1/admin/dns/zones/{id}/records/{record_id}` | `admin.domains.manage`, sudo mode |
+//! | GET | `/api/v1/client/dns/zones` | a client |
+//! | GET, POST | `/api/v1/client/dns/zones/{id}/records` | the owner of the zone |
+//! | PATCH, DELETE | `/api/v1/client/dns/zones/{id}/records/{record_id}` | the owner of the zone |
+//!
+//! The `zones/{id}` paths reach a zone by its own id: every zone, and the only way to a DNS-only
+//! zone (T21.01), which has no domain. `GET /api/v1/client/dns/zones` lists the account's
+//! DNS-only zones (the zones of its domains are found through the domains).
 //!
 //! The records are those of the domain's zone, named relative to it (`@` is the
 //! zone itself). A subdomain has no zone of its own: its records are in its
@@ -26,6 +35,7 @@ use axum::{
     http::StatusCode,
     routing::{get, patch},
 };
+use builtpanel_audit::{AuditEntry, Outcome};
 use builtpanel_database::{
     dns::{self as store, RecordWriteError, StoredRecord, Zone},
     plans,
@@ -41,7 +51,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    DomainsState, Hosting, client_hosting, entry, internal, owned_domain, tenant_of_domain,
+    DomainsState, Hosting, client_hosting, hosting, internal, owned_domain, tenant_of_domain,
 };
 
 /// Most records one zone may have.
@@ -58,6 +68,14 @@ pub fn admin_router() -> Router<DomainsState> {
             "/api/v1/admin/domains/{id}/dns/records/{record_id}",
             patch(admin_update).delete(admin_delete),
         )
+        .route(
+            "/api/v1/admin/dns/zones/{id}/records",
+            get(admin_zone_list).post(admin_zone_add),
+        )
+        .route(
+            "/api/v1/admin/dns/zones/{id}/records/{record_id}",
+            patch(admin_zone_update).delete(admin_zone_delete),
+        )
 }
 
 /// Routes for clients.
@@ -70,6 +88,15 @@ pub fn client_router() -> Router<DomainsState> {
         .route(
             "/api/v1/client/domains/{id}/dns/records/{record_id}",
             patch(client_update).delete(client_delete),
+        )
+        .route("/api/v1/client/dns/zones", get(client_dns_only_zones))
+        .route(
+            "/api/v1/client/dns/zones/{id}/records",
+            get(client_zone_list).post(client_zone_add),
+        )
+        .route(
+            "/api/v1/client/dns/zones/{id}/records/{record_id}",
+            patch(client_zone_update).delete(client_zone_delete),
         )
 }
 
@@ -134,6 +161,23 @@ fn zone_view(z: &Zone) -> ZoneView {
         status: z.status.clone(),
         last_error: z.last_error.clone(),
     }
+}
+
+/// A zone the account has without a domain.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DnsOnlyZone {
+    /// The zone's id (its records are under `/api/v1/client/dns/zones/{id}/records`).
+    pub id: Uuid,
+    /// The zone.
+    #[serde(flatten)]
+    pub zone: ZoneView,
+}
+
+/// The account's DNS-only zones.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DnsOnlyZoneList {
+    /// By name.
+    pub items: Vec<DnsOnlyZone>,
 }
 
 /// A zone with its records.
@@ -221,21 +265,80 @@ async fn require_dns(state: &DomainsState, hosting: &Hosting) -> Result<(), AppE
     }
 }
 
-async fn list_records(
+/// The zone a request works on, and what its audit entries name.
+pub(crate) struct ZoneTarget {
+    zone: Zone,
+    /// `domain` and the domain's id, or `dns_zone` and the zone's.
+    audit: (&'static str, Uuid),
+}
+
+/// The zone of one of the account's domains.
+async fn domain_zone(
     state: &DomainsState,
     hosting: &Hosting,
     domain_id: Uuid,
-) -> Result<Json<RecordList>, AppError> {
+) -> Result<ZoneTarget, AppError> {
     let domain = owned_domain(state, hosting.tenant.id, domain_id).await?;
     let zone = zone_of(state, domain_id, domain.domain.kind).await?;
+    Ok(ZoneTarget {
+        zone,
+        audit: ("domain", domain_id),
+    })
+}
+
+/// One of the account's zones, by its id (or 404: somebody else's zone looks the same as none).
+async fn account_zone(
+    state: &DomainsState,
+    hosting: &Hosting,
+    zone_id: Uuid,
+) -> Result<ZoneTarget, AppError> {
+    let zone = store::zone(&state.db, zone_id)
+        .await
+        .map_err(internal)?
+        .filter(|z| z.tenant_id == hosting.tenant.id)
+        .ok_or_else(|| AppError::not_found("zone"))?;
+    Ok(ZoneTarget {
+        zone,
+        audit: ("dns_zone", zone_id),
+    })
+}
+
+/// Any zone and its account (for administrators).
+async fn admin_zone(
+    state: &DomainsState,
+    zone_id: Uuid,
+) -> Result<(Hosting, ZoneTarget), AppError> {
+    let zone = store::zone(&state.db, zone_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| AppError::not_found("zone"))?;
+    let h = hosting(state, zone.tenant_id).await?;
+    Ok((
+        h,
+        ZoneTarget {
+            zone,
+            audit: ("dns_zone", zone_id),
+        },
+    ))
+}
+
+fn audit(action: &'static str, who: &Principal, hosting: &Hosting, t: &ZoneTarget) -> AuditEntry {
+    AuditEntry::new(action, Outcome::Success)
+        .actor(who.account_id())
+        .tenant(hosting.tenant.id)
+        .target(t.audit.0, t.audit.1)
+}
+
+async fn list_records(state: &DomainsState, t: &ZoneTarget) -> Result<Json<RecordList>, AppError> {
+    let zone = &t.zone;
     let items = store::records(&state.db, zone.id)
         .await
         .map_err(internal)?
         .into_iter()
-        .map(|r| view(&zone, r))
+        .map(|r| view(zone, r))
         .collect();
     Ok(Json(RecordList {
-        zone: zone_view(&zone),
+        zone: zone_view(zone),
         items,
     }))
 }
@@ -244,11 +347,10 @@ async fn add_record(
     state: &DomainsState,
     who: &Principal,
     hosting: &Hosting,
-    domain_id: Uuid,
+    t: &ZoneTarget,
     req: AddRecord,
 ) -> Result<RecordView, AppError> {
-    let domain = owned_domain(state, hosting.tenant.id, domain_id).await?;
-    let zone = zone_of(state, domain_id, domain.domain.kind).await?;
+    let zone = &t.zone;
     require_dns(state, hosting).await?;
     let record = DnsRecord::parse(&req.name, &req.rtype, &req.content, req.ttl, req.priority)
         .map_err(|e| invalid(&e))?;
@@ -280,7 +382,7 @@ async fn add_record(
         .map_err(internal)?;
     builtpanel_audit::insert(
         &mut *tx,
-        &entry("dns.record_added", who, hosting, domain_id).metadata(serde_json::json!({
+        &audit("dns.record_added", who, hosting, t).metadata(serde_json::json!({
             "zone": zone.name,
             "name": record.name,
             "type": record.rtype.as_str(),
@@ -291,7 +393,7 @@ async fn add_record(
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(view(
-        &zone,
+        zone,
         StoredRecord {
             id,
             zone_id: zone.id,
@@ -304,12 +406,11 @@ async fn update_record(
     state: &DomainsState,
     who: &Principal,
     hosting: &Hosting,
-    domain_id: Uuid,
+    t: &ZoneTarget,
     record_id: Uuid,
     req: UpdateRecord,
 ) -> Result<RecordView, AppError> {
-    let domain = owned_domain(state, hosting.tenant.id, domain_id).await?;
-    let zone = zone_of(state, domain_id, domain.domain.kind).await?;
+    let zone = &t.zone;
     require_dns(state, hosting).await?;
     if req.content.is_none() && req.ttl.is_none() && req.priority.is_none() {
         return Err(AppError::validation(vec![FieldError::new(
@@ -361,7 +462,7 @@ async fn update_record(
         .map_err(internal)?;
     builtpanel_audit::insert(
         &mut *tx,
-        &entry("dns.record_changed", who, hosting, domain_id).metadata(serde_json::json!({
+        &audit("dns.record_changed", who, hosting, t).metadata(serde_json::json!({
             "zone": zone.name,
             "name": changed.name,
             "type": changed.rtype.as_str(),
@@ -373,7 +474,7 @@ async fn update_record(
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(view(
-        &zone,
+        zone,
         StoredRecord {
             id: record_id,
             zone_id: zone.id,
@@ -386,11 +487,10 @@ async fn delete_record(
     state: &DomainsState,
     who: &Principal,
     hosting: &Hosting,
-    domain_id: Uuid,
+    t: &ZoneTarget,
     record_id: Uuid,
 ) -> Result<(), AppError> {
-    let domain = owned_domain(state, hosting.tenant.id, domain_id).await?;
-    let zone = zone_of(state, domain_id, domain.domain.kind).await?;
+    let zone = &t.zone;
     require_dns(state, hosting).await?;
     let mut tx = state.db.begin().await.map_err(internal)?;
     let existing = store::records_in(&mut tx, zone.id)
@@ -411,7 +511,7 @@ async fn delete_record(
         .map_err(internal)?;
     builtpanel_audit::insert(
         &mut *tx,
-        &entry("dns.record_deleted", who, hosting, domain_id).metadata(serde_json::json!({
+        &audit("dns.record_deleted", who, hosting, t).metadata(serde_json::json!({
             "zone": zone.name,
             "name": current.record.name,
             "type": current.record.rtype.as_str(),
@@ -445,7 +545,7 @@ pub async fn admin_list(
     Path(id): Path<Uuid>,
 ) -> Result<Json<RecordList>, AppError> {
     let h = tenant_of_domain(&state, id).await?;
-    list_records(&state, &h, id).await
+    list_records(&state, &domain_zone(&state, &h, id).await?).await
 }
 
 /// Add a record to a domain's zone.
@@ -477,7 +577,7 @@ pub async fn admin_add(
     let h = tenant_of_domain(&state, id).await?;
     Ok((
         StatusCode::CREATED,
-        Json(add_record(&state, &who, &h, id, req).await?),
+        Json(add_record(&state, &who, &h, &domain_zone(&state, &h, id).await?, req).await?),
     ))
 }
 
@@ -510,7 +610,15 @@ pub async fn admin_update(
 ) -> Result<Json<RecordView>, AppError> {
     let h = tenant_of_domain(&state, id).await?;
     Ok(Json(
-        update_record(&state, &who, &h, id, record_id, req).await?,
+        update_record(
+            &state,
+            &who,
+            &h,
+            &domain_zone(&state, &h, id).await?,
+            record_id,
+            req,
+        )
+        .await?,
     ))
 }
 
@@ -539,7 +647,14 @@ pub async fn admin_delete(
     Path((id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, AppError> {
     let h = tenant_of_domain(&state, id).await?;
-    delete_record(&state, &who, &h, id, record_id).await?;
+    delete_record(
+        &state,
+        &who,
+        &h,
+        &domain_zone(&state, &h, id).await?,
+        record_id,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -564,7 +679,7 @@ pub async fn client_list(
     Path(id): Path<Uuid>,
 ) -> Result<Json<RecordList>, AppError> {
     let h = client_hosting(&state, &who).await?;
-    list_records(&state, &h, id).await
+    list_records(&state, &domain_zone(&state, &h, id).await?).await
 }
 
 /// Add a record to one of your domains' zones.
@@ -596,7 +711,7 @@ pub async fn client_add(
     let h = client_hosting(&state, &who).await?;
     Ok((
         StatusCode::CREATED,
-        Json(add_record(&state, &who, &h, id, req).await?),
+        Json(add_record(&state, &who, &h, &domain_zone(&state, &h, id).await?, req).await?),
     ))
 }
 
@@ -629,7 +744,15 @@ pub async fn client_update(
 ) -> Result<Json<RecordView>, AppError> {
     let h = client_hosting(&state, &who).await?;
     Ok(Json(
-        update_record(&state, &who, &h, id, record_id, req).await?,
+        update_record(
+            &state,
+            &who,
+            &h,
+            &domain_zone(&state, &h, id).await?,
+            record_id,
+            req,
+        )
+        .await?,
     ))
 }
 
@@ -658,6 +781,282 @@ pub async fn client_delete(
     Path((id, record_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, AppError> {
     let h = client_hosting(&state, &who).await?;
-    delete_record(&state, &who, &h, id, record_id).await?;
+    delete_record(
+        &state,
+        &who,
+        &h,
+        &domain_zone(&state, &h, id).await?,
+        record_id,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------ by zone id (T21.01)
+
+/// List the records of a zone, by the zone's id.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/dns/zones/{id}/records",
+    tag = "domains",
+    operation_id = "adminListDnsZoneRecords",
+    security(("session" = [])),
+    params(("id" = Uuid, Path, description = "Zone id")),
+    responses(
+        (status = 200, description = "The zone and its records", body = RecordList),
+        (status = 403, description = "`permission_denied`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_zone_list(
+    State(state): State<DomainsState>,
+    _who: Require<DomainsRead>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RecordList>, AppError> {
+    let (_, t) = admin_zone(&state, id).await?;
+    list_records(&state, &t).await
+}
+
+/// Add a record to a zone, by the zone's id.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/dns/zones/{id}/records",
+    tag = "domains",
+    operation_id = "adminAddDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = AddRecord,
+    responses(
+        (status = 201, description = "Added", body = RecordView),
+        (status = 403, description = "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`cname_conflict`, `duplicate_record` or `limit_reached`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The record is not valid: one error with the field and what is wrong", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_zone_add(
+    State(state): State<DomainsState>,
+    RequireRecent(who, _): RequireRecent<DomainsManage>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AddRecord>,
+) -> Result<(StatusCode, Json<RecordView>), AppError> {
+    let (h, t) = admin_zone(&state, id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(add_record(&state, &who, &h, &t, req).await?),
+    ))
+}
+
+/// Change a record of a zone, by the zone's id.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/admin/dns/zones/{id}/records/{record_id}",
+    tag = "domains",
+    operation_id = "adminUpdateDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("record_id" = Uuid, Path, description = "Record id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = UpdateRecord,
+    responses(
+        (status = 200, description = "Updated", body = RecordView),
+        (status = 403, description = "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone or record", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`cname_conflict` or `duplicate_record`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Nothing to change, or the record would not be valid", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_zone_update(
+    State(state): State<DomainsState>,
+    RequireRecent(who, _): RequireRecent<DomainsManage>,
+    Path((id, record_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<UpdateRecord>,
+) -> Result<Json<RecordView>, AppError> {
+    let (h, t) = admin_zone(&state, id).await?;
+    Ok(Json(
+        update_record(&state, &who, &h, &t, record_id, req).await?,
+    ))
+}
+
+/// Remove a record of a zone, by the zone's id.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/dns/zones/{id}/records/{record_id}",
+    tag = "domains",
+    operation_id = "adminDeleteDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("record_id" = Uuid, Path, description = "Record id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 403, description = "`permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone or record", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn admin_zone_delete(
+    State(state): State<DomainsState>,
+    RequireRecent(who, _): RequireRecent<DomainsManage>,
+    Path((id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    let (h, t) = admin_zone(&state, id).await?;
+    delete_record(&state, &who, &h, &t, record_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Your DNS-only zones: zones without a domain, made by an administrator.
+#[utoipa::path(
+    get,
+    path = "/api/v1/client/dns/zones",
+    tag = "domains",
+    operation_id = "clientListDnsOnlyZones",
+    security(("session" = [])),
+    responses(
+        (status = 200, description = "The zones, by name", body = DnsOnlyZoneList),
+        (status = 403, description = "`client_only`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`no_hosting`", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn client_dns_only_zones(
+    State(state): State<DomainsState>,
+    who: Principal,
+) -> Result<Json<DnsOnlyZoneList>, AppError> {
+    let h = client_hosting(&state, &who).await?;
+    let items = store::dns_only_zones(&state.db, h.tenant.id)
+        .await
+        .map_err(internal)?
+        .iter()
+        .map(|z| DnsOnlyZone {
+            id: z.id,
+            zone: zone_view(z),
+        })
+        .collect();
+    Ok(Json(DnsOnlyZoneList { items }))
+}
+
+/// List the records of one of your zones, by the zone's id.
+#[utoipa::path(
+    get,
+    path = "/api/v1/client/dns/zones/{id}/records",
+    tag = "domains",
+    operation_id = "clientListDnsZoneRecords",
+    security(("session" = [])),
+    params(("id" = Uuid, Path, description = "Zone id")),
+    responses(
+        (status = 200, description = "The zone and its records", body = RecordList),
+        (status = 403, description = "`client_only`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone (or it is not yours)", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn client_zone_list(
+    State(state): State<DomainsState>,
+    who: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RecordList>, AppError> {
+    let h = client_hosting(&state, &who).await?;
+    list_records(&state, &account_zone(&state, &h, id).await?).await
+}
+
+/// Add a record to one of your zones, by the zone's id.
+#[utoipa::path(
+    post,
+    path = "/api/v1/client/dns/zones/{id}/records",
+    tag = "domains",
+    operation_id = "clientAddDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = AddRecord,
+    responses(
+        (status = 201, description = "Added", body = RecordView),
+        (status = 403, description = "`client_only`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone (or it is not yours)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`cname_conflict`, `duplicate_record` or `limit_reached`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "The record is not valid: one error with the field and what is wrong", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn client_zone_add(
+    State(state): State<DomainsState>,
+    who: Principal,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AddRecord>,
+) -> Result<(StatusCode, Json<RecordView>), AppError> {
+    let h = client_hosting(&state, &who).await?;
+    let t = account_zone(&state, &h, id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(add_record(&state, &who, &h, &t, req).await?),
+    ))
+}
+
+/// Change a record of one of your zones, by the zone's id.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/client/dns/zones/{id}/records/{record_id}",
+    tag = "domains",
+    operation_id = "clientUpdateDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("record_id" = Uuid, Path, description = "Record id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    request_body = UpdateRecord,
+    responses(
+        (status = 200, description = "Updated", body = RecordView),
+        (status = 403, description = "`client_only`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone or record (or it is not yours)", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`cname_conflict` or `duplicate_record`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Nothing to change, or the record would not be valid", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn client_zone_update(
+    State(state): State<DomainsState>,
+    who: Principal,
+    Path((id, record_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<UpdateRecord>,
+) -> Result<Json<RecordView>, AppError> {
+    let h = client_hosting(&state, &who).await?;
+    let t = account_zone(&state, &h, id).await?;
+    Ok(Json(
+        update_record(&state, &who, &h, &t, record_id, req).await?,
+    ))
+}
+
+/// Remove a record of one of your zones, by the zone's id.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/client/dns/zones/{id}/records/{record_id}",
+    tag = "domains",
+    operation_id = "clientDeleteDnsZoneRecord",
+    security(("session" = [])),
+    params(
+        ("id" = Uuid, Path, description = "Zone id"),
+        ("record_id" = Uuid, Path, description = "Record id"),
+        ("X-CSRF-Token" = String, Header, description = "The session's csrf_token")
+    ),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 403, description = "`client_only`, `csrf_failed` or `feature_disabled`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such zone or record (or it is not yours)", body = ProblemDetails, content_type = "application/problem+json")
+    )
+)]
+pub async fn client_zone_delete(
+    State(state): State<DomainsState>,
+    who: Principal,
+    Path((id, record_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    let h = client_hosting(&state, &who).await?;
+    let t = account_zone(&state, &h, id).await?;
+    delete_record(&state, &who, &h, &t, record_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

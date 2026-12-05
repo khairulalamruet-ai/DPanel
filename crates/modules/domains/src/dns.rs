@@ -102,9 +102,24 @@ pub(crate) async fn provision(
             Ok(serde_json::json!({ "zone": zone.name, "records": records.len() }))
         }
         DomainKind::Primary | DomainKind::Addon | DomainKind::Alias => {
+            // The account's DNS-only zone of this name (T21.01) becomes the domain's, records
+            // and all: they were made by hand and are kept.
+            if let Some(zone) = store::adopt_zone(conn, domain.id, hosting.tenant.id, fqdn.as_str())
+                .await
+                .map_err(internal)?
+            {
+                return Ok(serde_json::json!({ "zone": zone.name, "adopted": true }));
+            }
             let template = store::default_template(conn).await.map_err(internal)?;
-            let (zone, records, error) =
-                zone_from_template(conn, domain.id, fqdn.as_str(), template, ipv4, ipv6).await?;
+            let (zone, records, error) = zone_from_template(
+                conn,
+                ZoneOwner::Domain(domain.id),
+                fqdn.as_str(),
+                template,
+                ipv4,
+                ipv6,
+            )
+            .await?;
             Ok(serde_json::json!({
                 "zone": zone.name,
                 "records": records,
@@ -114,15 +129,24 @@ pub(crate) async fn provision(
     }
 }
 
-/// Makes the zone of a main, addon or alias domain from `template` (none: an empty zone), with
-/// the domain's addresses filled in. Returns the zone, how many records it got and, for a
-/// template that no longer renders, why it is empty.
+/// Whose a new zone is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ZoneOwner {
+    /// A main, addon or alias domain's.
+    Domain(Uuid),
+    /// A hosting account's, without a domain: a DNS-only zone (T21.01).
+    Account(Uuid),
+}
+
+/// Makes a zone from `template` (none: an empty zone), with the addresses filled in: those of
+/// a domain, or those given for a DNS-only zone. Returns the zone, how many records it got and,
+/// for a template that no longer renders, why it is empty.
 ///
 /// # Errors
 /// Database errors.
 pub(crate) async fn zone_from_template(
     conn: &mut PgConnection,
-    domain_id: Uuid,
+    owner: ZoneOwner,
     name: &str,
     template: Option<Template>,
     ipv4: Option<std::net::Ipv4Addr>,
@@ -145,9 +169,13 @@ pub(crate) async fn zone_from_template(
         }
         None => (Vec::new(), None),
     };
-    let zone = store::create_zone(conn, domain_id, name, &records)
-        .await
-        .map_err(internal)?;
+    let zone = match owner {
+        ZoneOwner::Domain(domain_id) => store::create_zone(conn, domain_id, name, &records).await,
+        ZoneOwner::Account(tenant_id) => {
+            store::create_dns_only_zone(conn, tenant_id, name, &records).await
+        }
+    }
+    .map_err(internal)?;
     Ok((zone, records.len(), error))
 }
 

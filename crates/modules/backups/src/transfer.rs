@@ -440,8 +440,8 @@ async fn switch(db: &PgPool, t: &Transfer, tenant: &tenants::Tenant) -> Result<(
     if let (Some(old), Some(new)) = (old, new) {
         let zones: Vec<Uuid> = builtpanel_database::sqlx::query_scalar(
             "UPDATE dns_records r SET content = $3, updated_at = now()
-             FROM dns_zones z JOIN domains d ON d.id = z.domain_id
-             WHERE r.zone_id = z.id AND d.tenant_id = $1 AND r.rtype IN ('A', 'AAAA')
+             FROM dns_zones z
+             WHERE r.zone_id = z.id AND z.tenant_id = $1 AND r.rtype IN ('A', 'AAAA')
                AND r.content = $2
              RETURNING r.zone_id",
         )

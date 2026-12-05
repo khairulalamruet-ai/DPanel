@@ -695,7 +695,7 @@ export interface paths {
         /** Every zone, by name. */
         get: operations["adminListDnsZones"];
         put?: never;
-        /** Make the zone of a domain that has none. */
+        /** Make the zone of a domain that has none, or a DNS-only zone. */
         post: operations["adminCreateDnsZone"];
         /** Delete zones (the domains stay). */
         delete: operations["adminDeleteDnsZones"];
@@ -719,6 +719,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/zones/{id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the records of a zone, by the zone's id. */
+        get: operations["adminListDnsZoneRecords"];
+        put?: never;
+        /** Add a record to a zone, by the zone's id. */
+        post: operations["adminAddDnsZoneRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dns/zones/{id}/records/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a record of a zone, by the zone's id. */
+        delete: operations["adminDeleteDnsZoneRecord"];
+        options?: never;
+        head?: never;
+        /** Change a record of a zone, by the zone's id. */
+        patch: operations["adminUpdateDnsZoneRecord"];
         trace?: never;
     };
     "/api/v1/admin/domain-ips": {
@@ -5154,6 +5190,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client/dns/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your DNS-only zones: zones without a domain, made by an administrator. */
+        get: operations["clientListDnsOnlyZones"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/dns/zones/{id}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the records of one of your zones, by the zone's id. */
+        get: operations["clientListDnsZoneRecords"];
+        put?: never;
+        /** Add a record to one of your zones, by the zone's id. */
+        post: operations["clientAddDnsZoneRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client/dns/zones/{id}/records/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a record of one of your zones, by the zone's id. */
+        delete: operations["clientDeleteDnsZoneRecord"];
+        options?: never;
+        head?: never;
+        /** Change a record of one of your zones, by the zone's id. */
+        patch: operations["clientUpdateDnsZoneRecord"];
+        trace?: never;
+    };
     "/api/v1/client/domains": {
         parameters: {
             query?: never;
@@ -9582,6 +9671,19 @@ export interface components {
             /** @description The notice's key. */
             key: string;
         };
+        /** @description A zone the account has without a domain. */
+        DnsOnlyZone: components["schemas"]["ZoneView"] & {
+            /**
+             * Format: uuid
+             * @description The zone's id (its records are under `/api/v1/client/dns/zones/{id}/records`).
+             */
+            id: string;
+        };
+        /** @description The account's DNS-only zones. */
+        DnsOnlyZoneList: {
+            /** @description By name. */
+            items: components["schemas"]["DnsOnlyZone"][];
+        };
         /** @description A deleted server. */
         DnsServerDeleted: {
             /** @description Its name. Its zones stay on it. */
@@ -11886,18 +11988,35 @@ export interface components {
             /** @description The password; a strong one is made (and shown once) when it is left out. */
             password?: string | null;
         };
-        /** @description A zone to make. */
+        /** @description A zone to make: either `domain_id`, or `name`, `tenant_id` and `ipv4` for a DNS-only zone. */
         NewZone: {
             /**
              * Format: uuid
              * @description A main, addon or alias domain that has no zone.
              */
-            domain_id: string;
+            domain_id?: string | null;
+            /**
+             * @description A DNS-only zone: the IPv4 address the template's records point at.
+             * @example 192.0.2.10
+             */
+            ipv4?: string | null;
+            /** @description A DNS-only zone: an IPv6 address for them too. */
+            ipv6?: string | null;
+            /**
+             * @description A DNS-only zone: its name, which is not a domain of the panel.
+             * @example example.org
+             */
+            name?: string | null;
             /**
              * Format: uuid
              * @description The template to start from (default: the default template).
              */
             template_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A DNS-only zone: the hosting account it belongs to.
+             */
+            tenant_id?: string | null;
         };
         /** @description A published release (the News page). */
         NewsItem: {
@@ -16014,15 +16133,17 @@ export interface components {
         };
         /** @description One zone. */
         ZoneEntry: {
+            /** @description A zone without a domain: only DNS, no site or mail. */
+            dns_only: boolean;
             /** @description Whether the zone is signed (has DNSSEC keys). */
             dnssec: boolean;
             /**
              * Format: uuid
-             * @description The domain it belongs to (its records are edited through it).
+             * @description The domain it belongs to (its records are edited through it); `null` for a DNS-only zone.
              */
-            domain_id: string;
-            /** @description `primary`, `addon` or `alias`. */
-            domain_kind: string;
+            domain_id?: string | null;
+            /** @description `primary`, `addon` or `alias`; `null` for a DNS-only zone. */
+            domain_kind?: string | null;
             /**
              * Format: uuid
              * @description The zone's id.
@@ -18709,7 +18830,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description No such domain or template */
+            /** @description No such domain, user or template */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -18718,7 +18839,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description `zone_exists` */
+            /** @description `zone_exists`; for a DNS-only zone also `domain_taken`, `domain_owned_by_other` or `tenant_unavailable` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18727,7 +18848,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description `no_zone_for_kind`: a subdomain's records live in its parent's zone */
+            /** @description `no_zone_for_kind` (a subdomain's records live in its parent's zone), a missing or invalid field, or `domain_blocked` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18818,6 +18939,225 @@ export interface operations {
                 };
             };
             /** @description No zones, or more than 500 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminListDnsZoneRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Zone id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zone and its records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordList"];
+                };
+            };
+            /** @description `permission_denied` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminAddDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRecord"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `cname_conflict`, `duplicate_record` or `limit_reached` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The record is not valid: one error with the field and what is wrong */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminDeleteDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+                /** @description Record id */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone or record */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminUpdateDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+                /** @description Record id */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRecord"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordView"];
+                };
+            };
+            /** @description `permission_denied`, `reauth_required`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone or record */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `cname_conflict` or `duplicate_record` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Nothing to change, or the record would not be valid */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -33434,6 +33774,263 @@ export interface operations {
             };
             /** @description `client_only` */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientListDnsOnlyZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zones, by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsOnlyZoneList"];
+                };
+            };
+            /** @description `client_only` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_hosting` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientListDnsZoneRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Zone id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zone and its records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordList"];
+                };
+            };
+            /** @description `client_only` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientAddDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRecord"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordView"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `cname_conflict`, `duplicate_record` or `limit_reached` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The record is not valid: one error with the field and what is wrong */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientDeleteDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+                /** @description Record id */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone or record (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    clientUpdateDnsZoneRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description Zone id */
+                id: string;
+                /** @description Record id */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRecord"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordView"];
+                };
+            };
+            /** @description `client_only`, `csrf_failed` or `feature_disabled` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such zone or record (or it is not yours) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `cname_conflict` or `duplicate_record` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Nothing to change, or the record would not be valid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

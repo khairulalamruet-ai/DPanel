@@ -7152,3 +7152,276 @@ async fn each_zone_on_each_cluster_server_is_checked_and_a_resync_puts_it_right(
     let (status, _) = e.call(Some(&a), "GET", ZONES, None, false).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_dns_only_zone_is_made_edited_by_id_and_taken_over_by_a_domain_of_its_account(
+    pool: PgPool,
+) {
+    const ZONES: &str = "/api/v1/admin/dns/zones";
+    const MINE: &str = "/api/v1/client/dns/zones";
+    let e = env(&pool).await;
+    let (alice, alice_tenant) = client(&pool, "alice", 10_000).await;
+    let (bobby, bobby_tenant) = client(&pool, "bobby", 10_001).await;
+    let a = e.sign_in(alice).await;
+    let b = e.sign_in(bobby).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    sqlx::query("UPDATE nodes SET public_ip = '192.0.2.10'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, main) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("example.com")), true)
+        .await;
+
+    // Made from the template with the addresses given, not the node's; nothing else is made.
+    let domains_before: i64 = sqlx::query_scalar("SELECT count(*) FROM domains")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, made) = e
+        .call(
+            Some(&root),
+            "POST",
+            ZONES,
+            Some(json!({"name": "DnsOnly.org", "tenant_id": alice_tenant,
+                        "ipv4": "192.0.2.50", "ipv6": "2001:db8::5"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["name"], "dnsonly.org");
+    assert!(made["records"].as_u64().unwrap() > 0, "{made}");
+    let zone = made["id"].as_str().unwrap().to_owned();
+    let lines = zone_lines(&pool, "dnsonly.org").await;
+    assert!(lines.contains(&"@ A 192.0.2.50".to_owned()), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("192.0.2.10")), "{lines:?}");
+    let domains_after: i64 = sqlx::query_scalar("SELECT count(*) FROM domains")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        domains_after, domains_before,
+        "no domain, so no site or mail"
+    );
+    let (status, _) = e.call(Some(&root), "GET", ADMIN, None, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The list shows it as DNS-only, beside the zones of domains.
+    let (_, all) = e.call(Some(&root), "GET", ZONES, None, false).await;
+    let entry = |name: &str| {
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let only = entry("dnsonly.org");
+    assert_eq!(
+        (
+            only["dns_only"].clone(),
+            only["domain_id"].clone(),
+            only["domain_kind"].clone(),
+            only["username"].clone()
+        ),
+        (json!(true), Value::Null, Value::Null, json!("alice"))
+    );
+    assert_eq!(entry("example.com")["dns_only"], false);
+    assert_eq!(entry("example.com")["domain_id"], main["id"]);
+
+    // What is refused, and why.
+    let refused = |body: Value| {
+        let e = &e;
+        let root = &root;
+        async move { e.call(Some(root), "POST", ZONES, Some(body), true).await }
+    };
+    let (status, body) = refused(json!({"name": "other.org", "tenant_id": alice_tenant})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["errors"][0]["field"], "ipv4");
+    let (status, body) = refused(json!({"domain_id": main["id"], "name": "other.org"})).await;
+    assert_eq!(
+        (status, body["errors"][0]["code"].clone()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!("either_domain_or_name")
+        )
+    );
+    let (status, body) =
+        refused(json!({"name": "other.org", "tenant_id": alice_tenant, "ipv4": "not-an-ip"})).await;
+    assert_eq!(
+        (status, body["errors"][0]["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_address"))
+    );
+    for (name, tenant, want) in [
+        ("example.com", alice_tenant, "domain_taken"),
+        ("dnsonly.org", alice_tenant, "zone_exists"),
+        ("shop.example.com", bobby_tenant, "domain_owned_by_other"),
+        ("www.dnsonly.org", bobby_tenant, "domain_owned_by_other"),
+    ] {
+        let (status, body) =
+            refused(json!({"name": name, "tenant_id": tenant, "ipv4": "192.0.2.60"})).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::CONFLICT, want),
+            "{name}: {body}"
+        );
+    }
+    let (status, _) =
+        refused(json!({"name": "other.org", "tenant_id": Uuid::nil(), "ipv4": "192.0.2.60"})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    e.call(
+        Some(&root),
+        "POST",
+        "/api/v1/admin/dns/blacklist",
+        Some(json!({"names": "blocked.org", "reason": "test"})),
+        true,
+    )
+    .await;
+    let (status, body) =
+        refused(json!({"name": "blocked.org", "tenant_id": alice_tenant, "ipv4": "192.0.2.60"}))
+            .await;
+    assert_eq!(
+        (status, body["errors"][0]["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("domain_blocked"))
+    );
+
+    // Administrators edit its records by the zone's id.
+    let records = format!("{ZONES}/{zone}/records");
+    let (status, list) = e.call(Some(&root), "GET", &records, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["zone"]["name"], "dnsonly.org");
+    let (status, added) = e
+        .call(
+            Some(&root),
+            "POST",
+            &records,
+            Some(json!({"name": "mail", "type": "A", "content": "192.0.2.51"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    assert_eq!(added["fqdn"], "mail.dnsonly.org");
+    let record = format!("{records}/{}", added["id"].as_str().unwrap());
+    let (status, changed) = e
+        .call(
+            Some(&root),
+            "PATCH",
+            &record,
+            Some(json!({"ttl": 600})),
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, changed["ttl"].clone()),
+        (StatusCode::OK, json!(600))
+    );
+    let (status, _) = e.call(Some(&root), "DELETE", &record, None, true).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}/{}/records", Uuid::nil()),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs
+         WHERE action = 'dns.record_added' AND target_type = 'dns_zone' AND target_id = $1",
+    )
+    .bind(&zone)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    // Its account sees it and edits it; another account does not.
+    let (status, mine) = e.call(Some(&a), "GET", MINE, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(
+        (
+            mine["items"][0]["id"].clone(),
+            mine["items"][0]["name"].clone()
+        ),
+        (json!(zone), json!("dnsonly.org"))
+    );
+    assert_eq!(
+        mine["items"].as_array().unwrap().len(),
+        1,
+        "domain zones are not here"
+    );
+    let (_, theirs) = e.call(Some(&b), "GET", MINE, None, false).await;
+    assert_eq!(theirs["items"], json!([]));
+    let own = format!("{MINE}/{zone}/records");
+    let (status, _) = e.call(Some(&b), "GET", &own, None, false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = e
+        .call(
+            Some(&b),
+            "POST",
+            &own,
+            Some(json!({"name": "x", "type": "A", "content": "192.0.2.66"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, kept) = e
+        .call(
+            Some(&a),
+            "POST",
+            &own,
+            Some(json!({"name": "shop", "type": "A", "content": "192.0.2.52"})),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{kept}");
+    let (status, _) = e.call(Some(&a), "GET", &own, None, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Another account cannot add it as a domain; its own account takes the zone over.
+    let (status, body) = e
+        .call(Some(&b), "POST", CLIENT, Some(domain("dnsonly.org")), true)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "domain_taken")
+    );
+    let (status, adopted) = e
+        .call(Some(&a), "POST", CLIENT, Some(domain("dnsonly.org")), true)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{adopted}");
+    let (zone_after, domain_of_zone): (Uuid, Option<Uuid>) =
+        sqlx::query_as("SELECT id, domain_id FROM dns_zones WHERE name = 'dnsonly.org'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(zone_after.to_string(), zone, "the same zone");
+    assert_eq!(
+        domain_of_zone.map(|d| d.to_string()),
+        adopted["id"].as_str().map(str::to_owned)
+    );
+    assert!(
+        zone_lines(&pool, "dnsonly.org")
+            .await
+            .contains(&"shop A 192.0.2.52".to_owned()),
+        "the records made by hand are kept"
+    );
+    let (_, mine) = e.call(Some(&a), "GET", MINE, None, false).await;
+    assert_eq!(mine["items"], json!([]));
+    let (_, all) = e
+        .call(
+            Some(&root),
+            "GET",
+            &format!("{ZONES}?q=dnsonly"),
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(all["items"][0]["dns_only"], false);
+}

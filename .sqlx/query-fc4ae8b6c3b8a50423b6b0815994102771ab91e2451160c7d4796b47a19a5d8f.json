@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT z.id, z.domain_id, z.name, z.status, z.last_error, z.updated_at::text AS \"version!\"\n         FROM dns_zones z JOIN domains d ON d.id = z.domain_id\n         WHERE d.tenant_id = $1 AND $2 LIKE '%.' || z.name\n         ORDER BY length(z.name) DESC LIMIT 1",
+  "query": "SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS \"version!\"\n           FROM dns_zones WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "dns_zones",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "version!",
         "type_info": "Text",
         "origin": "Expression"
@@ -67,12 +78,12 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       false,
@@ -80,5 +91,5 @@
       null
     ]
   },
-  "hash": "de275f6f18e5aacbd0f86d5af2c798873e0d5f4fa0029bff5103fc866dda52fd"
+  "hash": "fc4ae8b6c3b8a50423b6b0815994102771ab91e2451160c7d4796b47a19a5d8f"
 }

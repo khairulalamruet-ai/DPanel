@@ -346,6 +346,33 @@ fn plan_limit(plan: &Plan, key: &str, default: i64) -> Option<i64> {
     (value >= 0).then_some(value)
 }
 
+/// Refuses a name the administrators blocked (the `blocked_domains` setting, and the blacklist of
+/// T21.05) or one of the panel's own (its name servers, its nodes' host names): a 422
+/// `domain_blocked` on `field_name`, the same answer for each, without the reason.
+async fn check_allowed(
+    state: &DomainsState,
+    policy: &Policy,
+    fqdn: &Fqdn,
+    field_name: &'static str,
+) -> Result<(), AppError> {
+    policy
+        .blocklist
+        .check(fqdn)
+        .map_err(|e| field(field_name, &e))?;
+    let name = fqdn.as_str();
+    if policy.nameservers.iter().any(|ns| ns == name)
+        || builtpanel_database::domain_blacklist::blocks(&state.db, name)
+            .await
+            .map_err(internal)?
+        || builtpanel_database::domain_blacklist::is_node_hostname(&state.db, name)
+            .await
+            .map_err(internal)?
+    {
+        return Err(field(field_name, &DomainError::Blocked));
+    }
+    Ok(())
+}
+
 fn field(name: &'static str, error: &DomainError) -> AppError {
     AppError::validation(vec![FieldError::new(name, error.code(), error.to_string())])
 }
@@ -441,23 +468,7 @@ async fn add_domain(
         return Err(AppError::validation(errors));
     };
     let policy = policy(state).await?;
-    policy
-        .blocklist
-        .check(&fqdn)
-        .map_err(|e| field("fqdn", &e))?;
-    // The administrators' blacklist (T21.05) and the panel's own names: its name servers and
-    // its nodes' hostnames. The answer is the same as for the list above, without the reason.
-    let name = fqdn.as_str();
-    if policy.nameservers.iter().any(|ns| ns == name)
-        || builtpanel_database::domain_blacklist::blocks(&state.db, name)
-            .await
-            .map_err(internal)?
-        || builtpanel_database::domain_blacklist::is_node_hostname(&state.db, name)
-            .await
-            .map_err(internal)?
-    {
-        return Err(field("fqdn", &DomainError::Blocked));
-    }
+    check_allowed(state, &policy, &fqdn, "fqdn").await?;
 
     let mut tx = state.db.begin().await.map_err(internal)?;
     domains::lock_tenant(&mut tx, hosting.tenant.id)
@@ -1228,7 +1239,10 @@ pub async fn client_delete(
         dns::list_templates, dns::get_template, dns::create_template, dns::update_template,
         dns::delete_template, records::admin_list, records::admin_add, records::admin_update,
         records::admin_delete, records::client_list, records::client_add, records::client_update,
-        records::client_delete, nameservers::admin_nameservers, nameservers::client_nameservers,
+        records::client_delete, records::admin_zone_list, records::admin_zone_add,
+        records::admin_zone_update, records::admin_zone_delete, records::client_dns_only_zones,
+        records::client_zone_list, records::client_zone_add, records::client_zone_update,
+        records::client_zone_delete, nameservers::admin_nameservers, nameservers::client_nameservers,
         nameservers::admin_check, nameservers::client_check, tls::ask, ssl::admin_ssl,
         ssl::client_ssl, ssl::admin_upload, ssl::admin_remove, ssl::client_upload,
         ssl::client_remove, ssl_admin::list, ssl_admin::renew, ssl_admin::install_missing,
@@ -1253,6 +1267,7 @@ pub async fn client_delete(
         vhost_templates::Preview, vhost_templates::Applied, redirects::RedirectView, redirects::RedirectList, redirects::AddRedirect,
         redirects::UpdateRedirect, dns::TemplateLine, dns::DnsTemplateView, dns::DnsTemplateList,
         dns::DnsTemplateInput, records::RecordView, records::RecordList, records::ZoneView,
+        records::DnsOnlyZone, records::DnsOnlyZoneList,
         records::AddRecord, records::UpdateRecord, nameservers::Nameservers,
         nameservers::DelegationView, ssl::SslView, ssl::UploadCertificate,
         ssl_admin::CertificateEntry, ssl_admin::CertificateList, ssl_admin::DomainIds,

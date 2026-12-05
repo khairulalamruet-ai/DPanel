@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT z.id, z.name, z.status, t.username, t.status AS tenant_status\n           FROM dns_zones z\n           JOIN domains d ON d.id = z.domain_id\n           JOIN tenants t ON t.id = d.tenant_id\n           ORDER BY z.name",
+  "query": "SELECT z.id, z.name, z.status, t.username, t.status AS tenant_status\n           FROM dns_zones z\n           JOIN tenants t ON t.id = z.tenant_id\n           ORDER BY z.name",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "4a10a1338ad6352710d6078991b913d7491861510a12fd708c2ef58e0e4175e2"
+  "hash": "630af3ae28d916683be515658488267323732c702084df0eb5f2eb2961c6c2d2"
 }

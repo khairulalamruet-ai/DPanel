@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT z.name AS zone, r.name, r.rtype, r.content, r.ttl, r.priority\n         FROM dns_zones z\n         JOIN domains d ON d.id = z.domain_id\n         JOIN dns_records r ON r.zone_id = z.id\n         WHERE d.tenant_id = $1\n         ORDER BY z.name, r.name, r.rtype, r.content",
+  "query": "SELECT z.name AS zone, r.name, r.rtype, r.content, r.ttl, r.priority\n         FROM dns_zones z\n         JOIN dns_records r ON r.zone_id = z.id\n         WHERE z.tenant_id = $1\n         ORDER BY z.name, r.name, r.rtype, r.content",
   "describe": {
     "columns": [
       {
@@ -84,5 +84,5 @@
       true
     ]
   },
-  "hash": "beaa88ef7c48be5003c936b561242ff2e3d50318f4d2c4b381138bc933b7964b"
+  "hash": "6c712e9b7adfabcd90ee3d2e37ffdede62b086eb90082bbc88f8b16fe396adef"
 }

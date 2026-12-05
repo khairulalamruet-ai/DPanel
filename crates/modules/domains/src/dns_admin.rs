@@ -17,6 +17,17 @@
 //! domain that has a zone is a 409 `zone_exists`; a subdomain, whose records live in its
 //! parent's zone, is a 422 `no_zone_for_kind`.
 //!
+//! **A DNS-only zone** is one for a name that is not a domain of the panel: `name`, the
+//! hosting account it belongs to (`tenant_id`) and the IPv4 address (and, if wanted, the IPv6
+//! address) the template's records point at, instead of `domain_id`. Nothing else is made: no
+//! site, no mail, no certificate. Its records are edited through
+//! `/api/v1/admin/dns/zones/{id}/records`, and by the account's owner through
+//! `/api/v1/client/dns/zones`. The name must be free: a domain of the panel (409
+//! `domain_taken`), another zone (409 `zone_exists`) or a name below a domain or DNS-only zone of
+//! another account (409 `domain_owned_by_other`) is refused, and so is a blocked name (422
+//! `domain_blocked`). When the account later adds a domain of that name, the domain takes the
+//! zone over with its records; another account cannot add it.
+//!
 //! **Deleting** removes zones and their records; the domains stay, and the DNS server forgets
 //! the zones at its next sync. **Resync** has the sync push zones again at once (a zone the
 //! server refused is tried again without waiting).
@@ -28,11 +39,13 @@ use axum::{
     routing::{get, post},
 };
 use builtpanel_audit::{AuditEntry, Outcome};
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use builtpanel_database::{
-    dns::{self as store, ZoneFilter},
+    dns::{self as store, DnsOnlyClash, ZoneFilter},
     domains,
 };
-use builtpanel_domain::DomainKind;
+use builtpanel_domain::{DomainKind, Fqdn, TenantStatus};
 use builtpanel_http_kit::{AppError, FieldError, ProblemDetails};
 use builtpanel_rbac::{
     Require, RequireRecent,
@@ -42,7 +55,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{DomainsState, internal};
+use super::{DomainsState, dns::ZoneOwner, internal};
 
 /// Most entries on one page.
 const MAX_LIMIT: i64 = 200;
@@ -83,10 +96,12 @@ pub struct ZoneEntry {
     /// The zone's name.
     #[schema(example = "example.com")]
     pub name: String,
-    /// The domain it belongs to (its records are edited through it).
-    pub domain_id: Uuid,
-    /// `primary`, `addon` or `alias`.
-    pub domain_kind: String,
+    /// The domain it belongs to (its records are edited through it); `null` for a DNS-only zone.
+    pub domain_id: Option<Uuid>,
+    /// `primary`, `addon` or `alias`; `null` for a DNS-only zone.
+    pub domain_kind: Option<String>,
+    /// A zone without a domain: only DNS, no site or mail.
+    pub dns_only: bool,
     /// The hosting account.
     pub tenant_id: Uuid,
     /// Its system name.
@@ -131,14 +146,24 @@ pub struct ZonesDone {
     pub zones: Vec<String>,
 }
 
-/// A zone to make.
+/// A zone to make: either `domain_id`, or `name`, `tenant_id` and `ipv4` for a DNS-only zone.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewZone {
     /// A main, addon or alias domain that has no zone.
-    pub domain_id: Uuid,
+    pub domain_id: Option<Uuid>,
     /// The template to start from (default: the default template).
     pub template_id: Option<Uuid>,
+    /// A DNS-only zone: its name, which is not a domain of the panel.
+    #[schema(example = "example.org")]
+    pub name: Option<String>,
+    /// A DNS-only zone: the hosting account it belongs to.
+    pub tenant_id: Option<Uuid>,
+    /// A DNS-only zone: the IPv4 address the template's records point at.
+    #[schema(example = "192.0.2.10")]
+    pub ipv4: Option<String>,
+    /// A DNS-only zone: an IPv6 address for them too.
+    pub ipv6: Option<String>,
 }
 
 /// The zone made.
@@ -243,6 +268,7 @@ pub async fn list(
         .map(|r| ZoneEntry {
             id: r.id,
             name: r.name,
+            dns_only: r.domain_id.is_none(),
             domain_id: r.domain_id,
             domain_kind: r.domain_kind,
             tenant_id: r.tenant_id,
@@ -259,7 +285,7 @@ pub async fn list(
     Ok(Json(ZoneList { items, total }))
 }
 
-/// Make the zone of a domain that has none.
+/// Make the zone of a domain that has none, or a DNS-only zone.
 #[utoipa::path(
     post,
     path = "/api/v1/admin/dns/zones",
@@ -271,9 +297,9 @@ pub async fn list(
     responses(
         (status = 201, description = "Made; the sync puts it on the DNS server", body = ZoneCreated),
         (status = 403, description = "`permission_denied`, `reauth_required` or `csrf_failed`", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "No such domain or template", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "`zone_exists`", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "`no_zone_for_kind`: a subdomain's records live in its parent's zone", body = ProblemDetails, content_type = "application/problem+json")
+        (status = 404, description = "No such domain, user or template", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "`zone_exists`; for a DNS-only zone also `domain_taken`, `domain_owned_by_other` or `tenant_unavailable`", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "`no_zone_for_kind` (a subdomain's records live in its parent's zone), a missing or invalid field, or `domain_blocked`", body = ProblemDetails, content_type = "application/problem+json")
     )
 )]
 pub async fn create(
@@ -281,7 +307,17 @@ pub async fn create(
     RequireRecent(who, _): RequireRecent<DomainsManage>,
     Json(req): Json<NewZone>,
 ) -> Result<(StatusCode, Json<ZoneCreated>), AppError> {
-    let domain = domains::get(&state.db, req.domain_id)
+    let Some(domain_id) = req.domain_id else {
+        return create_dns_only(&state, &who, req).await;
+    };
+    if req.name.is_some() || req.tenant_id.is_some() || req.ipv4.is_some() || req.ipv6.is_some() {
+        return Err(AppError::validation(vec![FieldError::new(
+            "domain_id",
+            "either_domain_or_name",
+            "Give a domain, or a name, an account and an address for a DNS-only zone; not both.",
+        )]));
+    }
+    let domain = domains::get(&state.db, domain_id)
         .await
         .map_err(internal)?
         .ok_or_else(|| AppError::not_found("domain"))?;
@@ -319,9 +355,15 @@ pub async fn create(
     let (ipv4, ipv6) = builtpanel_database::domain_ips::addresses_of(&mut tx, domain.id)
         .await
         .map_err(internal)?;
-    let (zone, records, template_error) =
-        super::dns::zone_from_template(&mut tx, domain.id, &domain.fqdn, template, ipv4, ipv6)
-            .await?;
+    let (zone, records, template_error) = super::dns::zone_from_template(
+        &mut tx,
+        ZoneOwner::Domain(domain.id),
+        &domain.fqdn,
+        template,
+        ipv4,
+        ipv6,
+    )
+    .await?;
     builtpanel_audit::insert(
         &mut *tx,
         &AuditEntry::new("dns.zone_created", Outcome::Success)
@@ -330,6 +372,157 @@ pub async fn create(
             .target("dns_zone", zone.id)
             .metadata(serde_json::json!({
                 "zone": zone.name,
+                "template": template_name,
+                "records": records,
+                "template_error": template_error,
+            })),
+    )
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(|e| {
+        if is_unique_violation(&e) {
+            zone_exists()
+        } else {
+            internal(e)
+        }
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ZoneCreated {
+            id: zone.id,
+            name: zone.name,
+            records,
+            template_error,
+        }),
+    ))
+}
+
+/// Makes a DNS-only zone (see the module documentation).
+async fn create_dns_only(
+    state: &DomainsState,
+    who: &builtpanel_rbac::Principal,
+    req: NewZone,
+) -> Result<(StatusCode, Json<ZoneCreated>), AppError> {
+    let mut errors = Vec::new();
+    let required = |errors: &mut Vec<FieldError>, field: &'static str| {
+        errors.push(FieldError::new(
+            field,
+            "required",
+            "Needed for a DNS-only zone (or give domain_id).",
+        ));
+    };
+    let fqdn = match req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        None => {
+            required(&mut errors, "name");
+            None
+        }
+        Some(n) => Fqdn::parse(n)
+            .map_err(|e| errors.push(FieldError::new("name", e.code(), e.to_string())))
+            .ok(),
+    };
+    if req.tenant_id.is_none() {
+        required(&mut errors, "tenant_id");
+    }
+    let ipv4 = match req.ipv4.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        None => {
+            required(&mut errors, "ipv4");
+            None
+        }
+        Some(a) => a
+            .parse::<Ipv4Addr>()
+            .map_err(|_| {
+                errors.push(FieldError::new(
+                    "ipv4",
+                    "invalid_address",
+                    "Not an IPv4 address.",
+                ));
+            })
+            .ok(),
+    };
+    let ipv6 = match req.ipv6.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        None => None,
+        Some(a) => a
+            .parse::<Ipv6Addr>()
+            .map_err(|_| {
+                errors.push(FieldError::new(
+                    "ipv6",
+                    "invalid_address",
+                    "Not an IPv6 address.",
+                ));
+            })
+            .ok(),
+    };
+    let (Some(fqdn), Some(tenant_id), Some(ipv4), true) =
+        (fqdn, req.tenant_id, ipv4, errors.is_empty())
+    else {
+        return Err(AppError::validation(errors));
+    };
+    let policy = super::policy(state).await?;
+    super::check_allowed(state, &policy, &fqdn, "name").await?;
+    let hosting = super::hosting(state, tenant_id).await?;
+    if !matches!(
+        hosting.tenant.status,
+        TenantStatus::Active | TenantStatus::Suspended | TenantStatus::Provisioning
+    ) {
+        return Err(AppError::conflict(
+            "tenant_unavailable",
+            "This hosting account is being removed or was never made.",
+        ));
+    }
+    let template = match req.template_id {
+        Some(id) => Some(
+            store::template(&state.db, id)
+                .await
+                .map_err(internal)?
+                .ok_or_else(|| AppError::not_found("template"))?,
+        ),
+        None => None,
+    };
+    let name = fqdn.as_str();
+    let mut tx = state.db.begin().await.map_err(internal)?;
+    domains::lock_name(&mut tx, &fqdn).await.map_err(internal)?;
+    match store::dns_only_clash(&mut tx, tenant_id, name)
+        .await
+        .map_err(internal)?
+    {
+        None => {}
+        Some(DnsOnlyClash::Domain) => {
+            return Err(AppError::conflict(
+                "domain_taken",
+                "A domain of the panel has this name: make its zone with domain_id.",
+            ));
+        }
+        Some(DnsOnlyClash::Zone) => return Err(zone_exists()),
+        Some(DnsOnlyClash::OwnedByOther) => {
+            return Err(AppError::conflict(
+                "domain_owned_by_other",
+                "This name lies below a domain or zone that belongs to another account.",
+            ));
+        }
+    }
+    let template = match template {
+        Some(t) => Some(t),
+        None => store::default_template(&mut tx).await.map_err(internal)?,
+    };
+    let template_name = template.as_ref().map(|t| t.name.clone());
+    let (zone, records, template_error) = super::dns::zone_from_template(
+        &mut tx,
+        ZoneOwner::Account(tenant_id),
+        name,
+        template,
+        Some(ipv4),
+        ipv6,
+    )
+    .await?;
+    builtpanel_audit::insert(
+        &mut *tx,
+        &AuditEntry::new("dns.zone_created", Outcome::Success)
+            .actor(who.account_id())
+            .tenant(tenant_id)
+            .target("dns_zone", zone.id)
+            .metadata(serde_json::json!({
+                "zone": zone.name,
+                "dns_only": true,
                 "template": template_name,
                 "records": records,
                 "template_error": template_error,

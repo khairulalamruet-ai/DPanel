@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO dns_zones (domain_id, name) VALUES ($1, $2)\n         RETURNING id, domain_id, name, status, last_error, updated_at::text AS \"version!\"",
+  "query": "SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS \"version!\" FROM dns_zones WHERE domain_id = $1",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "dns_zones",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "version!",
         "type_info": "Text",
         "origin": "Expression"
@@ -67,12 +78,12 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       false,
@@ -80,5 +91,5 @@
       null
     ]
   },
-  "hash": "b86f3e757b37960d33e32b92d543b9ba2f32317508a3f77749eae45d845b05b8"
+  "hash": "160b3a2ba4e8db9e14b24e4223767acbf274ccffc6c3bb1533ad195c91324511"
 }

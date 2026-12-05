@@ -145,8 +145,7 @@ async fn survey(
                     count(*) FILTER (WHERE r.rtype = 'TXT' AND r.content ~ $3)
              FROM dns_records r
              JOIN dns_zones z ON z.id = r.zone_id
-             JOIN domains d ON d.id = z.domain_id
-             JOIN tenants t ON t.id = d.tenant_id
+             JOIN tenants t ON t.id = z.tenant_id
              WHERE t.node_id = $1",
         )
         .bind(node_id)
@@ -276,8 +275,8 @@ pub async fn apply(
                  content = CASE WHEN r.rtype = 'TXT'
                                 THEN regexp_replace(r.content, $3, $4, 'g')
                                 ELSE $4 END
-             FROM dns_zones z, domains d, tenants t
-             WHERE z.id = r.zone_id AND d.id = z.domain_id AND t.id = d.tenant_id
+             FROM dns_zones z, tenants t
+             WHERE z.id = r.zone_id AND t.id = z.tenant_id
                AND t.node_id = $1
                AND ((r.rtype IN ('A', 'AAAA') AND r.content = $2)
                     OR (r.rtype = 'TXT' AND r.content ~ $3))

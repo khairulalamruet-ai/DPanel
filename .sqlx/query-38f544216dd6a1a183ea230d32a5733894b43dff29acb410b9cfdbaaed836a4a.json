@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, domain_id, name, status, last_error, updated_at::text AS \"version!\" FROM dns_zones WHERE domain_id = $1",
+  "query": "SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS \"version!\"\n           FROM dns_zones\n           WHERE status = 'pending'\n              OR (status = 'error' AND updated_at < now() - make_interval(secs => $1::int))\n              OR (status = 'active' AND ns_digest IS DISTINCT FROM $3)\n           ORDER BY updated_at, id\n           LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "dns_zones",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "version!",
         "type_info": "Text",
         "origin": "Expression"
@@ -67,11 +78,14 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Int4",
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
       false,
+      true,
       false,
       false,
       false,
@@ -79,5 +93,5 @@
       null
     ]
   },
-  "hash": "e74dfdc5bcd970c2e97e8a4f26b8019e60dfac2a278205453506244ca2a36ddf"
+  "hash": "38f544216dd6a1a183ea230d32a5733894b43dff29acb410b9cfdbaaed836a4a"
 }

@@ -122,6 +122,21 @@ impl From<Row> for Domain {
 /// Advisory lock namespace for adding domains below one registrable name.
 const NAME_LOCK: i32 = 7_305_001;
 
+/// Takes the lock that serialises work on names below `fqdn`'s registrable name until the
+/// transaction ends (the same one [`add`] takes), so a DNS-only zone (T21.01) and a domain
+/// cannot take one name at once.
+///
+/// # Errors
+/// Database errors.
+pub async fn lock_name(conn: &mut PgConnection, fqdn: &Fqdn) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(NAME_LOCK)
+        .bind(fqdn.registrable())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Adds a domain under the rules in the module documentation. Call it in a
 /// transaction: the work of two requests below the same registrable name is
 /// serialised until it ends.
@@ -166,17 +181,31 @@ pub async fn add(
         }
     }
 
+    // A DNS-only zone of this name (T21.01) is taken unless it is the tenant's own and the new
+    // domain has a zone of its own to take it over (`dns::adopt_zone`).
+    let dns_only: Option<Uuid> =
+        sqlx::query_scalar("SELECT tenant_id FROM dns_zones WHERE name = $1 AND domain_id IS NULL")
+            .bind(new.fqdn.as_str())
+            .fetch_optional(&mut *conn)
+            .await?;
+    if dns_only.is_some_and(|owner| owner != new.tenant_id || new.kind == DomainKind::Sub) {
+        return Err(AddError::Taken);
+    }
+
     if !permit_subdomain_sharing {
         // Is some ancestor of the new name (`a.b.example.com` -> `b.example.com`,
-        // `example.com`) a domain of another tenant?
-        let owned = sqlx::query_scalar!(
-            r#"SELECT EXISTS (
-                   SELECT 1 FROM domains
-                   WHERE tenant_id <> $1 AND $2 LIKE '%.' || fqdn
-               ) AS "owned!""#,
-            new.tenant_id,
-            new.fqdn.as_str(),
+        // `example.com`) a domain or a DNS-only zone of another tenant?
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM domains
+                 WHERE tenant_id <> $1 AND $2 LIKE '%.' || fqdn
+             ) OR EXISTS (
+                 SELECT 1 FROM dns_zones
+                 WHERE domain_id IS NULL AND tenant_id <> $1 AND $2 LIKE '%.' || name
+             )",
         )
+        .bind(new.tenant_id)
+        .bind(new.fqdn.as_str())
         .fetch_one(&mut *conn)
         .await?;
         if owned {

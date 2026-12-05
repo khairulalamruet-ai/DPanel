@@ -11,8 +11,10 @@ use sqlx::{PgConnection, PgPool, types::Uuid};
 pub struct Zone {
     /// Id.
     pub id: Uuid,
-    /// The domain it belongs to.
-    pub domain_id: Uuid,
+    /// The domain it belongs to; `None` for a DNS-only zone (T21.01).
+    pub domain_id: Option<Uuid>,
+    /// The hosting account it belongs to.
+    pub tenant_id: Uuid,
     /// The zone's name (the domain's), lower-case ASCII.
     pub name: String,
     /// `pending`, `active` or `error`.
@@ -326,7 +328,7 @@ pub async fn create_zone(
     let zone = sqlx::query_as!(
         Zone,
         "INSERT INTO dns_zones (domain_id, name) VALUES ($1, $2)
-         RETURNING id, domain_id, name, status, last_error, updated_at::text AS \"version!\"",
+         RETURNING id, domain_id, tenant_id, name, status, last_error, updated_at::text AS \"version!\"",
         domain_id,
         name,
     )
@@ -339,6 +341,142 @@ pub async fn create_zone(
         .await?;
     insert_records(conn, zone.id, records).await?;
     Ok(zone)
+}
+
+/// Makes a DNS-only zone (T21.01): one that belongs to `tenant_id` without being a domain of
+/// the panel. Check the name with [`dns_only_name_clash`] first, in the same transaction.
+///
+/// # Errors
+/// Database errors.
+pub async fn create_dns_only_zone(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    name: &str,
+    records: &[DnsRecord],
+) -> Result<Zone, sqlx::Error> {
+    let row: (Uuid, String) = sqlx::query_as(
+        "INSERT INTO dns_zones (tenant_id, name) VALUES ($1, $2)
+         RETURNING id, updated_at::text",
+    )
+    .bind(tenant_id)
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM dns_zone_removals WHERE name = $1")
+        .bind(name)
+        .execute(&mut *conn)
+        .await?;
+    insert_records(conn, row.0, records).await?;
+    Ok(Zone {
+        id: row.0,
+        domain_id: None,
+        tenant_id,
+        name: name.to_owned(),
+        status: "pending".to_owned(),
+        last_error: None,
+        version: row.1,
+    })
+}
+
+/// Why a DNS-only zone cannot have a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DnsOnlyClash {
+    /// A domain of the panel has this name.
+    Domain,
+    /// A zone has this name.
+    Zone,
+    /// The name lies below a domain or a DNS-only zone of another account.
+    OwnedByOther,
+}
+
+/// Whether a DNS-only zone of `tenant_id` may be called `name`. Call it in the transaction that
+/// makes the zone, after [`crate::domains::lock_name`].
+///
+/// # Errors
+/// Database errors.
+pub async fn dns_only_clash(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    name: &str,
+) -> Result<Option<DnsOnlyClash>, sqlx::Error> {
+    let (domain, zone, owned): (bool, bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM domains WHERE fqdn = $2),
+                EXISTS (SELECT 1 FROM dns_zones WHERE name = $2),
+                EXISTS (SELECT 1 FROM domains WHERE tenant_id <> $1 AND $2 LIKE '%.' || fqdn)
+                OR EXISTS (SELECT 1 FROM dns_zones
+                           WHERE domain_id IS NULL AND tenant_id <> $1 AND $2 LIKE '%.' || name)",
+    )
+    .bind(tenant_id)
+    .bind(name)
+    .fetch_one(conn)
+    .await?;
+    Ok(if domain {
+        Some(DnsOnlyClash::Domain)
+    } else if zone {
+        Some(DnsOnlyClash::Zone)
+    } else if owned {
+        Some(DnsOnlyClash::OwnedByOther)
+    } else {
+        None
+    })
+}
+
+/// A new domain of `tenant_id` takes over the tenant's DNS-only zone of its name, records and
+/// all (T21.01). Returns the zone if there was one.
+///
+/// # Errors
+/// Database errors.
+pub async fn adopt_zone(
+    conn: &mut PgConnection,
+    domain_id: Uuid,
+    tenant_id: Uuid,
+    name: &str,
+) -> Result<Option<Zone>, sqlx::Error> {
+    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+        "UPDATE dns_zones SET domain_id = $1, status = 'pending', last_error = NULL
+         WHERE name = $3 AND tenant_id = $2 AND domain_id IS NULL
+         RETURNING id, status, updated_at::text",
+    )
+    .bind(domain_id)
+    .bind(tenant_id)
+    .bind(name)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(id, status, version)| Zone {
+        id,
+        domain_id: Some(domain_id),
+        tenant_id,
+        name: name.to_owned(),
+        status,
+        last_error: None,
+        version,
+    }))
+}
+
+/// The DNS-only zones of an account, by name.
+///
+/// # Errors
+/// Database errors.
+pub async fn dns_only_zones(pool: &PgPool, tenant_id: Uuid) -> Result<Vec<Zone>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, name, status, last_error, updated_at::text FROM dns_zones
+         WHERE tenant_id = $1 AND domain_id IS NULL ORDER BY name",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, status, last_error, version)| Zone {
+            id,
+            domain_id: None,
+            tenant_id,
+            name,
+            status,
+            last_error,
+            version,
+        })
+        .collect())
 }
 
 /// Adds records to a zone.
@@ -375,7 +513,7 @@ pub async fn insert_records(
 pub async fn zone_of_domain(pool: &PgPool, domain_id: Uuid) -> Result<Option<Zone>, sqlx::Error> {
     sqlx::query_as!(
         Zone,
-        "SELECT id, domain_id, name, status, last_error, updated_at::text AS \"version!\" FROM dns_zones WHERE domain_id = $1",
+        "SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS \"version!\" FROM dns_zones WHERE domain_id = $1",
         domain_id,
     )
     .fetch_optional(pool)
@@ -395,9 +533,10 @@ pub async fn nearest_zone(
 ) -> Result<Option<Zone>, sqlx::Error> {
     sqlx::query_as!(
         Zone,
-        "SELECT z.id, z.domain_id, z.name, z.status, z.last_error, z.updated_at::text AS \"version!\"
-         FROM dns_zones z JOIN domains d ON d.id = z.domain_id
-         WHERE d.tenant_id = $1 AND $2 LIKE '%.' || z.name
+        "SELECT z.id, z.domain_id, z.tenant_id, z.name, z.status, z.last_error,
+                z.updated_at::text AS \"version!\"
+         FROM dns_zones z
+         WHERE z.tenant_id = $1 AND $2 LIKE '%.' || z.name
          ORDER BY length(z.name) DESC LIMIT 1",
         tenant_id,
         fqdn,
@@ -448,9 +587,8 @@ pub async fn backup_records(
     let rows = sqlx::query!(
         "SELECT z.name AS zone, r.name, r.rtype, r.content, r.ttl, r.priority
          FROM dns_zones z
-         JOIN domains d ON d.id = z.domain_id
          JOIN dns_records r ON r.zone_id = z.id
-         WHERE d.tenant_id = $1
+         WHERE z.tenant_id = $1
          ORDER BY z.name, r.name, r.rtype, r.content",
         tenant_id,
     )
@@ -501,8 +639,7 @@ pub async fn restore_records(
     let mut zones = Vec::new();
     for (name, wanted) in by_zone {
         let zone_id = sqlx::query_scalar!(
-            "SELECT z.id FROM dns_zones z JOIN domains d ON d.id = z.domain_id
-             WHERE z.name = $1 AND d.tenant_id = $2",
+            "SELECT z.id FROM dns_zones z WHERE z.name = $1 AND z.tenant_id = $2",
             name,
             tenant_id
         )
@@ -610,7 +747,7 @@ pub async fn zones_to_sync(
 ) -> Result<Vec<Zone>, sqlx::Error> {
     sqlx::query_as!(
         Zone,
-        r#"SELECT id, domain_id, name, status, last_error, updated_at::text AS "version!"
+        r#"SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS "version!"
            FROM dns_zones
            WHERE status = 'pending'
               OR (status = 'error' AND updated_at < now() - make_interval(secs => $1::int))
@@ -632,7 +769,7 @@ pub async fn zones_to_sync(
 pub async fn zone(pool: &PgPool, id: Uuid) -> Result<Option<Zone>, sqlx::Error> {
     sqlx::query_as!(
         Zone,
-        r#"SELECT id, domain_id, name, status, last_error, updated_at::text AS "version!"
+        r#"SELECT id, domain_id, tenant_id, name, status, last_error, updated_at::text AS "version!"
            FROM dns_zones WHERE id = $1"#,
         id,
     )
@@ -913,10 +1050,10 @@ pub struct ZoneOverview {
     pub id: Uuid,
     /// The zone's name.
     pub name: String,
-    /// The domain it belongs to.
-    pub domain_id: Uuid,
-    /// `primary`, `addon` or `alias`.
-    pub domain_kind: String,
+    /// The domain it belongs to; `None` for a DNS-only zone.
+    pub domain_id: Option<Uuid>,
+    /// `primary`, `addon` or `alias`; `None` for a DNS-only zone.
+    pub domain_kind: Option<String>,
     /// The hosting account.
     pub tenant_id: Uuid,
     /// Its system name.
@@ -951,8 +1088,7 @@ pub async fn zone_overview(
     let total = sqlx::query_scalar!(
         r#"SELECT count(*) AS "n!"
            FROM dns_zones z
-           JOIN domains d ON d.id = z.domain_id
-           JOIN tenants t ON t.id = d.tenant_id
+           JOIN tenants t ON t.id = z.tenant_id
            WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)
              AND ($2::text IS NULL OR z.status = $2)
              AND ($3::uuid IS NULL OR t.id = $3)"#,
@@ -964,7 +1100,8 @@ pub async fn zone_overview(
     .await?;
     let items = sqlx::query_as!(
         ZoneOverview,
-        r#"SELECT z.id, z.name, z.domain_id, d.kind AS domain_kind, t.id AS tenant_id,
+        r#"SELECT z.id, z.name, z.domain_id AS "domain_id?", d.kind AS "domain_kind?",
+                  t.id AS tenant_id,
                   t.username, t.node_id,
                   (SELECT count(*) FROM dns_records r WHERE r.zone_id = z.id) AS "records!",
                   (SELECT min(r.ttl) FROM dns_records r WHERE r.zone_id = z.id) AS min_ttl,
@@ -972,8 +1109,8 @@ pub async fn zone_overview(
                   z.status, z.last_error,
                   extract(epoch FROM z.updated_at)::bigint AS "updated_at!"
            FROM dns_zones z
-           JOIN domains d ON d.id = z.domain_id
-           JOIN tenants t ON t.id = d.tenant_id
+           JOIN tenants t ON t.id = z.tenant_id
+           LEFT JOIN domains d ON d.id = z.domain_id
            WHERE ($1::text IS NULL OR z.name ILIKE $1 OR t.username ILIKE $1)
              AND ($2::text IS NULL OR z.status = $2)
              AND ($3::uuid IS NULL OR t.id = $3)
@@ -1160,8 +1297,7 @@ pub async fn zone_states(pool: &PgPool) -> Result<Vec<ZoneState>, sqlx::Error> {
         ZoneState,
         r#"SELECT z.id, z.name, z.status, t.username, t.status AS tenant_status
            FROM dns_zones z
-           JOIN domains d ON d.id = z.domain_id
-           JOIN tenants t ON t.id = d.tenant_id
+           JOIN tenants t ON t.id = z.tenant_id
            ORDER BY z.name"#,
     )
     .fetch_all(pool)
