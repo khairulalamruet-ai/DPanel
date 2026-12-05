@@ -10590,6 +10590,149 @@
         ]
       }
     },
+    "/api/v1/admin/nodes/{id}/hostname-record": {
+      "get": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "The host name's A/AAAA records: in a zone of the panel, or what to make outside.",
+        "operationId": "adminGetHostnameRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The records and what the public DNS says",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostnameRecord"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.read)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "networking"
+        ],
+        "summary": "Writes the host name's A/AAAA records in its zone of the panel, and turns following a new\nhost name on or off.",
+        "operationId": "adminWriteHostnameRecord",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The session's csrf_token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostnameRecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done; the zone is pushed again when it changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostnameRecordWritten"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied` (needs admin.nodes.manage) or `csrf_failed`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such node",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_hostname`, `zone_not_in_panel` (the answer of GET says what to make outside), `no_main_address` or `hostname_is_cname`; nothing is changed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/nodes/{id}/hostname/check": {
       "post": {
         "tags": [
@@ -40873,6 +41016,13 @@
             "$ref": "#/components/schemas/HostnameCheck",
             "description": "The check made before the change."
           },
+          "host_record_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With the host name record following (T21.04): the zone of the panel whose A/AAAA records\nfor the new name were written."
+          },
           "mail_server_renamed": {
             "type": "boolean",
             "description": "The mail server had the old name and takes the new one."
@@ -40932,6 +41082,112 @@
           }
         }
       },
+      "HostnameRecord": {
+        "type": "object",
+        "description": "The host name's records and what the public DNS says.",
+        "required": [
+          "wanted",
+          "up_to_date",
+          "follow",
+          "points_here",
+          "advice"
+        ],
+        "properties": {
+          "advice": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to do, in words."
+          },
+          "follow": {
+            "type": "boolean",
+            "description": "A new host name gets the records at once."
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server's host name; `null` when it has none."
+          },
+          "points_here": {
+            "type": "boolean",
+            "description": "The public answer includes a main address of the server."
+          },
+          "resolves": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What the public DNS answers for the name; `null` when it did not answer."
+          },
+          "up_to_date": {
+            "type": "boolean",
+            "description": "The zone has exactly the wanted records."
+          },
+          "wanted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WantedRecord"
+            },
+            "description": "The records it should have (the server's main addresses)."
+          },
+          "zone": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostnameZone",
+                "description": "The zone of the panel it falls in; `null` when there is none, and then the records are\nmade at the registrar or the outside DNS."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HostnameRecordRequest": {
+        "type": "object",
+        "description": "What to do.",
+        "properties": {
+          "follow": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turn following a new host name on or off; left out, it stays as it is."
+          },
+          "write": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Write the records now (default true)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "HostnameRecordWritten": {
+        "type": "object",
+        "description": "What writing did, with the state after it.",
+        "required": [
+          "changed",
+          "record"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Records were added or replaced (the zone is pushed again)."
+          },
+          "record": {
+            "$ref": "#/components/schemas/HostnameRecord",
+            "description": "The state now."
+          }
+        }
+      },
       "HostnameRequest": {
         "type": "object",
         "description": "A host name to check or give a server.",
@@ -40945,6 +41201,53 @@
           }
         },
         "additionalProperties": false
+      },
+      "HostnameZone": {
+        "type": "object",
+        "description": "The zone of the panel the host name falls in.",
+        "required": [
+          "id",
+          "name",
+          "record_name",
+          "a",
+          "aaaa",
+          "cname"
+        ],
+        "properties": {
+          "a": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The A records of the host name there now."
+          },
+          "aaaa": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The AAAA records of the host name there now."
+          },
+          "cname": {
+            "type": "boolean",
+            "description": "The host name is a CNAME there, so no address record can be written."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The zone's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The zone's name.",
+            "example": "example.com"
+          },
+          "record_name": {
+            "type": "string",
+            "description": "The record's name in it (`@` for the zone's own name).",
+            "example": "server1"
+          }
+        }
       },
       "ImageList": {
         "type": "object",
@@ -51271,6 +51574,30 @@
           "mode": {
             "type": "string",
             "description": "`off`, `detect` or `block`."
+          }
+        }
+      },
+      "WantedRecord": {
+        "type": "object",
+        "description": "A record the host name should have.",
+        "required": [
+          "name",
+          "type",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The server's main address."
+          },
+          "name": {
+            "type": "string",
+            "description": "The full name.",
+            "example": "server1.example.com"
+          },
+          "type": {
+            "type": "string",
+            "description": "`A` or `AAAA`."
           }
         }
       },

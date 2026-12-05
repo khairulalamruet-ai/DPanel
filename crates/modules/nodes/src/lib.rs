@@ -22,6 +22,7 @@
 //!   The token never appears in the audit log or in any log line.
 
 pub mod enroll;
+pub mod hostname_record;
 pub mod ips;
 pub mod network;
 pub mod operations;
@@ -177,6 +178,10 @@ pub fn router() -> Router<NodesState> {
         .route(
             "/api/v1/admin/nodes/{id}/hostname",
             axum::routing::put(network::set_hostname),
+        )
+        .route(
+            "/api/v1/admin/nodes/{id}/hostname-record",
+            get(hostname_record::get_record).post(hostname_record::write_record),
         )
         .route(
             "/api/v1/admin/nodes/{id}/hostname/check",
@@ -691,13 +696,14 @@ pub async fn revoke_node(
 /// OpenAPI fragment (full paths; merge into the root document).
 #[derive(OpenApi)]
 #[openapi(
-    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips, ips::add_ips, ips::list_domain_ips, ips::assign_ips, ips::preview_ip_migration, ips::migrate_ips, network::get_resolvers, network::set_resolvers, network::check_hostname_route, network::set_hostname),
+    paths(operations::list_operations, operations::get_operation, operations::retry_operation, operations::ping_node, list_nodes, create_enrollment, list_enrollments, revoke_enrollment, revoke_node, enroll::enroll_node, server_migration::probe, server_migration::check, server_migration::start, server_migration::list, server_migration::show, server_migration::move_accounts, ips::list_ips, ips::rescan_ips, ips::update_ip, ips::delete_ips, ips::add_ips, ips::list_domain_ips, ips::assign_ips, ips::preview_ip_migration, ips::migrate_ips, network::get_resolvers, network::set_resolvers, network::check_hostname_route, network::set_hostname, hostname_record::get_record, hostname_record::write_record),
     components(schemas(
         ips::IpView, ips::IpList, ips::IpRescanPending, ips::UpdateIp, ips::DeleteIps, ips::DeletedIps, ips::AddIps, ips::AddedIps, ips::GenerateIpv6,
         ips::DomainIpView, ips::DomainIpList, ips::AssignIps, ips::DomainIpChange, ips::AssignedIps,
         ips::MigratePair, ips::MigrateIps, ips::PlannedMove, ips::IpMigration,
         network::NodePending, network::ResolversView, network::SetResolvers,
         network::HostnameRequest, network::ReverseName, network::HostnameCheck, network::HostnameChanged,
+        hostname_record::HostnameZone, hostname_record::WantedRecord, hostname_record::HostnameRecord, hostname_record::HostnameRecordRequest, hostname_record::HostnameRecordWritten,
         CreateEnrollment, CreatedEnrollment, EnrollmentView, EnrollmentList, NodeView, NodeList, RevokedNode, operations::OperationView, operations::OperationList,
         enroll::EnrollRequest, enroll::EnrollResponse,
         server_migration::ProbeRequest, server_migration::ProbeView, server_migration::LoginRequest, server_migration::StartRequest,

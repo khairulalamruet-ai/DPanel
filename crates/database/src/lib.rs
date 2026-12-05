@@ -30,6 +30,7 @@ pub mod feature_sets;
 pub mod file_transfers;
 pub mod ftp_accounts;
 pub mod git_deploys;
+pub mod host_records;
 pub mod images;
 pub mod imports;
 pub mod ip_blocks;

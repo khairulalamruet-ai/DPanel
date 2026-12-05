@@ -396,11 +396,14 @@ pub struct Renamed {
     /// Service certificates (automatic or self-signed) that were for the old name and are now
     /// for the new one (they go to the node again).
     pub certificates: u64,
+    /// With "follow" on (T21.04): the zone the new name's A/AAAA records were written in, when
+    /// they changed.
+    pub host_record: Option<String>,
 }
 
 /// Records a node's new host name, and moves what carried the old one: the mail server's name
-/// and the automatic and self-signed service certificates for it. Doing it again changes
-/// nothing.
+/// and the automatic and self-signed service certificates for it; with "follow" on, the host
+/// name's A/AAAA records in a panel zone too (T21.04). Doing it again changes nothing.
 ///
 /// # Errors
 /// Database errors.
@@ -415,21 +418,40 @@ pub async fn rename_host(
             .fetch_optional(&mut *conn)
             .await?;
     let previous = previous.flatten();
-    let unchanged = Renamed {
-        previous: None,
-        mail_server: false,
-        certificates: 0,
-    };
     if previous.as_deref() == Some(name) {
-        return Ok(unchanged);
+        return Ok(Renamed {
+            previous: None,
+            mail_server: false,
+            certificates: 0,
+            host_record: None,
+        });
     }
     sqlx::query("UPDATE nodes SET hostname = $2 WHERE id = $1")
         .bind(node_id)
         .bind(name)
         .execute(&mut *conn)
         .await?;
+    let host_record = if crate::host_records::follows(conn, node_id).await? {
+        if let Some(old) = &previous {
+            crate::host_records::remove(conn, node_id, old).await?;
+        }
+        match crate::host_records::write(conn, node_id, name).await? {
+            crate::host_records::Outcome::Written {
+                zone,
+                changed: true,
+            } => Some(zone.zone),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let Some(old) = previous else {
-        return Ok(unchanged);
+        return Ok(Renamed {
+            previous: None,
+            mail_server: false,
+            certificates: 0,
+            host_record,
+        });
     };
     let mail =
         sqlx::query("UPDATE mail_servers SET hostname = $3 WHERE node_id = $1 AND hostname = $2")
@@ -451,5 +473,6 @@ pub async fn rename_host(
         previous: Some(old),
         mail_server: mail.rows_affected() > 0,
         certificates: certificates.rows_affected(),
+        host_record,
     })
 }

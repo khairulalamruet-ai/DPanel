@@ -279,6 +279,9 @@ pub struct HostnameChanged {
     pub certificates_renamed: u64,
     /// The check made before the change.
     pub check: HostnameCheck,
+    /// With the host name record following (T21.04): the zone of the panel whose A/AAAA records
+    /// for the new name were written.
+    pub host_record_zone: Option<String>,
 }
 
 /// A lower-case full host name, or the reason it is not one.
@@ -310,9 +313,9 @@ pub(crate) fn hostname_of(text: &str) -> Result<String, FieldError> {
 }
 
 /// How long the DNS questions of a check may take together.
-const CHECK_WAIT: Duration = Duration::from_secs(6);
+pub(crate) const CHECK_WAIT: Duration = Duration::from_secs(6);
 
-fn resolver() -> &'static builtpanel_dns::resolver::SystemResolver {
+pub(crate) fn resolver() -> &'static builtpanel_dns::resolver::SystemResolver {
     static RESOLVER: std::sync::OnceLock<builtpanel_dns::resolver::SystemResolver> =
         std::sync::OnceLock::new();
     RESOLVER.get_or_init(builtpanel_dns::resolver::SystemResolver::new)
@@ -409,7 +412,7 @@ async fn check_hostname(
     Ok(assess_hostname(name, found, &server, reverse))
 }
 
-async fn node_exists(state: &NodesState, id: Uuid) -> Result<(), AppError> {
+pub(crate) async fn node_exists(state: &NodesState, id: Uuid) -> Result<(), AppError> {
     match builtpanel_database::nodes::status_of(&state.db, id)
         .await
         .map_err(AppError::internal)?
@@ -516,6 +519,7 @@ pub async fn set_hostname(
                 previous: renamed.previous,
                 mail_server_renamed: renamed.mail_server,
                 certificates_renamed: renamed.certificates,
+                host_record_zone: renamed.host_record,
                 check,
             })
             .into_response())

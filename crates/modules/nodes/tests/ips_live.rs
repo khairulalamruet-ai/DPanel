@@ -1526,3 +1526,154 @@ async fn a_new_host_name_needs_a_recent_password(pool: PgPool) {
         (StatusCode::FORBIDDEN, "reauth_required")
     );
 }
+
+async fn set_host(pool: &PgPool, node: Uuid, name: &str) {
+    sqlx::query("UPDATE nodes SET hostname = $2 WHERE id = $1")
+        .bind(node)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn a_host_name_in_a_panel_zone_gets_its_records_and_follows_a_new_name(pool: PgPool) {
+    let e = env(&pool, None, 600);
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    let a = node(&pool, "alpha").await;
+    detected(
+        &pool,
+        a,
+        &[("eth0", "203.0.113.7", 24), ("eth0", "2001:db8::7", 64)],
+    )
+    .await;
+    let domain = site(&pool, a, "acme", 20_001, "example.invalid").await;
+    let z = zone(
+        &pool,
+        domain,
+        "example.invalid",
+        &[("srv1", "A", "198.51.100.9"), ("www", "A", "203.0.113.7")],
+    )
+    .await;
+    let path = format!("/api/v1/admin/nodes/{a}/hostname-record");
+
+    // No host name yet: nothing to write.
+    let (status, body) = e.send(&root, "POST", &path, Some(json!({}))).await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "no_hostname"));
+
+    // In a panel zone, pointing elsewhere: the state says so.
+    set_host(&pool, a, "srv1.example.invalid").await;
+    let (status, body) = e.send(&root, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["hostname"], "srv1.example.invalid");
+    assert_eq!(body["zone"]["name"], "example.invalid");
+    assert_eq!(body["zone"]["record_name"], "srv1");
+    assert_eq!(body["zone"]["a"], json!(["198.51.100.9"]));
+    assert_eq!(body["up_to_date"], false);
+    assert_eq!(body["follow"], false);
+    assert_eq!(body["points_here"], false);
+    assert_eq!(
+        body["wanted"],
+        json!([
+            {"name": "srv1.example.invalid", "type": "A", "content": "203.0.113.7"},
+            {"name": "srv1.example.invalid", "type": "AAAA", "content": "2001:db8::7"},
+        ])
+    );
+
+    // Writing replaces the old address, adds the AAAA and pushes the zone again.
+    let (status, body) = e.send(&root, "POST", &path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], true);
+    assert_eq!(body["record"]["up_to_date"], true);
+    assert_eq!(
+        records_of(&pool, z).await,
+        [
+            r("srv1", "A", "203.0.113.7"),
+            r("srv1", "AAAA", "2001:db8::7"),
+            r("www", "A", "203.0.113.7"),
+        ]
+    );
+    let zone_status: String = sqlx::query_scalar("SELECT status FROM dns_zones WHERE id = $1")
+        .bind(z)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        zone_status, "pending",
+        "the sync pushes it and the serial goes up"
+    );
+    let (_, body) = e.send(&root, "POST", &path, Some(json!({}))).await;
+    assert_eq!(body["changed"], false, "already right");
+    let (action, meta) = audit(&pool).await.pop().unwrap();
+    assert_eq!(action, "networking.hostname_record_set");
+    assert_eq!(meta["zone"], "example.invalid");
+
+    // Following on: a new name gets the records, the old name loses them.
+    let (status, body) = e
+        .send(
+            &root,
+            "POST",
+            &path,
+            Some(json!({"write": false, "follow": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["record"]["follow"], true);
+    let mut conn = pool.acquire().await.unwrap();
+    let renamed = builtpanel_database::nodes::rename_host(&mut conn, a, "srv2.example.invalid")
+        .await
+        .unwrap();
+    assert_eq!(renamed.host_record.as_deref(), Some("example.invalid"));
+    assert_eq!(
+        records_of(&pool, z).await,
+        [
+            r("srv2", "A", "203.0.113.7"),
+            r("srv2", "AAAA", "2001:db8::7"),
+            r("www", "A", "203.0.113.7"),
+        ]
+    );
+
+    // Outside every panel zone: nothing is written, the answer says what to make outside.
+    let renamed = builtpanel_database::nodes::rename_host(&mut conn, a, "srv.elsewhere.invalid")
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(renamed.host_record, None);
+    assert_eq!(
+        records_of(&pool, z).await,
+        [r("www", "A", "203.0.113.7")],
+        "the old name's records went with it"
+    );
+    let (status, body) = e.send(&root, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["zone"].is_null());
+    assert_eq!(body["wanted"].as_array().unwrap().len(), 2);
+    assert!(
+        body["advice"][0].as_str().unwrap().contains("registrar"),
+        "{body}"
+    );
+    let (status, body) = e.send(&root, "POST", &path, Some(json!({}))).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "zone_not_in_panel")
+    );
+
+    // A CNAME at the name is not overwritten.
+    set_host(&pool, a, "alias.example.invalid").await;
+    sqlx::query(
+        "INSERT INTO dns_records (zone_id, name, rtype, content) VALUES ($1, 'alias', 'CNAME', 'www.example.invalid')",
+    )
+    .bind(z)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = e.send(&root, "POST", &path, Some(json!({}))).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "hostname_is_cname")
+    );
+    assert_eq!(records_of(&pool, z).await.len(), 2);
+}

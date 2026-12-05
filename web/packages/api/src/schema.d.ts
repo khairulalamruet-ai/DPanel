@@ -2089,6 +2089,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/nodes/{id}/hostname-record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The host name's A/AAAA records: in a zone of the panel, or what to make outside. */
+        get: operations["adminGetHostnameRecord"];
+        put?: never;
+        /**
+         * Writes the host name's A/AAAA records in its zone of the panel, and turns following a new
+         *     host name on or off.
+         */
+        post: operations["adminWriteHostnameRecord"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/nodes/{id}/hostname/check": {
         parameters: {
             query?: never;
@@ -10393,6 +10414,11 @@ export interface components {
             certificates_renamed: number;
             /** @description The check made before the change. */
             check: components["schemas"]["HostnameCheck"];
+            /**
+             * @description With the host name record following (T21.04): the zone of the panel whose A/AAAA records
+             *     for the new name were written.
+             */
+            host_record_zone?: string | null;
             /** @description The mail server had the old name and takes the new one. */
             mail_server_renamed: boolean;
             /** @description The name now. */
@@ -10413,10 +10439,66 @@ export interface components {
             /** @description Things to fix, in words. */
             warnings: string[];
         };
+        /** @description The host name's records and what the public DNS says. */
+        HostnameRecord: {
+            /** @description What to do, in words. */
+            advice: string[];
+            /** @description A new host name gets the records at once. */
+            follow: boolean;
+            /** @description The server's host name; `null` when it has none. */
+            hostname?: string | null;
+            /** @description The public answer includes a main address of the server. */
+            points_here: boolean;
+            /** @description What the public DNS answers for the name; `null` when it did not answer. */
+            resolves?: string[] | null;
+            /** @description The zone has exactly the wanted records. */
+            up_to_date: boolean;
+            /** @description The records it should have (the server's main addresses). */
+            wanted: components["schemas"]["WantedRecord"][];
+            zone?: components["schemas"]["HostnameZone"] | null;
+        };
+        /** @description What to do. */
+        HostnameRecordRequest: {
+            /** @description Turn following a new host name on or off; left out, it stays as it is. */
+            follow?: boolean | null;
+            /** @description Write the records now (default true). */
+            write?: boolean | null;
+        };
+        /** @description What writing did, with the state after it. */
+        HostnameRecordWritten: {
+            /** @description Records were added or replaced (the zone is pushed again). */
+            changed: boolean;
+            /** @description The state now. */
+            record: components["schemas"]["HostnameRecord"];
+        };
         /** @description A host name to check or give a server. */
         HostnameRequest: {
             /** @description A full host name (`server1.example.com`). */
             name: string;
+        };
+        /** @description The zone of the panel the host name falls in. */
+        HostnameZone: {
+            /** @description The A records of the host name there now. */
+            a: string[];
+            /** @description The AAAA records of the host name there now. */
+            aaaa: string[];
+            /** @description The host name is a CNAME there, so no address record can be written. */
+            cname: boolean;
+            /**
+             * Format: uuid
+             * @description The zone's id.
+             */
+            id: string;
+            /**
+             * @description The zone's name.
+             * @example example.com
+             */
+            name: string;
+            /**
+             * @description The record's name in it (`@` for the zone's own name).
+             * @example server1
+             */
+            record_name: string;
         };
         /** @description The images of the allow-list. */
         ImageList: {
@@ -15426,6 +15508,18 @@ export interface components {
             disabled_rules: number[];
             /** @description `off`, `detect` or `block`. */
             mode: string;
+        };
+        /** @description A record the host name should have. */
+        WantedRecord: {
+            /** @description The server's main address. */
+            content: string;
+            /**
+             * @description The full name.
+             * @example server1.example.com
+             */
+            name: string;
+            /** @description `A` or `AAAA`. */
+            type: string;
         };
         /** @description What the webhook answers. */
         WebhookAnswer: {
@@ -22997,6 +23091,104 @@ export interface operations {
             };
             /** @description `node_failed` */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminGetHostnameRecord: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The records and what the public DNS says */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostnameRecord"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    adminWriteHostnameRecord: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The session's csrf_token */
+                "X-CSRF-Token": string;
+            };
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostnameRecordRequest"];
+            };
+        };
+        responses: {
+            /** @description Done; the zone is pushed again when it changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostnameRecordWritten"];
+                };
+            };
+            /** @description `permission_denied` (needs admin.nodes.manage) or `csrf_failed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such node */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description `no_hostname`, `zone_not_in_panel` (the answer of GET says what to make outside), `no_main_address` or `hostname_is_cname`; nothing is changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
