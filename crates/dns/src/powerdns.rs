@@ -461,6 +461,25 @@ impl DnsProvider for PowerDns {
             }
         })
     }
+
+    fn list_zones(&self) -> BoxFuture<'_, Result<Vec<String>, DnsError>> {
+        Box::pin(async move {
+            let (status, body) = self.call("GET", "/zones".to_owned(), None).await?;
+            if status != 200 {
+                return Err(failure(status, &body));
+            }
+            let mut names: Vec<String> = body
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|z| z.get("name").and_then(Value::as_str))
+                .map(|n| n.trim_end_matches('.').to_ascii_lowercase())
+                .collect();
+            names.sort();
+            names.dedup();
+            Ok(names)
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1130,3 +1130,47 @@ pub async fn set_default_template_ttl(
     .await?;
     Ok(done.rows_affected() == 1)
 }
+
+// ------------------------------------------------------------------ cleanup (T21.03)
+
+/// A zone in the panel, for comparing with the DNS server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneState {
+    /// Id.
+    pub id: Uuid,
+    /// Name.
+    pub name: String,
+    /// `pending`, `active` or `error`.
+    pub status: String,
+    /// The hosting account's username.
+    pub username: String,
+    /// The hosting account's state (`deleting` and `failed` mean it is gone or never was).
+    pub tenant_status: String,
+}
+
+/// Every zone in the panel, by name.
+///
+/// # Errors
+/// Database errors.
+pub async fn zone_states(pool: &PgPool) -> Result<Vec<ZoneState>, sqlx::Error> {
+    sqlx::query_as!(
+        ZoneState,
+        r#"SELECT z.id, z.name, z.status, t.username, t.status AS tenant_status
+           FROM dns_zones z
+           JOIN domains d ON d.id = z.domain_id
+           JOIN tenants t ON t.id = d.tenant_id
+           ORDER BY z.name"#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Every name waiting to be removed from the DNS server.
+///
+/// # Errors
+/// Database errors.
+pub async fn all_queued_removals(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT name FROM dns_zone_removals ORDER BY name")
+        .fetch_all(pool)
+        .await
+}

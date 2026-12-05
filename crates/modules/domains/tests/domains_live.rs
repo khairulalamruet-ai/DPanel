@@ -55,6 +55,8 @@ struct Env {
     sessions: SessionStore,
     settings: Arc<SettingsRegistry>,
     resolver: MockResolver,
+    /// The DNS server the panel compares with (T21.03).
+    dns: builtpanel_dns::mock::MockProvider,
 }
 
 struct Browser {
@@ -79,6 +81,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
         .unwrap(),
     );
     let resolver = MockResolver::new();
+    let dns = builtpanel_dns::mock::MockProvider::new();
     let ask_limiter = builtpanel_cache::ratelimit::RateLimiter::new(
         redis.clone(),
         format!("test-{}", Uuid::now_v7().simple()),
@@ -94,13 +97,14 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
     let domains = Arc::new(Fake {
         manifest: manifest("domains"),
         routes: Box::new({
-            let (pool, sessions, settings, resolver, ask_limiter, restart_limiter) = (
+            let (pool, sessions, settings, resolver, ask_limiter, restart_limiter, dns) = (
                 pool.clone(),
                 sessions.clone(),
                 settings.clone(),
                 resolver.clone(),
                 ask_limiter.clone(),
                 restart_limiter.clone(),
+                dns.clone(),
             );
             move || {
                 let state = DomainsState {
@@ -111,6 +115,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
                     ask_limiter: ask_limiter.clone(),
                     restart_limiter: restart_limiter.clone(),
                     master_key: builtpanel_auth_core::secretbox::MasterKey::from_bytes(&[7u8; 32]),
+                    dns: Some(Arc::new(dns.clone())),
                 };
                 ModuleRoutes {
                     admin: Some(admin_router().with_state(state.clone())),
@@ -147,6 +152,7 @@ async fn env_limited(pool: &PgPool, ask_limit: u32) -> Env {
         sessions,
         settings,
         resolver,
+        dns,
     }
 }
 
@@ -6203,4 +6209,119 @@ async fn administrators_set_the_ttl_of_many_zones_after_a_preview(pool: PgPool) 
             .await
             .unwrap();
     assert_eq!(audits, 2);
+}
+
+#[sqlx::test(migrations = "../../../migrations")]
+#[ignore = "needs PostgreSQL + Redis"]
+async fn cleanup_shows_where_the_dns_server_and_the_panel_disagree_and_fixes_what_is_chosen(
+    pool: PgPool,
+) {
+    const CLEANUP: &str = "/api/v1/admin/dns/cleanup";
+    let e = env(&pool).await;
+    let (alice, _) = client(&pool, "alice", 10_000).await;
+    let (bobby, bobby_tenant) = client(&pool, "bobby", 10_001).await;
+    let a = e.sign_in(alice).await;
+    let b = e.sign_in(bobby).await;
+    let root = e
+        .sign_in(account(&pool, "rootuser", &["super_admin"]).await)
+        .await;
+    for (who, name) in [(&a, "pushed.com"), (&a, "notpushed.com"), (&b, "gone.com")] {
+        e.call(Some(who), "POST", CLIENT, Some(domain(name)), true)
+            .await;
+    }
+    // The server: one of ours, a hand-made zone, a zone the panel is removing anyway.
+    e.dns.with(|s| {
+        for z in ["pushed.com", "gone.com", "handmade.org", "leaving.net"] {
+            s.zones.insert(z.to_owned(), Vec::new());
+        }
+    });
+    sqlx::query("INSERT INTO dns_zone_removals (name) VALUES ('leaving.net')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tenants SET status = 'failed' WHERE id = $1")
+        .bind(bobby_tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, report) = e.call(Some(&root), "GET", CLEANUP, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["server_only"], json!([{"name": "handmade.org"}]));
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|z| z["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&report["orphaned"]), ["gone.com"]);
+    assert_eq!(report["orphaned"][0]["account_status"], "failed");
+    assert_eq!(names(&report["panel_only"]), ["notpushed.com"]);
+    assert_eq!(
+        (
+            report["server_zones"].as_u64(),
+            report["panel_zones"].as_u64()
+        ),
+        (Some(4), Some(3))
+    );
+    // Looking changed nothing.
+    assert_eq!(e.dns.with(|s| s.zones.len()), 4);
+
+    // Applying: the hand-made zone goes from the server; a name of ours is never removed
+    // there; the orphan is deleted; the missing one is pushed again.
+    let gone = report["orphaned"][0]["id"].clone();
+    let missing = report["panel_only"][0]["id"].clone();
+    let (status, done) = e
+        .call(
+            Some(&root),
+            "POST",
+            CLEANUP,
+            Some(json!({
+                "remove_from_server": ["handmade.org", "pushed.com", "never.there"],
+                "delete_zone_ids": [gone, missing],
+                "resync_zone_ids": [missing],
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["removed_from_server"], json!(["handmade.org"]));
+    assert_eq!(done["skipped"], json!(["pushed.com", "never.there"]));
+    assert_eq!(
+        done["deleted"],
+        json!(["gone.com"]),
+        "only zones of accounts that are gone"
+    );
+    assert_eq!(done["resynced"], json!(["notpushed.com"]));
+    assert!(
+        e.dns
+            .with(|s| !s.zones.contains_key("handmade.org") && s.zones.contains_key("pushed.com"))
+    );
+    let left: Vec<String> = sqlx::query_scalar("SELECT name FROM dns_zones ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["notpushed.com", "pushed.com"]);
+
+    // Nothing chosen; a DNS server that does not answer; clients.
+    let (status, _) = e
+        .call(Some(&root), "POST", CLEANUP, Some(json!({})), true)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    e.dns
+        .fail_next(builtpanel_dns::DnsError::Unavailable("down".into()));
+    let (status, body) = e.call(Some(&root), "GET", CLEANUP, None, false).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::SERVICE_UNAVAILABLE, "dns_unavailable")
+    );
+    let (status, _) = e.call(Some(&a), "GET", CLEANUP, None, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'dns.cleanup'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(audits, 1);
 }

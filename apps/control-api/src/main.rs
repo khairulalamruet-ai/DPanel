@@ -329,6 +329,26 @@ async fn main() -> ExitCode {
     if license.enabled() {
         tracing::info!(installation = ?license.installation_id(), "licensing is on");
     }
+    // The DNS server zones are pushed to, when there is one: the sync below and the
+    // administrators' cleanup (T21.03) use it.
+    let dns_provider: Option<Arc<dyn builtpanel_dns::DnsProvider>> =
+        match config.dns.powerdns_url.clone() {
+            None => None,
+            Some(url) => match config.powerdns_api_key() {
+                Ok(api_key) => Some(Arc::new(builtpanel_dns::powerdns::PowerDns::new(
+                    &builtpanel_dns::powerdns::Config {
+                        url,
+                        api_key,
+                        server_id: config.dns.powerdns_server_id.clone(),
+                    },
+                ))),
+                Err(err) => {
+                    tracing::error!(error = %err, "DNS API key unavailable");
+                    telemetry.shutdown();
+                    return ExitCode::from(EXIT_CONFIG);
+                }
+            },
+        };
     let (mount, settings) = match modules::mount(
         modules::States {
             auth,
@@ -336,6 +356,7 @@ async fn main() -> ExitCode {
             nodes,
             spool_dir: config.imports.spool_dir.clone(),
             license: license.clone(),
+            dns: dns_provider.clone(),
         },
         base,
     ) {
@@ -648,38 +669,25 @@ async fn main() -> ExitCode {
     let relay_task = tokio::spawn(relay.run(stopped.clone()));
     let license_task = tokio::spawn(license.clone().run(stopped.clone()));
     // Zones kept in the panel are pushed to the DNS server, when there is one.
-    let dns_task = match config.dns.powerdns_url.clone() {
+    let dns_task = match dns_provider {
         None => {
             tracing::info!("DNS sync is off: dns.powerdns_url is not set");
             None
         }
-        Some(url) => match config.powerdns_api_key() {
-            Ok(api_key) => {
-                let provider =
-                    builtpanel_dns::powerdns::PowerDns::new(&builtpanel_dns::powerdns::Config {
-                        url,
-                        api_key,
-                        server_id: config.dns.powerdns_server_id.clone(),
-                    });
-                let sync = builtpanel_dns::sync::ZoneSync::new(
-                    db.clone(),
-                    Arc::new(provider),
-                    Arc::new(SettingsNameservers {
-                        registry: settings.clone(),
-                        db: db.clone(),
-                    }),
-                );
-                Some(tokio::spawn(sync.run(
-                    std::time::Duration::from_secs(u64::from(config.dns.sync_seconds)),
-                    stopped.clone(),
-                )))
-            }
-            Err(err) => {
-                tracing::error!(error = %err, "DNS API key unavailable");
-                telemetry.shutdown();
-                return ExitCode::from(EXIT_CONFIG);
-            }
-        },
+        Some(provider) => {
+            let sync = builtpanel_dns::sync::ZoneSync::new(
+                db.clone(),
+                provider,
+                Arc::new(SettingsNameservers {
+                    registry: settings.clone(),
+                    db: db.clone(),
+                }),
+            );
+            Some(tokio::spawn(sync.run(
+                std::time::Duration::from_secs(u64::from(config.dns.sync_seconds)),
+                stopped.clone(),
+            )))
+        }
     };
     let gateway_task =
         gateway.map(|(gateway, listener)| tokio::spawn(gateway.serve(listener, stopped.clone())));

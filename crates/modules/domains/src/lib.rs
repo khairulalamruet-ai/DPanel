@@ -32,6 +32,7 @@
 pub mod dns;
 pub mod dns_admin;
 pub mod dns_blacklist;
+pub mod dns_cleanup;
 pub mod dns_ttl;
 pub mod error_pages;
 pub mod nameservers;
@@ -111,6 +112,8 @@ pub struct DomainsState {
     pub restart_limiter: builtpanel_cache::ratelimit::RateLimiter,
     /// Seals the private keys of uploaded certificates.
     pub master_key: builtpanel_auth_core::secretbox::MasterKey,
+    /// The DNS server the zones are pushed to, when one is set up (T21.03 compares with it).
+    pub dns: Option<Arc<dyn builtpanel_dns::DnsProvider>>,
 }
 
 impl FromRef<DomainsState> for PgPool {
@@ -144,6 +147,7 @@ pub fn admin_router() -> Router<DomainsState> {
         .merge(dns_admin::admin_router())
         .merge(dns_blacklist::admin_router())
         .merge(dns_ttl::admin_router())
+        .merge(dns_cleanup::admin_router())
         .route("/api/v1/admin/domains", get(admin_list).post(admin_add))
         .route(
             "/api/v1/admin/domains/{id}",
@@ -1222,7 +1226,7 @@ pub async fn client_delete(
         ssl_admin::set_auto, ssl_admin::logs, ssl_admin::revoke, ssl_services::list, ssl_services::choose,
         ssl_services::reset, dns_admin::list, dns_admin::create, dns_admin::delete,
         dns_admin::resync, dns_blacklist::list, dns_blacklist::add, dns_blacklist::remove,
-        dns_ttl::preview, dns_ttl::apply
+        dns_ttl::preview, dns_ttl::apply, dns_cleanup::report, dns_cleanup::apply
     ),
     components(schemas(
         DomainView, DomainList, AddDomain, AdminAddDomain, UpdateDomain,
@@ -1246,7 +1250,9 @@ pub async fn client_delete(
         dns_admin::NewZone, dns_admin::ZoneCreated, dns_blacklist::BlacklistRule,
         dns_blacklist::BlacklistList, dns_blacklist::AddBlacklist, dns_blacklist::HostedMatch,
         dns_blacklist::BlacklistAdded, dns_blacklist::BlacklistIds, dns_blacklist::BlacklistRemoved,
-        dns_ttl::TtlChange, dns_ttl::TtlPreview, dns_ttl::TtlApplied
+        dns_ttl::TtlChange, dns_ttl::TtlPreview, dns_ttl::TtlApplied,
+        dns_cleanup::ServerOnlyZone, dns_cleanup::PanelZone, dns_cleanup::CleanupReport,
+        dns_cleanup::CleanupRequest, dns_cleanup::CleanupDone
     )),
     tags((name = "domains", description = "The names a hosting account serves"))
 )]

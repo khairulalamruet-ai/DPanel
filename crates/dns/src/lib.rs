@@ -79,4 +79,7 @@ pub trait DnsProvider: Send + Sync + 'static {
 
     /// Removes the zone. Not having it is success.
     fn delete_zone<'a>(&'a self, zone: &'a str) -> BoxFuture<'a, Result<(), DnsError>>;
+
+    /// The names of every zone the server has, without the final dot, sorted (T21.03).
+    fn list_zones(&self) -> BoxFuture<'_, Result<Vec<String>, DnsError>>;
 }

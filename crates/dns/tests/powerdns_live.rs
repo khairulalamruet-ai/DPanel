@@ -85,8 +85,12 @@ async fn zones_and_every_kind_of_record_round_trip_through_a_real_server() {
     assert!(matches!(error, DnsError::Rejected(_)), "{error:?}");
     assert!(!error.is_retryable());
 
+    // The server lists it among its zones (T21.03), without the final dot.
+    assert!(dns.list_zones().await.unwrap().contains(&zone));
+
     // Removing, and removing again.
     dns.delete_zone(&zone).await.unwrap();
+    assert!(!dns.list_zones().await.unwrap().contains(&zone));
     dns.delete_zone(&zone).await.unwrap();
     assert_eq!(dns.list_records(&zone).await.unwrap(), None);
     // A zone that is not there cannot take records.

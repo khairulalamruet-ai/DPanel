@@ -127,6 +127,8 @@ pub struct States {
     pub spool_dir: std::path::PathBuf,
     /// This installation's license.
     pub license: Arc<builtpanel_mod_license::service::LicenseService>,
+    /// The DNS server zones are pushed to, when one is set up.
+    pub dns: Option<Arc<dyn builtpanel_dns::DnsProvider>>,
 }
 
 /// Builds the registry of this binary with every module's routes attached,
@@ -172,6 +174,7 @@ pub fn mount(
         nodes,
         spool_dir,
         license,
+        dns,
     } = states;
     let agent_url: Option<String> = nodes.public_url.as_deref().map(str::to_owned);
     let notifications_state = builtpanel_mod_notifications::NotificationsState {
@@ -331,6 +334,7 @@ pub fn mount(
                         ask_limiter,
                         restart_limiter,
                         master_key,
+                        dns,
                     ) = (
                         db.clone(),
                         sessions.clone(),
@@ -339,6 +343,7 @@ pub fn mount(
                         ask_limiter.clone(),
                         restart_limiter.clone(),
                         master_key.clone(),
+                        dns.clone(),
                     );
                     Box::new(move || match late_settings.get() {
                         Some(settings) => {
@@ -350,6 +355,7 @@ pub fn mount(
                                 ask_limiter: ask_limiter.clone(),
                                 restart_limiter: restart_limiter.clone(),
                                 master_key: master_key.clone(),
+                                dns: dns.clone(),
                             };
                             ModuleRoutes {
                                 admin: Some(

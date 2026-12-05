@@ -116,6 +116,7 @@ async fn app(pool: &PgPool, spool: &std::path::Path) -> App {
             nodes,
             spool_dir: spool.to_path_buf(),
             license,
+            dns: None,
         },
         base,
     )

@@ -187,6 +187,7 @@ async fn app(pool: &PgPool) -> App {
             nodes,
             spool_dir: std::env::temp_dir().join("bp-sec-spool"),
             license,
+            dns: None,
         },
         base,
     )

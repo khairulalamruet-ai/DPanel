@@ -117,6 +117,13 @@ impl DnsProvider for MockProvider {
             Ok(())
         })
     }
+
+    fn list_zones(&self) -> BoxFuture<'_, Result<Vec<String>, DnsError>> {
+        Box::pin(async move {
+            self.call("list_zones", "")?;
+            Ok(self.with(|s| s.zones.keys().cloned().collect()))
+        })
+    }
 }
 
 /// What a name will answer.
